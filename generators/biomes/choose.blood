@@ -11,7 +11,7 @@ priv fn settle(w: vein.World, temperature: [f32], rain: [f32], height: [f32], wi
     let edge = [0.0f32; 1600]
     let dx = [0.0f32; 1600]
     let dz = [0.0f32; 1600]
-    lay(vein.Noise { stream: w.stream("biomes.edge"), period: 160.0, octaves: 3 }, mut edge[0..n], width, x, z, step, 1)
+    lay(vein.Noise { stream: w.stream("biomes.edge"), period: 160.0, octaves: 3 }, mut edge[0..n], width, x, z, step, 4)
     lay(vein.Noise { stream: w.stream("biomes.bend_x"), period: size * 0.8, octaves: 5, gain: 0.65 }, mut dx[0..n], width, x, z, step, mesh)
     lay(vein.Noise { stream: w.stream("biomes.bend_z"), period: size * 0.8, octaves: 5, gain: 0.65 }, mut dz[0..n], width, x, z, step, mesh)
     let warm = [0.0f32; 1600]
