@@ -4,33 +4,40 @@ const ROW: f32 = 12.0
 
 /// The list of things the map can show, and what the colours mean.
 fn Screen.views(mut s: Screen, th: kit_vanilla.VanillaTheme, r: marrow.Rect) needs { marrow.UiV2 } {
+    let dark = kit_vanilla.VanillaTheme.dark()
     let high = (r.h * 0.58 / ROW).floor() * ROW + 2.0
-    let well = kit_vanilla.mc_list_well_sdk(th, "vein.views", marrow.rect(r.x, r.y, r.w, high))
+    let well = kit_vanilla.mc_list_well_sdk(dark, "vein.views", marrow.rect(r.x, r.y, r.w, high))
     let content = s.layers.len().to_f32() * ROW
-    let down = scrolled(th, "vein.views.list", well, content)
+    let down = scrolled(dark, "vein.views.list", well, content)
     let wide = well.w - (if content > well.h { 9.0 } else { 0.0 })
-    let picked: Option<str> = .None
+    let picked: Option<(str, bool)> = .None
     marrow.UiV2.push_clip(well)
     for i in 0..s.layers.len() {
         let y = well.y + i.to_f32() * ROW - down
         if y + ROW <= well.y || y >= well.y + well.h { continue }
         let v = s.layers[i]
         if s.unfilled.contains(v.name) {
-            label("", v.title, well.x + 4.0, y + 2.0, FAINT)
-        } else if kit_vanilla.mc_list_row_sdk(th, "vein.view.${v.name}", v.title, v.name == s.layer, marrow.rect(well.x, y, wide, ROW)) {
-            picked = .Some(v.name.clone())
+            label("", "${v.title} (not made yet)", well.x + 4.0, y + 2.0, DIM)
+            continue
+        }
+        let far = v.near && s.step > s.cell
+        let title = if far { "${v.title} (closer in)" } else { v.title.clone() }
+        if kit_vanilla.mc_list_row_sdk(dark, "vein.view.${v.name}", title, v.name == s.layer, marrow.rect(well.x, y, wide, ROW)) {
+            picked = .Some((v.name.clone(), far))
         }
     }
     marrow.UiV2.pop_clip()
-    if picked is .Some(name) {
+    if picked is .Some((name, far)) {
         s.layer = name
+        let (x, z) = (s.x, s.z)
+        while far && s.step > s.cell { s.zoom(true, x, z) }
         s.busy = true
     }
-    for v in s.layers { if v.name == s.layer { legend(th, v, marrow.rect(r.x, r.y + high + 4.0, r.w, r.h - high - 4.0)) } }
+    for v in s.layers { if v.name == s.layer { legend(dark, v, marrow.rect(r.x, r.y + high + 4.0, r.w, r.h - high - 4.0)) } }
 }
 
 /// What the colours of a view mean: a scale with its ends, or a list of names.
-priv fn legend(th: kit_vanilla.VanillaTheme, v: vein.look.Layer, r: marrow.Rect) needs { marrow.UiV2 } {
+priv fn legend(dark: kit_vanilla.VanillaTheme, v: vein.look.Layer, r: marrow.Rect) needs { marrow.UiV2 } {
     if v.keys.is_empty() {
         let parts = (v.scale.stops.len() - 1).to_f32()
         for i in 0..v.scale.stops.len() - 1 {
@@ -48,9 +55,9 @@ priv fn legend(th: kit_vanilla.VanillaTheme, v: vein.look.Layer, r: marrow.Rect)
         }
         return
     }
-    let well = kit_vanilla.mc_list_well_sdk(th, "vein.legend", r)
+    let well = kit_vanilla.mc_list_well_sdk(dark, "vein.legend", r)
     let half = (well.w * 0.5 - 4.0).floor()
-    let down = scrolled(th, "vein.legend.list", well, ((v.keys.len() + 1) / 2).to_f32() * 11.0 + 2.0)
+    let down = scrolled(dark, "vein.legend.list", well, ((v.keys.len() + 1) / 2).to_f32() * 11.0 + 2.0)
     marrow.UiV2.push_clip(well)
     for i in 0..v.keys.len() {
         let x = well.x + 3.0 + (i % 2).to_f32() * half

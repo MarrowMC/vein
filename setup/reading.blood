@@ -16,9 +16,9 @@ pub fn read(l: vein.Land, what: vein.look.Layer, x: i64, z: i64, step: i64) -> R
     let v = vein.look.value(a, c, what.name, i, k)
     let deep = c.water[at] - c.height[at]
     let text = match what.name {
-        "relief" => if deep > 0.0 { "water, ${deep.round().to_i64()} blocks deep" } else { made.materials[(if c.top[at] == vein.ROCK { c.bedrock[at] } else { c.top[at] }).to_u64()].name.clone() }
-        "biome" => made.biomes[c.biome[at].to_u64()].name.clone()
-        "rock" => made.materials[c.bedrock[at].to_u64()].name.clone()
+        "relief" => if deep > 0.0 { "Water, ${deep.round().to_i64()} blocks deep" } else { vein.look.plain(made.materials[(if c.top[at] == vein.ROCK { c.bedrock[at] } else { c.top[at] }).to_u64()].name) }
+        "biome" => vein.look.plain(made.biomes[c.biome[at].to_u64()].name)
+        "rock" => vein.look.plain(made.materials[c.bedrock[at].to_u64()].name)
         "plate" => "plate ${a.plate[a.index(x, z)]}, stress ${short(v)}"
         "flow" => "${short((v * 2.302585).exp() - 1.0)} blocks³ a second"
         _ => "${short(v)} ${what.unit}"

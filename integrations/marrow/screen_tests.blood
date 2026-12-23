@@ -125,6 +125,14 @@ test "the thread draws the map, names the views and reads the land, and a slider
         peek() { mut s => s.open = true }
         play(sim)
         assert std.sync.Shared.with_mutex(sim) { mut s => s.sprite_uploads.contains(PICTURE) }
+        peek() { mut s => s.unfilled = ["hardness"] }
+        play(sim)
+        assert says(sim, "Rivers (closer in)") && says(sim, "Hardness (not made yet)")
+        marrow.sim_click(sim, "vein.view.flow")
+        on_hud_2d()
+        assert peek() { mut s => s.layer == "flow" && s.step == s.cell }
+        play(sim)
+        assert !says(sim, "closer in")
         peek() { mut s => s.tab = 1 }
         let (name, before) = peek() { mut s => (s.groups[0].dials[0].knob.name.clone(), s.turn) }
         marrow.sim_set_slider(sim, "vein.dial.$name", 0.9)

@@ -34,6 +34,8 @@ struct Screen {
     changed: Map<str, f32> = Map.new()
     turn: u64 = 0
     layers: Vec<vein.look.Layer> = []
+    /// The widest step at which rivers and sediment are worked out.
+    cell: i64 = CLOSEST
     groups: Vec<vein.setup.Group> = []
     unfilled: Vec<str> = []
     chart: Option<Chart> = .None

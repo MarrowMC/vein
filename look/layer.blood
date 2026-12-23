@@ -14,7 +14,8 @@ pub fn Scale.color(s: Scale, v: f32) -> u32 {
 /// A colour of a view that stands for a thing with a name.
 pub struct Key { pub name: str, pub color: u32 }
 
-/// One thing a map can show: numbers with a scale, or things with `keys`. `main` ones are listed first.
+/// One thing a map can show: numbers with a scale, or things with `keys`. `main` ones are listed first. `near` ones are
+/// worked out only where a point is at most one cell wide.
 pub struct Layer {
     pub name: str
     pub title: str
@@ -22,6 +23,7 @@ pub struct Layer {
     pub scale: Scale
     pub keys: Vec<Key> = []
     pub main: bool = true
+    pub near: bool = false
 }
 
 /// Everything a map of this world can show.
@@ -30,31 +32,32 @@ pub fn layers(w: vein.World) -> Vec<Layer> {
     let deep = knob_or(w, "terrain.ocean_depth", 1200.0)
     let split = peak / (peak + deep)
     let made = w.catalog
-    let ground: Vec<Key> = [Key { name: "water", color: 0x3f86c8 }]
+    let ground: Vec<Key> = [Key { name: "Water", color: 0x3f86c8 }]
     for list in w.grounds {
         for g in list {
             let m = made.materials[g.top.to_u64()]
-            if !ground.any({ k => k.name == m.name }) { ground.push(Key { name: m.name.clone(), color: m.color }) }
+            let name = plain(m.name)
+            if !ground.any({ k => k.name == name }) { ground.push(Key { name, color: m.color }) }
         }
     }
     let out: Vec<Layer> = [
         Layer { keys: move ground, ..field("relief", "Land", "", 0.0, 0.0, []) }
-        Layer { keys: [Key { name: b.name.clone(), color: b.color } for b in made.biomes], ..field("biome", "Biomes", "", 0.0, 0.0, []) }
+        Layer { keys: [Key { name: plain(b.name), color: b.color } for b in made.biomes], ..field("biome", "Biomes", "", 0.0, 0.0, []) }
         field("height", "Height", "blocks", 0.0 - deep, peak, height_stops(split))
         field("temperature", "Heat", "°C", -30.0, 40.0, heat_stops())
         field("rain", "Rain", "mm a year", 0.0, 3500.0, rain_stops())
         field("plate", "Plates and stress", "-1 pulls apart, 1 pushes together", -1.0, 1.0, split_stops())
-        field("flow", "Rivers", "powers of 10, blocks³ a second", 0.0, 5.0, water_stops())
+        Layer { near: true, ..field("flow", "Rivers", "powers of 10, blocks³ a second", 0.0, 5.0, water_stops()) }
         field("slope", "Slope", "rise over run", 0.0, 2.0, ramp_stops())
         field("hardness", "Hardness", "", 0.0, 1.0, ramp_stops())
     ]
     let more: Vec<Layer> = [
-        Layer { keys: [Key { name: m.name.clone(), color: m.color } for m in made.materials if m.kind is .Rock], ..field("rock", "Rock", "", 0.0, 0.0, []) }
+        Layer { keys: [Key { name: plain(m.name), color: m.color } for m in made.materials if m.kind is .Rock], ..field("rock", "Rock", "", 0.0, 0.0, []) }
         field("depth", "Water depth", "blocks", 0.0, 400.0, water_stops())
         field("wind", "Wind", "blocks a second", 0.0, 20.0, ramp_stops())
         field("land", "Land and ocean", "", -1.0, 1.0, split_stops())
         field("uplift", "Uplift", "blocks", 0.0, peak, ramp_stops())
-        field("sediment", "Sediment", "blocks", 0.0, 24.0, ramp_stops())
+        Layer { near: true, ..field("sediment", "Sediment", "blocks", 0.0, 24.0, ramp_stops()) }
         field("soil", "Soil depth", "blocks", 0.0, 8.0, ramp_stops())
         field("fertility", "Fertility", "", 0.0, 1.0, rain_stops())
     ]
@@ -66,6 +69,16 @@ pub fn layers(w: vein.World) -> Vec<Layer> {
 pub fn layer(w: vein.World, name: str) -> Layer {
     for l in layers(w) { if l.name == name { return l.clone() } }
     field(name, name, "", 0.0, 1.0, ramp_stops())
+}
+
+/// A catalog name in plain words: `minecraft:coarse_dirt` is "Coarse dirt".
+pub fn plain(name: str) -> str {
+    let parts = name.split(":")
+    let own = parts[parts.len() - 1].replace("_", " ")
+    let first = own.floor_char_boundary(1)
+    let out = std.text.ascii_upper_str(own[0..first].clone())
+    out.push(own[first..])
+    out
 }
 
 priv fn knob_or(w: vein.World, name: str, or: f32) -> f32 {

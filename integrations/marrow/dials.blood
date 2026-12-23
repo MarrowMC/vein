@@ -6,10 +6,10 @@ const PROMISE: str = "Preview only. This world keeps the settings it was made wi
 /// Every setting as a slider under the name of its group.
 fn Screen.dials(mut s: Screen, th: kit_vanilla.VanillaTheme, r: marrow.Rect) needs { marrow.UiV2 } {
     let foot = 42.0
-    let well = kit_vanilla.mc_list_well_sdk(th, "vein.dials", marrow.rect(r.x, r.y, r.w, r.h - foot))
+    let well = kit_vanilla.mc_list_well_sdk(kit_vanilla.VanillaTheme.dark(), "vein.dials", marrow.rect(r.x, r.y, r.w, r.h - foot))
     let content: f32 = 2.0
     for g in s.groups { content += 14.0 + g.dials.len().to_f32() * (DIAL + 2.0) }
-    let down = scrolled(th, "vein.dials.list", well, content)
+    let down = scrolled(kit_vanilla.VanillaTheme.dark(), "vein.dials.list", well, content)
     let moved: Option<(str, f32)> = .None
     let help: Option<(str, str)> = .None
     let y = well.y + 2.0 - down
