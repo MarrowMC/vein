@@ -5,8 +5,8 @@ pub const DRY_FROM: f32 = 0.06
 
 /// The noise one row of land is built from, one value for each point. Kept from row to row.
 pub struct Fields {
-    priv dx: Vec<f32>
-    priv dz: Vec<f32>
+    pub dx: Vec<f32>
+    pub dz: Vec<f32>
     pub valley: Vec<f32>
     pub crest: Vec<f32>
     pub spur: Vec<f32>
@@ -64,11 +64,11 @@ pub fn Fields.fill(mut f: Fields, w: vein.World, p: Plan, row: [Place], x: i64, 
         deep = deep || g.land < -0.3
     }
     if belt || calm || deep {
-        vein.Noise { stream: w.stream("terrain.bend_x"), period: 9000.0 * s, octaves: 5, gain: 0.45 }.fill2(mut f.dx, wide, x, z, step)
-        vein.Noise { stream: w.stream("terrain.bend_z"), period: 9000.0 * s, octaves: 5, gain: 0.45 }.fill2(mut f.dz, wide, x, z, step)
+        vein.Noise { stream: w.stream("terrain.bend_x"), period: 9000.0 * s, octaves: 5, gain: 0.5 }.fill2(mut f.dx, wide, x, z, step)
+        vein.Noise { stream: w.stream("terrain.bend_z"), period: 9000.0 * s, octaves: 5, gain: 0.5 }.fill2(mut f.dz, wide, x, z, step)
         for i in 0..wide {
-            f.dx[i] *= 4200.0 * s
-            f.dz[i] *= 4200.0 * s
+            f.dx[i] *= 5600.0 * s
+            f.dz[i] *= 5600.0 * s
         }
     }
     if belt {

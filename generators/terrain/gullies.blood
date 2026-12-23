@@ -7,6 +7,7 @@ namespace vein.terrain
 /// meet, the stripes fork and join. Finer sizes follow the sides of coarser ones, so gullies branch.
 @derive(Copy) priv struct Gully { key: u32, cell: f64, wave: f32, strength: f32 }
 
+/// Stripes laid across one cell.
 pub const STRIPES: f32 = 1.5
 priv const WIDEST: f32 = 2048.0
 priv const FINEST: f32 = 8.0

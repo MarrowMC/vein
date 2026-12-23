@@ -23,6 +23,7 @@ priv fn plate_of(s: vein.Stream, cx: i64, cz: i64) -> Plate {
 /// The plates around a cell of the plate grid, kept while a row stays in that cell.
 pub struct Around { priv cx: i64, priv cz: i64, priv plates: Vec<Plate> }
 
+/// The plates around cell (0, 0). `meet` moves on to the cell it needs.
 pub fn Around.new(s: vein.Stream) -> Around {
     let a = Around { cx: 0, cz: 0, plates: [] }
     a.load(s, 0, 0)

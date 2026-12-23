@@ -20,6 +20,7 @@ namespace vein.terrain
     pub ceiling: f32
 }
 
+/// Every setting of this package.
 pub fn add_knobs(mut c: vein.Catalog) {
     c.knob("terrain.peak_height", 1850.0, 50.0, 29000.0, "Height of the tallest mountains above the sea, in blocks.")
     c.knob("terrain.ocean_depth", 1750.0, 20.0, 29000.0, "Depth of the open ocean, in blocks. Trenches go deeper.")
@@ -38,6 +39,7 @@ pub fn add_knobs(mut c: vein.Catalog) {
     c.knob("terrain.overhangs", 1.0, 0.0, 3.0, "How far cliffs lean out and are undercut. 0 leaves every wall upright.")
 }
 
+/// Looks up every knob once.
 pub fn Plan.read(w: vein.World) -> Plan {
     Plan {
         peak: w.knob("terrain.peak_height")
@@ -66,8 +68,10 @@ pub fn ease(from: f32, to: f32, v: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// `a` where `t` is 0, `b` where it is 1.
 @inline
 pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
+/// `v` held between 0 and 1.
 @inline
 pub fn unit(v: f32) -> f32 { v.max(0.0).min(1.0) }

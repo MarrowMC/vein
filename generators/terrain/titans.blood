@@ -1,5 +1,8 @@
 namespace vein.terrain
 
+/// How far the noise bends a giant out of shape, in blocks.
+const SWAY: f32 = 1700.0
+
 /// One giant peak: a pyramid with `sides` faces that steepen toward the top.
 @derive(Copy) priv struct Titan { x: i64, z: i64, reach: f32, top: f32, sides: u64, turn: f32 }
 
@@ -9,7 +12,7 @@ pub fn find_titans(w: vein.World, p: Plan, a: vein.Atlas) -> Vec<Titan> {
     let reach = 5200.0 * p.scale
     let gap = (reach * 5.5).to_i64()
     let wide = a.side.to_i64() * a.cell
-    let margin = reach.to_i64() * 2
+    let margin = reach.to_i64() * 2 + (SWAY * p.scale).to_i64()
     let out: Vec<Titan> = []
     for k in (a.z0 - margin).div_floor(gap)..=(a.z0 + wide + margin).div_floor(gap) {
         for i in (a.x0 - margin).div_floor(gap)..=(a.x0 + wide + margin).div_floor(gap) {
@@ -17,14 +20,16 @@ pub fn find_titans(w: vein.World, p: Plan, a: vein.Atlas) -> Vec<Titan> {
             let more = vein.mix(bits)
             let last = vein.mix(more)
             if vein.unit(last) < p.titans {
-                let size = vein.unit(vein.mix(last))
+                let bulk = vein.mix(last)
+                let size = vein.unit(bulk)
+                let facing = vein.mix(bulk)
                 out.push(Titan {
                     x: i * gap + (vein.unit(bits) * gap.to_f32()).to_i64()
                     z: k * gap + (vein.unit(more) * gap.to_f32()).to_i64()
                     reach: reach * (0.7 + 0.6 * size)
                     top: p.peak * (0.9 + 0.22 * size)
-                    sides: 3 + (last & 1)
-                    turn: vein.unit(bits << 20) * 6.2831853
+                    sides: 3 + (facing & 1)
+                    turn: vein.unit(facing) * 6.2831853
                 })
             }
         }
@@ -33,23 +38,25 @@ pub fn find_titans(w: vein.World, p: Plan, a: vein.Atlas) -> Vec<Titan> {
 }
 
 /// Lifts row `k` where a giant stands. Giants only stand in mountain country.
-pub fn raise_titans(p: Plan, titans: [Titan], a: vein.Atlas, mut row: [Ground], k: u64) {
+pub fn raise_titans(p: Plan, titans: [Titan], a: vein.Atlas, mut row: [Ground], f: Fields, k: u64) {
+    let sway = SWAY * p.scale
     for t in titans {
+        let far = t.reach + sway
         let dz = (a.z(k) - t.z).to_f32()
-        if dz.abs() < t.reach {
-            let from = ((t.x - a.x0).to_f32() - t.reach) / a.cell.to_f32()
-            let to = ((t.x - a.x0).to_f32() + t.reach) / a.cell.to_f32()
+        if dz.abs() < far {
+            let from = ((t.x - a.x0).to_f32() - far) / a.cell.to_f32()
+            let to = ((t.x - a.x0).to_f32() + far) / a.cell.to_f32()
             let first = from.max(0.0).min(row.len().to_f32()).to_u64()
             let last = to.max(0.0).min(row.len().to_f32()).to_u64()
             for i in first..last {
                 let at = k * a.side + i
                 let place = ease(0.22, 0.5, a.stress[at]) * ease(0.05, 0.3, a.land[at])
                 if place > 0.0 {
-                    let q = t.away((a.x(i) - t.x).to_f32(), dz)
+                    let q = t.away((a.x(i) - t.x).to_f32() + f.dx[i] * 0.3, dz + f.dz[i] * 0.3)
                     if q < 1.0 {
                         let face = (1.0 - q).pow(1.7) * t.top * place
                         let h = row[i].height
-                        row[i].height = h.max(0.0) * q.sqrt() + face.max(h.min(0.0))
+                        row[i].height = h.max(0.0) * ease(-0.2, 1.0, q) + face.max(h.min(0.0))
                         row[i].bands = row[i].bands.max((1.0 - q) * 0.5)
                     }
                 }

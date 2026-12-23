@@ -36,7 +36,7 @@ pub fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
             }
             f.fill(w, p, row, a.x0, a.z(k), a.cell)
             for i in 0..side { rows[r * side + i] = shape(p, row[i], f, i) }
-            raise_titans(p, titans, a, mut rows[r * side..r * side + side], k)
+            raise_titans(p, titans, a, mut rows[r * side..r * side + side], f, k)
         }
     }
     let base = std.Vec.filled<f32>(n, 0.0)

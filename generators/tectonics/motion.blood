@@ -12,6 +12,7 @@ namespace vein.tectonics
     pub age: vein.Noise
 }
 
+/// Reads the knobs and names the noise the plates move by.
 pub fn Motion.new(w: vein.World) -> Motion {
     let size = w.knob("tectonics.plate_size")
     Motion {
