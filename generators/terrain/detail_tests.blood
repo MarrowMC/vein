@@ -157,3 +157,46 @@ test "columns side by side meet" {
         for x in 0..2 { assert (left.height[left.at(32 + x, z)] - right.height[right.at(x, z)]).abs() < 0.01 }
     }
 }
+
+/// How many gaps only one or two blocks wide carving left between rock on both sides, along x, z and up.
+priv fn slits(solid: [bool], c: vein.Column, from: i64) -> u64 {
+    let n: u64 = 0
+    for at in 0..solid.len() {
+        let x = at % 32
+        let z = at / 32 % 32
+        let y = at / 1024
+        for way in 0..3u64 {
+            let stride = [1u64, 32, 1024][way]
+            let left = [31 - x, 31 - z, solid.len() / 1024 - 1 - y][way]
+            for wide in 2..4u64 {
+                if left < wide || !solid[at] || solid[at + stride] || !solid[at + stride * wide] { continue }
+                if wide == 3 && solid[at + stride * 2] { continue }
+                let was = grown(c, from, at) && !grown(c, from, at + stride) && grown(c, from, at + stride * wide)
+                if !was { n += 1 }
+            }
+        }
+    }
+    n
+}
+
+/// Whether block `at` lies under the ground of the column, before any carving.
+priv fn grown(c: vein.Column, from: i64, at: u64) -> bool {
+    c.height[c.at(at % 32, at / 32 % 32)] > (from * 32).to_f32() + (at / 1024).to_f32() + 0.5
+}
+
+test "bulges leave no slits" {
+    let w = bare()
+    let a = slope_atlas(w)
+    let n: u64 = 0
+    let dug: u64 = 0
+    let hidden: u64 = 0
+    for i in 0..40i64 {
+        let c = column_at(w, a, i % 10 * 4 - 50, i / 10 * 4 - 20, 1)
+        let solid = rock(w, c, 0)
+        n += slits(solid, c, 0)
+        for at in 0..solid.len() { if !solid[at] && grown(c, 0, at) { dug += 1 } }
+        for at in 1024..solid.len() { if solid[at] && !solid[at - 1024] { hidden += 1 } }
+    }
+    assert hidden > 300
+    assert n * 100 < dug
+}
