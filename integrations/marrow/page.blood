@@ -1,0 +1,42 @@
+namespace vein.marrow
+
+/// Marrow calls this for every key and click, before the game gets it. While Vein's screen covers Minecraft's page,
+/// the page gets none of them.
+pub fn on_input() needs { marrow.Core, marrow.Input } {
+    let state = marrow.Core.state_handle_get()
+    if state == 0 { return }
+    let desk = desk_of(state)
+    let ours = std.sync.Shared.with_mutex(desk) { mut s => s.making || (s.over && marrow.Input.mouse_buttons() != 0) }
+    std.sync.Shared.release_mutex(move desk)
+    if ours { marrow.Core.cancel_event() }
+}
+
+/// The button on Minecraft's Create New World page that opens the screen over it.
+fn Screen.invite(mut s: Screen) needs { marrow.Core, marrow.UiV2 } {
+    s.over = false
+    if !s.page { return }
+    let .Some(typed) = page_seed() else { return }
+    let (vw, vh) = marrow.UiV2.viewport()
+    // The page's own buttons start 36 pixels above the bottom.
+    let r = marrow.rect(((vw - 150.0) * 0.5).floor(), vh - 62.0, 150.0, 20.0)
+    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    let wanted = finish("vein.open", "Shape your Vein world", r)
+    s.over = marrow.UiV2.hit_test(r)
+    marrow.UiV2.pop_layer()
+    if !wanted { return }
+    s.show(Place { x: 0, z: 0 })
+    s.making = true
+    s.reseed(if typed.trim().is_empty() { vein.setup.seed_of("${marrow.Core.wall_time_ns()} first") >> 1 } else { vein.minecraft.seed_of(typed) })
+}
+
+/// Gives the page what was chosen once the screen is left, so that its own Create button makes the same world.
+fn Screen.tick_page(mut s: Screen) needs { marrow.Core, marrow.Input, marrow.WorldWrite } {
+    if !s.open { return }
+    s.ticks += 1
+    if !s.page { return s.hide() }
+    if !s.create && !s.leaving && !marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) { return }
+    if fill_page(written(s.settings()), vein.minecraft.seed_text(s.seed ?? 0), s.create) { return s.hide() }
+    s.create = false
+    s.leaving = false
+    s.problem = "Minecraft did not take the settings. Try again."
+}

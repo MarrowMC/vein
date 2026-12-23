@@ -1,7 +1,0 @@
-namespace vein.render
-
-pub fn put(mut px: [u8], at: u64, c: u32) {
-    px[at] = ((c >> 16) & 255).to_u8()
-    px[at + 1] = ((c >> 8) & 255).to_u8()
-    px[at + 2] = (c & 255).to_u8()
-}

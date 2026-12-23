@@ -8,7 +8,9 @@ Package {
         Dep { name: "vein.engine" }
         Dep { name: "vein.horizon" }
         Dep { name: "vein.look" }
-        Dep { name: "vein.standard" }
         Dep { name: "vein.minecraft" }
+        Dep { name: "vein.setup" }
+        Dep { name: "vein.standard" }
+        Dep { name: "vein.terrain" }
     ]
 }

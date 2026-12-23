@@ -5,7 +5,7 @@ priv fn add_material(mut c: vein.Catalog, mut p: Pack, state: str) {
     if c.find_material(state).is_some() { return }
     let block = block_of(state)
     if !block.contains(":") {
-        let known = game_block(block)
+        let known = game_block(if block.ends_with("_top") { block[..block.len() - 4] } else { block })
         if known.kind is .Air { p.note(block, "a block of the game Vein has no colour for") }
         c.material(state, if known.kind is .Air { .Plant } else { known.kind }, known.color)
         return
@@ -15,11 +15,13 @@ priv fn add_material(mut c: vein.Catalog, mut p: Pack, state: str) {
     let color = paint ?? 0x808080
     let kind = kind_of(p, block)
     let id = c.material(state, kind, color).to_u64()
-    c.materials[id].tint = kind is .Plant && is_grey(color)
+    c.materials[id].tint = (kind is .Plant || kind is .Leaf) && is_grey(color)
 }
 
-/// What a block is, going by the tool that digs it.
+/// What a block is, going by its tags.
 priv fn kind_of(p: Pack, block: str) -> vein.MaterialKind {
+    if tagged(p, "block", "minecraft:logs", block) || tagged(p, "block", "minecraft:logs_that_burn", block) { return .Wood }
+    if tagged(p, "block", "minecraft:leaves", block) { return .Leaf }
     if tagged(p, "block", "minecraft:mineable/pickaxe", block) { return .Rock }
     if tagged(p, "block", "minecraft:mineable/shovel", block) { return if tagged(p, "block", "minecraft:sand", block) { .Loose } else { .Soil } }
     .Plant

@@ -1,22 +1,23 @@
 namespace vein.setup
 
-/// Names of the views that show the same everywhere, because no stage works out what they show yet.
+/// Names of the views that show the same everywhere, because no stage works out what they show yet. Those shown only from
+/// near are not looked at.
 pub fn unfilled(l: vein.Land) -> Vec<str> needs { vein.Pipeline } fails { vein.Unloaded } {
-    let all = vein.render.layers(l.world)
+    let all = vein.look.layers(l.world)
     let flat = std.Vec.filled<bool>(all.len(), true)
     let first: Vec<f32> = []
     for cz in -2i64..2 {
         for cx in -2i64..2 {
             let c = vein.engine.column(l, cx, cz, l.world.cell * 16)?
-            let a = vein.render.atlas(l, c)?
-            if first.is_empty() { first = [vein.render.value(a, c, v.name, 0, 0) for v in all] }
+            let a = vein.look.atlas(l, c)?
+            if first.is_empty() { first = [vein.look.value(a, c, v.name, 0, 0) for v in all] }
             for i in 0..all.len() { flat[i] = flat[i] && !varies(a, c, all[i].name, first[i]) }
         }
     }
-    [all[i].name.clone() for i in 0..all.len() if flat[i]]
+    [all[i].name.clone() for i in 0..all.len() if flat[i] && !all[i].near]
 }
 
 priv fn varies(a: vein.Atlas, c: vein.Column, name: str, from: f32) -> bool {
-    for i in 0..1024 { if vein.render.value(a, c, name, i % 32, i / 32) != from { return true } }
+    for i in 0..1024 { if vein.look.value(a, c, name, i % 32, i / 32) != from { return true } }
     false
 }

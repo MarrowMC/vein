@@ -1,0 +1,147 @@
+namespace vein.compatibility
+
+const HERE: str = r#"{"type": "minecraft:in_square"}, {"type": "minecraft:biome"}"#
+const OAK: str = r#"{"type": "minecraft:tree", "config": {
+    "trunk_provider": {"type": "minecraft:simple_state_provider", "state": {"Name": "minecraft:oak_log", "Properties": {"axis": "y"}}},
+    "foliage_provider": {"type": "minecraft:simple_state_provider", "state": {"Name": "demo:leaves", "Properties": {"distance": "7", "persistent": "false"}}},
+    "trunk_placer": {"type": "minecraft:straight_trunk_placer", "base_height": 5, "height_rand_a": 0, "height_rand_b": 0},
+    "foliage_placer": {"type": "KIND", "radius": 2, "offset": 0, "height": 3},
+    "decorators": []}}"#
+
+// A biome with one feature, whose place and content are given.
+priv fn growing(rules: str, made: str) -> Pack {
+    let p = Pack.new()
+    put(mut p, "data/demo/worldgen/biome/bog.json", r#"{"temperature": 0.8, "downfall": 0.4, "features": [["minecraft:ore_dirt"], ["demo:thing"]]}"#)
+    put(mut p, "data/demo/worldgen/placed_feature/thing.json", r#"{"feature": "demo:made", "placement": [RULES]}"#.replace("RULES", rules))
+    put(mut p, "data/demo/worldgen/configured_feature/made.json", made)
+    p
+}
+
+priv fn oak(crown: str) -> str { OAK.replace("KIND", crown) }
+
+priv fn flower(name: str) -> str {
+    r#"{"type": "minecraft:simple_block", "config": {"to_place": {"type": "minecraft:simple_state_provider", "state": NAME}}}"#.replace("NAME", name)
+}
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < b * 0.1 }
+
+test "a tree of a mod is drawn from its settings" {
+    let p = growing(r#"{"type": "minecraft:count", "count": 3}, HERE"#.replace("HERE", HERE), oak("minecraft:blob_foliage_placer"))
+    let c = plain(mut p, Guide.read("")?)
+    assert c.plants.len() == 1
+    let tree = c.plants[0]
+    assert tree.name == "demo:thing"
+    assert tree.biomes == ["demo:bog"].to_vec()
+    assert near(tree.cover, 12.0)
+    assert tree.looks.len() == TREE_LOOKS
+    let shape = c.shapes[tree.looks[0].shape.to_u64()]
+    assert shape.turns
+    assert shape.reach == 2
+    let logs = shape.parts.filter { a => c.materials[a.material.to_u64()].name == "oak_log" }
+    assert logs.len() == 5
+    assert logs.all { a => a.x == 0 && a.z == 0 }
+    let leaf = c.materials[(c.find_material("demo:leaves[distance=1,persistent=false]") ?? 0).to_u64()]
+    assert leaf.name.starts_with("demo:leaves")
+    assert p.notes.any { n => n.what == "features of the game itself" }
+}
+
+test "the same files and seed draw the same trees" {
+    let one = growing(HERE, oak("minecraft:blob_foliage_placer"))
+    let two = growing(HERE, oak("minecraft:blob_foliage_placer"))
+    let g = Guide.read("")?
+    let (a, b) = provide { PlainGrowth } { (read_mods(mut one, g, 5), read_mods(mut two, g, 5)) }
+    assert a.shapes.len() == b.shapes.len() && !a.shapes.is_empty()
+    for i in 0..a.shapes.len() { assert a.shapes[i].parts.map { q => (q.x, q.y, q.z, q.material) } == b.shapes[i].parts.map { q => (q.x, q.y, q.z, q.material) } }
+}
+
+test "a tree with a crown nobody can draw is left out and reported" {
+    let p = growing(HERE, oak("demo:odd"))
+    let c = plain(mut p, Guide.read("")?)
+    assert c.plants.is_empty()
+    assert p.notes.any { n => n.what == "demo:odd" }
+}
+
+priv layer Odd: Growth needs { Growth } {
+    fn draw(piece: Piece, kind: str, c: std.json.Cursor, mut d: Drawing) -> bool fails { std.json.Bad } {
+        if piece != .Crown || kind != "demo:odd" { return Growth.draw(piece, kind, c, mut d)? }
+        let ends = d.ends.clone()
+        for e in ends { d.leaf(e.x, e.y, e.z) }
+        true
+    }
+    ..
+}
+
+test "a port draws the crowns its mod has code for" {
+    let p = growing(HERE, oak("demo:odd"))
+    let c = provide { PlainGrowth, Odd } { read_mods(mut p, Guide.read("")?) }
+    assert c.plants.len() == 1
+    assert c.shapes[c.plants[0].looks[0].shape.to_u64()].parts.len() == 6
+}
+
+test "a patch covers the part of the land its rules say" {
+    let rules = r#"{"type": "minecraft:rarity_filter", "chance": 4}, HERE, {"type": "minecraft:count", "count": 60},
+        {"type": "minecraft:random_offset", "xz_spread": {"type": "minecraft:trapezoid", "min": -7, "max": 7}, "y_spread": 0},
+        {"type": "minecraft:block_predicate_filter", "predicate": {"type": "minecraft:matching_blocks", "blocks": "demo:peat", "offset": [0, -1, 0]}}"#
+    let p = growing(rules.replace("HERE", HERE), flower(r#"{"Name": "demo:bell"}"#))
+    let c = plain(mut p, Guide.read("")?)
+    let bell = c.plants[0]
+    assert bell.ground == ["demo:peat"].to_vec()
+    assert bell.share < 0.3
+    // Four squares of 256 blocks hold one patch of up to 60 flowers.
+    assert bell.cover * bell.share > 30.0 && bell.cover * bell.share < 61.0
+}
+
+test "a double plant gets its upper half" {
+    let p = growing(HERE, flower(r#"{"Name": "demo:reed", "Properties": {"half": "lower"}}"#))
+    let c = plain(mut p, Guide.read("")?)
+    let parts = c.shapes[c.plants[0].looks[0].shape.to_u64()].parts
+    assert parts.map { a => c.materials[a.material.to_u64()].name.clone() } == ["demo:reed[half=lower]", "demo:reed[half=upper]"].to_vec()
+    let own = growing(HERE, flower(r#"{"Name": "minecraft:large_fern", "Properties": {"half": "lower"}}"#))
+    let c = plain(mut own, Guide.read("")?)
+    let parts = c.shapes[c.plants[0].looks[0].shape.to_u64()].parts
+    assert parts.map { a => c.materials[a.material.to_u64()].name.clone() } == ["large_fern", "large_fern_top"].to_vec()
+}
+
+test "what grows in caves or under water is left out and reported" {
+    let p = growing(r#"{"type": "minecraft:height_range"}"#, flower(r#"{"Name": "demo:bell"}"#))
+    let c = plain(mut p, Guide.read("")?)
+    assert c.plants.is_empty()
+    assert p.notes.any { n => n.what == "demo:thing" }
+}
+
+test "a choice between features shares out how often they grow" {
+    let made = r#"{"type": "minecraft:random_selector", "config": {"features": [{"chance": 0.25, "feature": {"feature": ONE, "placement": []}}], "default": {"feature": TWO, "placement": []}}}"#
+    let one = flower(r#"{"Name": "demo:a"}"#)
+    let two = flower(r#"{"Name": "demo:b"}"#)
+    let p = growing(r#"{"type": "minecraft:count", "count": 2}"#, made.replace("ONE", one).replace("TWO", two))
+    let c = plain(mut p, Guide.read("")?)
+    assert c.plants.len() == 2
+    assert near(c.plants[1].cover / c.plants[0].cover, 3.0)
+}
+
+test "merging gives shapes and materials the numbers of the world" {
+    let p = growing(HERE, oak("minecraft:blob_foliage_placer"))
+    let added = plain(mut p, Guide.read("")?)
+    let world = vein.Catalog.new(1)
+    world.material("rock", .Rock, 0x808080)
+    world.material("oak_log", .Wood, 0x604020)
+    world.shape([vein.Part { x: 0, y: 0, z: 0, material: 1 }], true)
+    merge(mut world, added)
+    let shape = world.shapes[world.plants[0].looks[0].shape.to_u64()]
+    let named = shape.parts.map { a => world.materials[a.material.to_u64()].name.clone() }
+    assert named.contains("oak_log") && named.contains("demo:leaves[distance=1,persistent=false]")
+    assert named.len() == added.shapes[0].parts.len()
+    assert world.materials.filter { m => m.name == "oak_log" }.len() == 1
+}
+
+test "grey leaves take the colour of the biome they grow in" {
+    let p = growing(HERE, oak("minecraft:blob_foliage_placer"))
+    put(mut p, "data/demo/worldgen/biome/bog.json", r##"{"effects": {"foliage_color": "#ff8000"}, "features": [["demo:thing"]]}"##)
+    put(mut p, "data/minecraft/tags/block/leaves.json", r#"{"values": ["demo:leaves"]}"#)
+    let c = plain(mut p, Guide.read("")?)
+    let leaf = c.materials[(c.find_material("demo:leaves[distance=1,persistent=false]") ?? 0).to_u64()]
+    assert leaf.tint
+    assert leaf.color == 0x804000
+    let log = c.materials[(c.find_material("oak_log") ?? 0).to_u64()]
+    assert !log.tint && log.color != 0
+}

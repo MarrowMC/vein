@@ -3,7 +3,7 @@ namespace vein.erosion
 /// Rivers cut the land of each realm down toward its outlets, and slopes slide to what their rock can stand.
 pub layer Stage: vein.Erosion needs { std.tasks.Tasks } {
     fn declare(mut c: vein.Catalog) {
-        c.knob("erosion.strength", 1.0, 0.0, 8.0, "How deep rivers cut. 0 leaves the land as Terrain made it.")
+        c.knob("erosion.strength", 1.0, 0.0, 8.0, "How deep rivers cut. 0 leaves the land as Terrain made it, without rivers.")
         c.knob("erosion.rounds", 8.0, 1.0, 60.0, "How often rivers look for better ways. More gives longer, smoother river trees.")
         c.knob("erosion.talus", 1.0, 0.2, 5.0, "How steep slopes stand before they slide. Low is rounded, high is sheer.")
         c.knob("erosion.basin_depth", 260.0, 0.0, 4000.0, "Blocks the land sinks from the border of a realm toward its middle.")
@@ -13,11 +13,13 @@ pub layer Stage: vein.Erosion needs { std.tasks.Tasks } {
     }
 
     fn atlas(w: vein.World, mut a: vein.Atlas) {
-        if w.knob("erosion.strength") > 0.0 {
-            sink_middle(w, mut a)
-            open_gaps(mut a)
-            wear_down(w, mut a)
+        if w.knob("erosion.strength") <= 0.0 {
+            for i in 0..a.down.len() { a.down[i] = i.to_u32() }
+            return
         }
+        sink_middle(w, mut a)
+        open_gaps(mut a)
+        wear_down(w, mut a)
     }
 }
 

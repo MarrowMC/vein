@@ -10,8 +10,6 @@ pub struct Greeting {
 
 /// Counts up when the bytes below mean something else.
 const FORM: u16 = 1
-/// Longest greeting that is read.
-pub const GREETING_MOST: u64 = 4096
 
 pub fn Greeting.write(g: Greeting) -> Vec<u8> {
     let b = std.bytes.Bytes.new()

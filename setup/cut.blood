@@ -1,7 +1,7 @@
 namespace vein.setup
 
 /// A square of land to cut out of the world: `across` squares of 32 points on each side, `step` blocks between points.
-@derive(Copy) pub struct Block { pub step: i64, pub cx: i64, pub cz: i64, pub across: u64 }
+@derive(Copy, Eq) pub struct Block { pub step: i64, pub cx: i64, pub cz: i64, pub across: u64 }
 
 /// The four sides of a block of land, north, east, south and west, each read from west to east or north to south.
 /// `px` holds them one after another as red, green, blue and alpha, every row a step higher than the one before it.
@@ -30,6 +30,11 @@ pub fn faces(l: vein.Land, b: Block, low: i64, high: i64) -> Faces needs { vein.
         }
         for n in 0..stacks.len() {
             for i in 0..32 { draw(l.world, colors, stacks[n], if flat { i } else { edge }, if flat { edge } else { i }, bottom, rows, mut out.px, (f * rows * wide + n * 32 + i) * 4, wide * 4) }
+        }
+        // Under the floor of the world the lowest rock goes on.
+        let first = std.num.max(l.world.floor.div_floor(tall) - bottom, 0).to_u64() * 32
+        for row in 0..first {
+            for i in 0..wide * 4 { out.px[(f * rows + row) * wide * 4 + i] = out.px[(f * rows + first) * wide * 4 + i] }
         }
     }
     out

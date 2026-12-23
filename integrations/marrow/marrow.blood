@@ -4,7 +4,7 @@ Mod {
     version: "0.1.0"
     side: .Both
     mc: ["26.1.2"]
-    caps: [.Gen, .Net, .Render, .WorldRead]
-    hooks: [.Background, .ChunkGen, .ClientTick, .PlayerJoin, .Shutdown, .WorldRenderInstanced]
+    caps: [.Gen, .Hud, .Input, .Net, .Render, .WorldRead, .WorldWrite]
+    hooks: [.Background, .ChunkGen, .ClientTick, .Hud2d, .Init, .Input, .PlayerJoin, .Shutdown, .WorldRenderInstanced]
     deps: []
 }

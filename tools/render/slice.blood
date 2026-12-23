@@ -10,7 +10,7 @@ pub fn slice(l: vein.Land, cx: i64, nx: u64, z: i64, step: i64, low: i64, high: 
     let out = std.Vec.filled<u8>(wide * tall * 4, 255)
     for y in 0..tall {
         let sky = vein.look.blend(0xcfe3f2, 0x8fb8dc, 1.0 - y.to_f32() / tall.to_f32())
-        for x in 0..wide { put(mut out, (y * wide + x) * 4, sky) }
+        for x in 0..wide { vein.look.put(mut out, (y * wide + x) * 4, sky) }
     }
     let cz = z.div_floor(32 * step)
     let row = z.rem_floor(32 * step).div_floor(step).to_u64()
@@ -21,7 +21,7 @@ pub fn slice(l: vein.Land, cx: i64, nx: u64, z: i64, step: i64, low: i64, high: 
                 let line = tall - 1 - ((c.cy - bottom).to_u64() * 32 + y)
                 for x in 0..32 {
                     let b = c.blocks[c.at(x, y, row)]
-                    if b != vein.AIR { put(mut out, (line * wide + left + x) * 4, l.world.catalog.materials[b.to_u64()].color) }
+                    if b != vein.AIR { vein.look.put(mut out, (line * wide + left + x) * 4, l.world.catalog.materials[b.to_u64()].color) }
                 }
             }
         }

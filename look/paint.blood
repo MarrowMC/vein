@@ -1,27 +1,48 @@
-namespace vein.render
+namespace vein.look
 
 /// Draws the 32 x 32 points of a column into `px`, a picture `wide` pixels across, with its corner at (`left`, `top`).
 pub fn paint(l: vein.Land, c: vein.Column, what: Layer, colors: [u32], mut px: [u8], left: u64, top: u64, wide: u64) {
-    let land = if what.name == "relief" { vein.look.ground(l.world, colors, c, 0) } else { [] }
-    let .Ok(a) = try atlas(l, c) else { return }
+    let own = bare(l, c, what, colors)
+    let soft: f32 = match what.name {
+        "relief" => 0.0
+        "biome" => 0.6
+        "rock" => 0.4
+        _ => 0.75
+    }
     for z in 0..32 {
         for x in 0..32 {
             let at = c.at(x, z)
-            let lit = light(c, at)
-            let color = match what.name {
-                "relief" => relief(c, at, land[z * 32 + x], lit)
-                "biome" => vein.look.shade(l.world.catalog.biomes[c.biome[at].to_u64()].color, 0.6 + lit * 0.4)
-                "rock" => vein.look.shade(l.world.catalog.materials[c.bedrock[at].to_u64()].color, 0.4 + lit * 0.6)
-                "plate" => {
-                    let stress = value(a, c, "plate", x, z)
-                    let own = vein.look.blend(distinct(a.plate[a.index(c.x(x), c.z(z))].to_i64()), 0xf1ede2, 0.45)
-                    vein.look.shade(vein.look.blend(own, what.scale.color(stress), stress.abs().sqrt().min(1.0)), 0.75 + lit * 0.25)
-                }
-                _ => vein.look.shade(what.scale.color(value(a, c, what.name, x, z)), 0.75 + lit * 0.25)
+            let color = if what.name == "relief" && c.water[at] > c.height[at] {
+                sea(c.water[at] - c.height[at])
+            } else {
+                shade(own[z * 32 + x], soft + light(c, at) * (1.0 - soft))
             }
             put(mut px, ((top + z) * wide + left + x) * 4, color)
         }
     }
+}
+
+/// What a view shows at the 32 x 32 points of a column, before light and water. Black where the land is not loaded.
+pub fn bare(l: vein.Land, c: vein.Column, what: Layer, colors: [u32]) -> Vec<u32> {
+    if what.name == "relief" { return ground(l.world, colors, c, 0) }
+    let out = std.Vec.filled<u32>(1024, 0)
+    let .Ok(a) = try atlas(l, c) else { return out }
+    for z in 0..32 {
+        for x in 0..32 {
+            let at = c.at(x, z)
+            out[z * 32 + x] = match what.name {
+                "biome" => l.world.catalog.biomes[c.biome[at].to_u64()].color
+                "rock" => l.world.catalog.materials[c.bedrock[at].to_u64()].color
+                "plate" => {
+                    let stress = value(a, c, "plate", x, z)
+                    let own = blend(distinct(a.plate[a.index(c.x(x), c.z(z))].to_i64()), 0xf1ede2, 0.45)
+                    blend(own, what.scale.color(stress), stress.abs().sqrt().min(1.0))
+                }
+                _ => what.scale.color(value(a, c, what.name, x, z))
+            }
+        }
+    }
+    out
 }
 
 priv fn vein.Column.x(c: vein.Column, x: u64) -> i64 { (c.cx * 32 + x.to_i64()) * c.step }
@@ -36,17 +57,13 @@ priv fn light(c: vein.Column, at: u64) -> f32 {
     ((1.0 + dx * 0.9 + dz * 0.9) / (1.0 + dx * dx + dz * dz).sqrt()).max(0.15).min(1.6)
 }
 
-/// Lit ground, with water that darkens as it deepens.
-priv fn relief(c: vein.Column, at: u64, land: u32, lit: f32) -> u32 {
-    if c.water[at] <= c.height[at] { return vein.look.shade(land, lit) }
-    let deep = ((c.water[at] - c.height[at]) / 400.0).min(1.0)
-    vein.look.blend(0x3f86c8, 0x0c2147, deep.sqrt())
-}
+/// Water that darkens as it deepens.
+priv fn sea(deep: f32) -> u32 { blend(0x3f86c8, 0x0c2147, (deep / 400.0).min(1.0).sqrt()) }
 
 /// A colour of its own for each number.
 priv fn distinct(n: i64) -> u32 {
-    let hue = (vein.look.tone(n, 3) * 255.0).to_u32()
-    vein.look.blend(hue << 16 | (vein.look.tone(n, 5) * 255.0).to_u32() << 8 | (vein.look.tone(n, 7) * 255.0).to_u32(), 0xb8b0a0, 0.35)
+    let hue = (tone(n, 3) * 255.0).to_u32()
+    blend(hue << 16 | (tone(n, 5) * 255.0).to_u32() << 8 | (tone(n, 7) * 255.0).to_u32(), 0xb8b0a0, 0.35)
 }
 
 /// The atlas a column was made from.

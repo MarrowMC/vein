@@ -4,7 +4,9 @@ const HELP: str = """
 vein map    [view=relief] [x=0 z=0] [size=1024] [step=64]   a picture from above, centred on x, z
 vein view   [x=0 z=0] [up=2] [look=0] [tilt=0] [fov=70] [far=30000] [size=1280]   what an eye sees there
             look is a compass bearing: 0 north, 90 east. view=auto finds a low place facing a tall wall near x, z.
+            view=start stands where a new player does.
             Also sun=BEARING sun_height=32 haze=1 detail=800 smooth=2.
+vein block  [view=relief] [x=0 z=0] [step=32] [look=35] [tilt=30] [tall=1.5] [size=1024]   512 x 512 points cut out of the world, round the likely start unless x or z is given
 vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the world along x
 vein speed  [x=0 z=0]                                       how long each scale takes there, against its budget. Fails when over three times running.
 vein horizon [x=0 z=0] [up=2] [look=0] [distance=65536]     works out distant land there and draws it. Prints time and memory against
@@ -12,6 +14,7 @@ vein horizon [x=0 z=0] [up=2] [look=0] [distance=65536]     works out distant la
 vein knobs                                                  every setting, with its range
 Common: seed=1 profile=profiles/standard.toml out=out/vein.png, and any knob, such as terrain.peak_height=3000.
 mod=PATH adds the biomes of a Minecraft mod, a jar or its folder; guide=PATH says where they belong. Both may be given again.
+only=BIOME makes the whole world that biome, to look at its ground.
 Views: relief, biome, rock, plate, height, depth, slope, temperature, rain, wind, land, stress, uplift, hardness, sediment,
 flow, soil, fertility, or a layer a mod added.
 size is in pixels, step is blocks per pixel, a power of 2 up to 4096. Above 64 the picture comes from the far atlas.
@@ -24,9 +27,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         for path in o.mods { pack.add(path)? }
         let guide = vein.compatibility.Guide.read("")?
         for path in o.guides { guide.add(std.sys.Fs.read_text(path)?)? }
-        let added = vein.compatibility.read_mods(mut pack, guide)
+        let added = provide { vein.compatibility.PlainGrowth, vein.regions_unexplored.Growth } { vein.compatibility.read_mods(mut pack, guide, o.seed) }
         for n in pack.notes { std.sys.Stdio.eprintln("${n.what}: ${n.why}") }
-        provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(move added) } { run(o)? }
+        provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(move added), Only(o.only.clone()) } { run(o)? }
         0
     } catch {
         OverBudget { name } => complain("over budget: $name")
@@ -51,10 +54,12 @@ priv fn complain(text: str) -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein.Pipeline }
-    fails { std.sys.IoError, std.Malformed, toml.Error, vein.engine.BadSetting, vein.Unloaded, image.Error, OverBudget } {
+    fails { std.sys.IoError, std.Malformed, toml.Error, vein.engine.BadSetting, vein.Unloaded, image.Error, OverBudget, BadOption } {
     let base = vein.profiles.read_settings(std.sys.Fs.read_text(o.profile)?)?
     let w = vein.engine.open("tool", o.seed, vein.engine.merge(move base, o.settings))?
-    for m in w.missing { std.sys.Stdio.eprintln("no material or biome named ${m.name}, wanted by ${m.by}") }
+    if w.catalog.biomes.is_empty() { fail BadOption { text: "only=${o.only}, no biome has that name" } }
+    // With one biome kept, every name of another is missing on purpose.
+    if o.only.is_empty() { for m in w.missing { std.sys.Stdio.eprintln("no material or biome named ${m.name}, wanted by ${m.by}") } }
     match o.verb {
         "map" => {
             let half = o.size.to_i64() * o.step / 2
@@ -66,7 +71,7 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             let land = vein.Land.new(move w)
             vein.engine.reach(mut land, cx, cz, n, n, o.step)
             let t1 = std.perf.now_ns()
-            let what = vein.render.layer(land.world, o.view_as)
+            let what = vein.look.layer(land.world, o.view_as)
             let pic = vein.render.map(land, what, cx, cz, n, n, o.step)?
             save(o.out, pic, t0, t1)?
         }
@@ -79,10 +84,30 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
                 eye = vein.render.Camera { x: spot.x, z: spot.z, look: spot.look, tilt: spot.tilt, ..eye }
                 std.sys.Stdio.write_out("x=${spot.x} z=${spot.z} look=${spot.look} tilt=${spot.tilt}\n")?
             }
+            if o.view_as == "start" {
+                let s = vein.engine.spawn(mut land)?
+                eye = vein.render.Camera { x: s.x, z: s.z, ..eye }
+                std.sys.Stdio.write_out("x=${s.x} y=${s.y} z=${s.z}\n")?
+            }
             let sight = vein.render.prepare(mut land, eye, 9.0 / 16.0)?
             let t1 = std.perf.now_ns()
             std.sys.Stdio.write_out("ground at ${sight.ground}, ${sight.squares} squares, ${land.near.len()} realms\n")?
             save(o.out, vein.render.draw(sight, o.size, o.size * 9 / 16, eye.smooth), t0, t1)?
+        }
+        "block" => {
+            let t0 = std.perf.now_ns()
+            let wide = 32 * o.step
+            let land = vein.Land.new(move w)
+            vein.engine.reach(mut land, -16, -16, 32, 32, land.world.cell * 2)
+            let spot = if o.x == 0 && o.z == 0 { vein.setup.spawn(land)? } else { vein.Spot { x: o.x, y: 0, z: o.z } }
+            let at = vein.setup.Block { step: o.step, cx: (spot.x - wide * 8).div_floor(wide), cz: (spot.z - wide * 8).div_floor(wide), across: 16 }
+            vein.engine.reach(mut land, at.cx, at.cz, at.across, at.across, at.step)
+            let t1 = std.perf.now_ns()
+            let m = vein.setup.scene(land, at, vein.look.layer(land.world, o.view_as), o.tall)?
+            let eye = vein.setup.Eye { turn: o.camera.look, tilt: o.camera.tilt }
+            let high = o.size * 3 / 4
+            let px = vein.setup.picture(m, eye.matrix(m.extent, 4.0 / 3.0), o.size, high)
+            save(o.out, image.Image { w: o.size.to_u32(), h: high.to_u32(), pixels: move px }, t0, t1)?
         }
         "slice" => {
             let wide = 32 * o.step

@@ -1,24 +1,5 @@
 namespace vein.setup
 
-test "a saved profile reads back as the same settings" {
-    let preset = Preset.read("high", "# Tall.\n[terrain]\npeak_height = 2500\nhills = 0.3\n")
-    assert preset.help == "Tall."
-    let changed: Map<str, f32> = Map.new()
-    changed.insert("terrain.hills", 0.123)
-    changed.insert("climate.warmth", -3.5)
-    let c = Choice { preset, seed: 4, changed }
-    let again = Preset.read("mine", c.profile("Mine."))
-    assert again.wrong == ""
-    assert again.help == "Mine."
-    let want = c.settings()
-    assert again.settings.len() == 3 && want.len() == 3
-    want.for_each { key, v => assert again.settings.get(key)? == v }
-}
-
-test "a profile that cannot be used says why" {
-    assert Preset.read("a", "[terrain]\nhills = \"tall\"\n").wrong == "terrain.hills: expected a number, true or false"
-}
-
 test "seeds are numbers, or words that always mean the same" {
     assert seed_of(" 42 ") == 42
     assert seed_of("glacier") == seed_of("glacier")
@@ -28,11 +9,14 @@ test "seeds are numbers, or words that always mean the same" {
 test "every knob is in one group, and a slider's middle is the default" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let w = vein.engine.open("a", 1, Map.new())?
-        let all = groups(w, [Preset.read("p", "[terrain]\npeak_height = 900\n")])
+        let tall = Preset { name: "p", help: "", settings: Map.new() }
+        tall.settings.insert("terrain.peak_height", 900.0)
+        let all = groups(w, [tall])
         let seen: u64 = 0
-        for g in all {
-            for d in g.dials {
+        for g in mut all {
+            for d in mut g.dials {
                 seen += 1
+                if d.main { d.end_at(4000.0) }
                 assert d.main == (d.knob.name == "terrain.peak_height")
                 let half = d.knob.min + (d.knob.max - d.knob.min) * 0.5f32.pow(d.curve)
                 let ends = d.knob.default == d.knob.min || d.knob.default == d.knob.max
@@ -44,12 +28,19 @@ test "every knob is in one group, and a slider's middle is the default" {
     }
 }
 
+test "catalog names are shown in plain words" {
+    assert vein.look.plain("minecraft:coarse_dirt") == "Coarse dirt"
+    assert vein.look.plain("rock") == "Rock"
+    assert vein.look.plain("") == ""
+}
+
 test "views that no stage fills are told apart from the rest" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let l = vein.Land.new(vein.engine.open("a", 1, Map.new())?)
         vein.engine.reach(mut l, -2, -2, 4, 4, l.world.cell * 16)
         let names = unfilled(l)?
         for name in ["relief", "biome", "height", "temperature"] { assert !names.contains(name) }
+        assert !names.contains("flow")
     }
 }
 
@@ -71,7 +62,7 @@ test "a cut and the spawn agree with the land" {
         let l = vein.Land.new(vein.engine.open("a", 1, Map.new())?)
         vein.engine.reach(mut l, -17, -17, 34, 34, l.world.cell * 2)
         let s = spawn(l)?
-        let what = vein.render.layer(l.world, "height")
+        let what = vein.look.layer(l.world, "height")
         let there = read(l, what, s.x, s.z, l.world.cell * 2)?
         assert there.value >= 3.0
         let cut = side(l, Line { ax: s.x, az: s.z, bx: s.x + 256000, bz: s.z }, 100, 20)?
@@ -80,7 +71,33 @@ test "a cut and the spawn agree with the land" {
     }
 }
 
-test "every world starts on dry, gentle ground in the open" {
+test "a world is shown with its start well inside a block of more land than the start alone would give" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let l = vein.Land.new(vein.engine.open("a", 99, Map.new())?)
+        let step = l.world.cell * 2
+        let size: i64 = 16384
+        vein.engine.reach(mut l, -8, -8, 16, 16, step)
+        let s = spawn(l)?
+        let p = prospect(l, s, size)?
+        let patch = step * PATCH
+        assert (p.x - s.x).abs() <= slack(size) + patch && (p.z - s.z).abs() <= slack(size) + patch
+        assert (p.peak.x - p.x).abs() <= size / 2 && (p.peak.z - p.z).abs() <= size / 2 && p.peak.y >= s.y
+        assert above(l, p.x, p.z, size)? > above(l, s.x.div_floor(patch) * patch, s.z.div_floor(patch) * patch, size)? * 1.2
+        let all = read(l, vein.look.layer(l.world, "height"), p.peak.x, p.peak.z, step)?
+        assert all.value.to_i64() == p.peak.y
+    }
+}
+
+priv fn above(l: vein.Land, x: i64, z: i64, size: i64) -> f32 needs { vein.Pipeline } fails { vein.Unloaded } {
+    let patch = l.world.cell * 2 * PATCH
+    let sum: f32 = 0.0
+    for k in 0..size / patch {
+        for i in 0..size / patch { sum += heap(l, (x - size / 2).div_floor(patch) + i, (z - size / 2).div_floor(patch) + k, l.world.cell * 2)?.0 }
+    }
+    sum
+}
+
+test "every world starts on dry, gentle ground in the open with high land in sight" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let seeds = [1u64, 2, 3, 12, 25, 58]
         let good = std.tasks.par_map_dynamic(seeds, 1) { seed => (try starts_well(seed)).ok().unwrap_or(false) }
@@ -94,4 +111,53 @@ priv fn starts_well(seed: u64) -> bool needs { vein.Pipeline } fails { vein.Unlo
     let c = vein.engine.column(l, s.x.div_floor(32), s.z.div_floor(32), 1)?
     let at = c.at(s.x.rem_floor(32).to_u64(), s.z.rem_floor(32).to_u64())
     vein.engine.in_the_open(l, s)? && c.height[at] >= 3.0 && c.water[at] <= c.height[at] && c.slope[at] <= 0.35 && s.y == c.height[at].ceil().to_i64() + 1
+        && highest_near(l, s)? >= s.y.to_f32() + 200.0
+}
+
+priv fn highest_near(l: vein.Land, s: vein.Spot) -> f32 needs { vein.Pipeline } fails { vein.Unloaded } {
+    let what = vein.look.layer(l.world, "height")
+    let high: f32 = 0.0
+    for k in 0..15 {
+        for i in 0..15 { high = high.max(read(l, what, s.x + (i.to_i64() - 7) * 384, s.z + (k.to_i64() - 7) * 384, l.world.cell * 2)?.value) }
+    }
+    high
+}
+
+test "a block of land is closed, faces outward, and its top is in the picture where it is said to be" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let land = vein.Land.new(vein.engine.open("minecraft:overworld", 12345, Map.new())?)
+        let step = land.world.cell * 2
+        vein.engine.reach(mut land, 0, 0, 2, 2, step)
+        let m = scene(land, Block { step, cx: 0, cz: 0, across: 2 }, vein.look.layer(land.world, "height"), 2.0)?
+        assert m.side == 65 && m.low < m.high && m.found.is_empty()
+        for part in [m.land.clone(), m.water.clone()] {
+            for i in part.order { assert i.to_u64() < part.corners.len() }
+            for c in part.corners { assert c.u >= 0.0 && c.u <= 1.0 && c.v >= 0.0 && c.v <= 1.0 }
+        }
+        for n in 0u64..64 * 64 * 2 {
+            let (a, b, c) = (m.land.corners[m.land.order[n * 3].to_u64()], m.land.corners[m.land.order[n * 3 + 1].to_u64()], m.land.corners[m.land.order[n * 3 + 2].to_u64()])
+            assert (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z) > 0.0
+        }
+        let matrix = Eye {}.matrix(m.extent, 1.5)
+        let px = picture(m, matrix, 96, 64)
+        assert px == picture(m, matrix, 96, 64)
+        assert px[3] == 0 && px[px.len() - 1] == 0
+        let middle = m.land.corners[32 * 65 + 32]
+        let (x, y) = seen(matrix, middle.x, middle.y, middle.z)
+        let at = ((0.5 - y * 0.5) * 64.0).to_u64() * 96 + ((x * 0.5 + 0.5) * 96.0).to_u64()
+        assert px[at * 4 + 3] == 255
+    }
+}
+
+test "the colours of heights reach the ends of the land, with the shore at the sea" {
+    let s = vein.look.Scale { lo: -10.0, hi: 30.0, stops: [0x000000, 0x404040, 0x808080, 0xc0c0c0, 0xffffff] }
+    let span = ends(-900.0, 1500.0)
+    assert height_color(s, span, -900.0) == 0x000000 && height_color(s, span, 0.0) == 0x404040 && height_color(s, span, 1500.0) == 0xffffff
+    assert ends(40.0, 60.0).0 < 0.0
+}
+
+test "the eye turns so that high land lies behind the start" {
+    assert turn_to(1000, -1000) == 35.0 && turn_to(1000, 1000) == 125.0
+    assert turn_to(-1000, 1000) == 215.0 && turn_to(-1000, -1000) == 305.0
+    assert turn_to(0, 0) == Eye {}.turn
 }

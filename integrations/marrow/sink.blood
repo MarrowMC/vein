@@ -1,0 +1,72 @@
+namespace vein.marrow
+
+/// Keeps the eye above the wide land, which shows first. No river has cut it yet, so it may stand a hundred blocks above
+/// the ground the player is on. From below, only the walls at its edges would show, as towers.
+pub struct Sink {
+    priv roofs: Vec<Roof>
+    /// How far down the wide land is drawn.
+    priv deep: f32
+}
+
+/// A sheet of wide land. `high` has the highest point of each 8th by 8th of it, x first.
+@derive(Copy) priv struct Roof { id: u64, at: vein.horizon.Square, high: [f32; 64] }
+
+/// Squares along one side of a part.
+const PART: u64 = ACROSS / 8
+/// The land stays this far under the eye.
+const UNDER: f32 = 10.0
+/// The land follows an eye that rises only in steps this large, so that it does not jump along with the player.
+const SLACK: f32 = 32.0
+/// A sheet nearer than this many of its steps is still to be made finer.
+const PASSING: i64 = 64
+
+pub fn Sink.new() -> Sink { Sink { roofs: [], deep: 0.0 } }
+
+/// Takes note of a sheet of wide land.
+pub fn Sink.add(mut s: Sink, sheet: vein.horizon.Sheet) {
+    let high = [vein.DRY; 64]
+    for n in 0..64 {
+        for k in 0..=PART {
+            for i in 0..=PART {
+                let x = n % 8 * PART + i + vein.horizon.PAD
+                let z = n / 8 * PART + k + vein.horizon.PAD
+                high[n] = high[n].max(sheet.top(x, z))
+            }
+        }
+    }
+    s.roofs.push(Roof { id: sheet.id, at: sheet.at, high })
+}
+
+/// Forgets a sheet, if it is one of these.
+pub fn Sink.drop(mut s: Sink, id: u64) {
+    for n in 0..s.roofs.len() {
+        if s.roofs[n].id == id {
+            s.roofs[n] = s.roofs[s.roofs.len() - 1]
+            s.roofs.truncate(s.roofs.len() - 1)
+            return
+        }
+    }
+}
+
+/// How far down to draw the wide land for an eye there. It goes back up once finer land lies all around.
+pub fn Sink.depth(mut s: Sink, x: i64, y: f32, z: i64) -> f32 {
+    let passing = false
+    for r in s.roofs {
+        let gap = r.at.gap(x, z)
+        if gap >= (r.at.step * PASSING).to_f64() { continue }
+        passing = true
+        let part = r.at.step * PART.to_i64()
+        let i = x.div_floor(part) - r.at.cx * 8
+        let k = z.div_floor(part) - r.at.cz * 8
+        if i < 0 || i > 7 || k < 0 || k > 7 { continue }
+        let need = (r.high[(k * 8 + i).to_u64()] - y + UNDER).max(0.0)
+        if need > s.deep || need < s.deep - SLACK { s.deep = need }
+    }
+    if !passing { s.deep = 0.0 }
+    s.deep
+}
+
+pub fn Sink.clear(mut s: Sink) {
+    s.roofs.clear()
+    s.deep = 0.0
+}

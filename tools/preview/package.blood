@@ -5,6 +5,7 @@ Package {
         Dep { name: "vein" }
         Dep { name: "vein.engine" }
         Dep { name: "vein.look" }
+        Dep { name: "vein.profiles" }
         Dep { name: "vein.render" }
         Dep { name: "vein.setup" }
         Dep { name: "vein.standard" }

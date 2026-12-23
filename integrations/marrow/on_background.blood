@@ -1,0 +1,89 @@
+namespace vein.marrow
+
+/// How long the thread rests when the map is done, in nanoseconds.
+const REST: u64 = 15_000_000
+/// Atlases kept while the map moves. Each takes 50 to 65 MB.
+const NEAR_HELD: u64 = 6
+const FAR_HELD: u64 = 6
+
+/// Marrow runs this on a thread of its own while a world or the page for new ones is open. It makes the distant land and
+/// the setup screen's maps, so that frames never wait.
+pub fn on_background() needs { marrow.Background, std.tasks.Tasks } {
+    let state = marrow.Background.state()
+    if state == 0 { return }
+    let desk = desk_of(state)
+    provide { vein.standard.Stages } { if !work(far_of(state), desk) { let _ = tend(desk) } }
+    std.sync.Shared.release_mutex(move desk)
+}
+
+/// Works for the setup screen while somebody looks at it. False when nobody does.
+fn tend(desk: std.sync.Shared<std.sync.Mutex<Screen>>) -> bool needs { marrow.Background, vein.Pipeline, std.tasks.Tasks } {
+    let order = std.sync.Shared.with_mutex(desk) { mut s => s.order() }
+    if order is .Some(o) { show_land(desk, o) }
+    order.is_some()
+}
+
+/// Answers the screen from one world, until it closes or asks for another world.
+priv fn show_land(desk: std.sync.Shared<std.sync.Mutex<Screen>>, order: Order) needs { marrow.Background, vein.Pipeline, std.tasks.Tasks } {
+    let rest = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move rest)
+    let settings = std.sync.Shared.with_mutex(desk) { mut s => s.settings() }
+    let w = vein.engine.open(DIMENSION, order.seed, settings) catch {
+        vein.engine.BadSetting { key, why } => {
+            std.sync.Shared.with_mutex(desk) { mut s => s.problem = "$key $why" }
+            while wants(desk, order) { let _ = rest.wait_timeout(REST) }
+            return
+        }
+    }
+    let l = vein.Land.new(move w)
+    let layers = vein.look.layers(l.world)
+    let groups = vein.setup.groups(l.world, [])
+    for g in mut groups {
+        for d in mut g.dials { if d.knob.name == PEAK { d.end_at(PEAK_MOST) } }
+    }
+    std.sync.Shared.with_mutex(desk) { mut s =>
+        s.problem = ""
+        s.layers = move layers
+        s.cell = l.world.cell
+        s.ceiling = l.world.ceiling.to_f32()
+        if s.groups.is_empty() { s.groups = move groups }
+    }
+    let p = Painter.new(l.world, Ask { layer: "", step: 1, cx: 0, cz: 0, side: 0 })
+    let b = Builder {}
+    let named = false
+    while wants(desk, order) {
+        let (flat, ask, wish) = std.sync.Shared.with_mutex(desk) { mut s => (s.flat, s.ask(), s.wish()) }
+        if flat {
+            if ask != p.ask { p = Painter.new(l.world, ask) }
+            if p.carry_on(mut l, desk) || answer(desk, l) { continue }
+        } else if b.carry_on(mut l, desk, wish) {
+            continue
+        }
+        if !named {
+            named = true
+            let flat = vein.setup.unfilled(l) catch { vein.Unloaded { at } => {
+                vein.engine.open_far(mut l, at)
+                named = false
+                continue
+            } }
+            std.sync.Shared.with_mutex(desk) { mut s => s.unfilled = move flat }
+        }
+        if !sample(desk) { let _ = rest.wait_timeout(REST) }
+    }
+}
+
+priv fn wants(desk: std.sync.Shared<std.sync.Mutex<Screen>>, order: Order) -> bool needs { marrow.Background } {
+    !marrow.Background.stopping() && std.sync.Shared.with_mutex(desk) { mut s => s.order() == .Some(order) }
+}
+
+/// Reads the land that the map tells about. False when there is nothing new to read.
+priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Screen>>, l: vein.Land) -> bool needs { vein.Pipeline } {
+    let (at, step, name): (Option<Place>, i64, str) = std.sync.Shared.with_mutex(desk) { mut s => (if s.asked() == s.read { .None } else { s.asked() }, s.step, s.layer.clone()) }
+    let .Some(p) = at else { return false }
+    let text = try { vein.setup.read(l, vein.look.layer(l.world, name), p.x, p.z, step)?.text } catch { vein.Unloaded { .. } => "" }
+    std.sync.Shared.with_mutex(desk) { mut s =>
+        s.read = .Some(p)
+        s.reading = move text
+    }
+    true
+}
