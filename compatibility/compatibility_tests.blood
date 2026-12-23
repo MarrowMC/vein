@@ -33,7 +33,7 @@ share = 0.5
 
 test "a biome takes its place from the guide and its ground from the rules" {
     let p = sample()
-    let c = read_mods(mut p, Guide.read(GUIDE)?)
+    let c = plain(mut p, Guide.read(GUIDE)?)
     assert c.biomes.len() == 1
     let b = c.biomes[0]
     assert b.name == "demo:bog"
@@ -47,7 +47,7 @@ test "a biome takes its place from the guide and its ground from the rules" {
 
 test "a noise in the rules becomes patches over half the ground" {
     let p = sample()
-    let c = read_mods(mut p, Guide.read(GUIDE)?)
+    let c = plain(mut p, Guide.read(GUIDE)?)
     assert c.covers.len() == 1
     assert c.covers[0].top == "demo:peat[age=1,wet=true]"
     assert c.covers[0].under == "dirt"
@@ -66,7 +66,7 @@ test "ground under a rule about water is still the usual ground of the biome" {
             {"type": "minecraft:block", "result_state": {"Name": "minecraft:podzol"}}]}},
         {"type": "minecraft:condition", "if_true": {"type": "minecraft:water", "offset": -6},
          "then_run": {"type": "minecraft:block", "result_state": {"Name": "minecraft:dirt"}}}]}"##)
-    let c = read_mods(mut p, Guide.read(GUIDE)?)
+    let c = plain(mut p, Guide.read(GUIDE)?)
     assert c.biomes[0].surface == "podzol"
     assert c.covers.len() == 2
     assert c.covers[0].top == "dirt"
@@ -76,7 +76,7 @@ test "ground under a rule about water is still the usual ground of the biome" {
 
 test "a block without a texture is still added, and reported" {
     let p = sample()
-    let c = read_mods(mut p, Guide.read(GUIDE)?)
+    let c = plain(mut p, Guide.read(GUIDE)?)
     let id = c.find_material("demo:peat[age=1,wet=true]") ?? 0
     assert c.materials[id.to_u64()].name == "demo:peat[age=1,wet=true]"
     assert c.materials[id.to_u64()].kind == .Soil
@@ -85,14 +85,14 @@ test "a block without a texture is still added, and reported" {
 
 test "a biome the guide skips is left out and reported" {
     let p = sample()
-    let c = read_mods(mut p, Guide.read(r#"skip = ["demo:bog"]"#)?)
+    let c = plain(mut p, Guide.read(r#"skip = ["demo:bog"]"#)?)
     assert c.biomes.is_empty()
     assert p.notes.any { n => n.what == "demo:bog" }
 }
 
 test "without a guide a biome goes by its own climate" {
     let p = sample()
-    let c = read_mods(mut p, Guide.read("")?)
+    let c = plain(mut p, Guide.read("")?)
     assert c.biomes[0].temperature.holds(12.0)
     assert c.biomes[0].surface == "grass"
 }
@@ -101,8 +101,10 @@ test "a broken file is reported, not fatal" {
     let p = sample()
     put(mut p, "data/demo/worldgen/biome/bad.json", "{")
     put(mut p, "data/demo/lithostitched/surface_rule/top.json", "[")
-    let c = read_mods(mut p, Guide.read(GUIDE)?)
+    let c = plain(mut p, Guide.read(GUIDE)?)
     assert c.biomes.len() == 1
     assert p.notes.any { n => n.what == "demo:bad" }
     assert p.notes.any { n => n.what == "demo:top" }
 }
+
+priv fn plain(mut p: Pack, g: Guide) -> vein.Catalog { provide { PlainGrowth } { read_mods(mut p, g) } }

@@ -22,7 +22,7 @@ const SQUARE: f32 = 256.0
 const GATHERED: f32 = 0.6
 
 /// Applies a list of placement rules. A kind nobody knows is reported and taken to change nothing.
-priv fn Spread.through(mut at: Spread, mut p: Pack, rules: std.json.Cursor) fails { std.json.Bad } {
+pub fn Spread.through(mut at: Spread, mut p: Pack, rules: std.json.Cursor) fails { std.json.Bad } {
     let all = rules
     while all.next_elem()? is .Some(r) {
         let kind = r.str_or("type", "")?
@@ -92,7 +92,7 @@ priv fn Spread.only_on(mut at: Spread, c: std.json.Cursor) fails { std.json.Bad 
 priv struct Thickness { cover: f32, share: f32 }
 
 /// Tries that hit the same block give one plant, so many tries fill the ground without ever passing it.
-priv fn Spread.thickness(at: Spread) -> Thickness {
+pub fn Spread.thickness(at: Spread) -> Thickness {
     let all = filled(at.groups * at.tries * at.hit / SQUARE)
     if at.radius <= 0.0 { return Thickness { cover: 1024.0 * all, share: 1.0 } }
     let side = at.radius * 2.0 + 1.0

@@ -88,10 +88,10 @@ pub fn Drawing.limb(mut d: Drawing, from: End, to: End) {
     let dx = to.x - from.x
     let dy = to.y - from.y
     let dz = to.z - from.z
-    let steps = dx.abs().max(dy.abs()).max(dz.abs())
+    let steps = std.num.max(dx.abs(), std.num.max(dy.abs(), dz.abs()))
     let axis = if dx == 0 && dz == 0 { "y" } else if dx.abs() >= dz.abs() { "x" } else { "z" }
     for i in 0..=steps {
-        let t = i.to_f32() / steps.max(1).to_f32()
+        let t = i.to_f32() / std.num.max(steps, 1).to_f32()
         d.log(from.x + (dx.to_f32() * t + 0.5).floor().to_i64(), from.y + (dy.to_f32() * t + 0.5).floor().to_i64(), from.z + (dz.to_f32() * t + 0.5).floor().to_i64(), axis)
     }
 }

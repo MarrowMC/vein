@@ -54,7 +54,7 @@ priv fn Drawing.spread_trunk(mut d: Drawing) {
         let far = (half * half - off * off).max(0.0).sqrt() * 0.5 * (d.dice.next() + 0.328)
         let way = d.dice.next() * 6.283
         let end = End { x: (far * way.sin() + 0.5).floor().to_i64(), y: y - 1, z: (far * way.cos() + 0.5).floor().to_i64() }
-        let from = (end.y.to_f32() - (end.x * end.x + end.z * end.z).to_f32().sqrt() * 0.381).to_i64().min(top)
+        let from = std.num.min((end.y.to_f32() - (end.x * end.x + end.z * end.z).to_f32().sqrt() * 0.381).to_i64(), top)
         if from.to_f32() < h.to_f32() * 0.2 { continue }
         d.limb(End { x: 0, y: from, z: 0 }, end)
         d.ends.push(end)
@@ -79,7 +79,7 @@ priv fn Drawing.forked_trunk(mut d: Drawing) {
     }
     d.ends.push(End { x, y: d.tall, z, wide: 1 })
     if first == second { return }
-    let from = (bend - d.dice.below(2) - 1).max(1)
+    let from = std.num.max(bend - d.dice.below(2) - 1, 1)
     let n = 1 + d.dice.below(3)
     for i in 1..=n { d.log(ways[second.to_u64()].0 * i, from + i, ways[second.to_u64()].1 * i, "y") }
     d.ends.push(End { x: ways[second.to_u64()].0 * n, y: from + n + 1, z: ways[second.to_u64()].1 * n })
@@ -93,9 +93,9 @@ priv fn draw_crown(kind: str, c: std.json.Cursor, mut d: Drawing) -> bool fails 
         let deep = if c.opt_field("height")? is .Some(v) { d.dice.sample(v)? } else { 0 }
         match kind {
             "minecraft:blob_foliage_placer" => {
-                for i in 0..=deep { d.square(e, top - i, (r - 1 - (top - i) / 2).max(0), if top == i { 0.0 } else { 0.5 }) }
+                for i in 0..=deep { d.square(e, top - i, std.num.max(r - 1 - (top - i) / 2, 0), if top == i { 0.0 } else { 0.5 }) }
             }
-            "minecraft:bush_foliage_placer" => { for i in 0..=deep { d.square(e, top - i, (r - 1 - top + i).max(0), 0.5) } }
+            "minecraft:bush_foliage_placer" => { for i in 0..=deep { d.square(e, top - i, std.num.max(r - 1 - top + i, 0), 0.5) } }
             "minecraft:fancy_foliage_placer" => { for i in 0..=deep { d.disc(e, top - i, (r + if i == 0 || i == deep { 0 } else { 1 }).to_f32()) } }
             "minecraft:acacia_foliage_placer" => {
                 d.square(e, top - 1, r, 0.0)
@@ -114,12 +114,12 @@ priv fn draw_crown(kind: str, c: std.json.Cursor, mut d: Drawing) -> bool fails 
                 let now = d.dice.below(2)
                 let most: i64 = 1
                 let least: i64 = 0
-                for i in 0..=top + (d.tall - bare).max(4) {
+                for i in 0..=top + std.num.max(d.tall - bare, 4) {
                     d.square(e, top - i, now, 0.0)
                     if now < most { now += 1 } else {
                         now = least
                         least = 1
-                        most = (most + 1).min(r)
+                        most = std.num.min(most + 1, r)
                     }
                 }
             }

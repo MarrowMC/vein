@@ -75,7 +75,7 @@ priv fn random_branches(c: std.json.Cursor, mut d: vein.compatibility.Drawing) -
     let around = ways()
     let spots = d.wood_spots()
     let top: i64 = 0
-    for s in spots { top = top.max(s.y) }
+    for s in spots { top = std.num.max(top, s.y) }
     for s in spots {
         let w = around[d.dice.below(4).to_u64()]
         if s.y + 2 >= top || d.dice.next() > chance { continue }

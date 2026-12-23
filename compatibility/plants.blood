@@ -52,7 +52,7 @@ priv fn features_of(c: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
 /// Follows the id of a feature, `made` when it names the thing itself and not where it goes.
 priv fn Pack.sprouts_of(mut p: Pack, id: str, made: bool, name: str, at: Spread, mut out: Vec<Sprout>, depth: u64) fails { std.json.Bad } {
     if depth > 16 { return }
-    let file = if made { .None } else { file_of(p, "worldgen/placed_feature", id) }
+    let file: Option<Vec<u8>> = if made { Option.None } else { file_of(p, "worldgen/placed_feature", id) }
     if file.is_none() { file = file_of(p, "worldgen/configured_feature", id) }
     let .Some(text) = file else {
         p.note(id, "no such feature in the mod")

@@ -10,7 +10,7 @@ pub fn Dice.next(mut d: Dice) -> f32 {
 }
 
 /// A whole number from 0 up to `n`.
-pub fn Dice.below(mut d: Dice, n: i64) -> i64 { if n <= 1 { 0 } else { (d.next() * n.to_f32()).to_i64().min(n - 1) } }
+pub fn Dice.below(mut d: Dice, n: i64) -> i64 { if n <= 1 { 0 } else { std.num.min((d.next() * n.to_f32()).to_i64(), n - 1) } }
 
 /// Draws from a number as mods write it: plain, or a range with a shape.
 pub fn Dice.sample(mut d: Dice, c: std.json.Cursor) -> i64 fails { std.json.Bad } {
@@ -24,10 +24,10 @@ pub fn Dice.sample(mut d: Dice, c: std.json.Cursor) -> i64 fails { std.json.Bad 
             let side = (hi - lo - c.i64_or("plateau", 0)?) / 2
             lo + d.below(hi - lo - side + 1) + d.below(side + 1)
         }
-        "minecraft:clamped" => d.sample(c.field("source")?)?.max(lo).min(hi)
+        "minecraft:clamped" => std.num.clamp(d.sample(c.field("source")?)?, lo, hi)
         "minecraft:clamped_normal" => {
             let bell = (d.next() + d.next() + d.next() - 1.5) * 2.0
-            (c.f64_or("mean", 0.0)?.to_f32() + c.f64_or("deviation", 0.0)?.to_f32() * bell).to_i64().max(lo).min(hi)
+            std.num.clamp((c.f64_or("mean", 0.0)?.to_f32() + c.f64_or("deviation", 0.0)?.to_f32() * bell).to_i64(), lo, hi)
         }
         "minecraft:weighted_list" => {
             let all = choices(c.field("distribution")?)?
@@ -62,11 +62,22 @@ priv struct Choice { what: std.json.Cursor, weight: f32 }
 
 priv fn choices(c: std.json.Cursor) -> Vec<Choice> fails { std.json.Bad } {
     let out: Vec<Choice> = []
-    let all = c
-    while all.next_elem()? is .Some(one) {
-        let data: Option<std.json.Cursor> = .None
-        if one.kind()? is .Object { data = one.opt_field("data")? }
-        if data is .Some(d) { out.push(Choice { what: d, weight: one.f64_or("weight", 1.0)?.to_f32() }) } else { out.push(Choice { what: one, weight: 1.0 }) }
+    for i in 0..count_of(c)? {
+        let one = c.index(i)?
+        if one.kind()? is .Object {
+            if one.opt_field("data")? is .Some(d) {
+                out.push(Choice { what: d, weight: one.f64_or("weight", 1.0)?.to_f32() })
+                continue
+            }
+        }
+        out.push(Choice { what: one, weight: 1.0 })
     }
     out
+}
+
+priv fn count_of(list: std.json.Cursor) -> u64 fails { std.json.Bad } {
+    let all = list
+    let n: u64 = 0
+    while all.next_elem()? is .Some(_) { n += 1 }
+    n
 }
