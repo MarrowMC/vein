@@ -81,6 +81,12 @@ priv fn parts(l: vein.Land, ground: [vein.Column], mut out: Vec<Timing>) needs {
     out.push(timing("  exact noise for a cube", 64, t7, t8, .None))
 }
 
+/// Whether anything took longer than its budget.
+pub fn over(times: [Timing]) -> bool {
+    for t in times { if t.budget_us is .Some(us) { if t.each_us > us { return true } } }
+    false
+}
+
 priv fn timing(name: str, runs: u64, from: u64, to: u64, budget_us: Option<f64>) -> Timing {
     Timing { name: name.clone(), runs, each_us: (to - from).to_f64() / 1000.0 / runs.to_f64(), budget_us }
 }
