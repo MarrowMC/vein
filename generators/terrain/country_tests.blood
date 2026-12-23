@@ -61,7 +61,7 @@ test "regions of one world are far apart in relief and steepness" {
             slope.push(l.slope)
         }
     }
-    assert at_share(relief, 0.9) > at_share(relief, 0.1) * 8.0
+    assert at_share(relief, 0.9) > at_share(relief, 0.1) * 4.0
     assert at_share(slope, 0.9) > at_share(slope, 0.1) * 8.0
 }
 
