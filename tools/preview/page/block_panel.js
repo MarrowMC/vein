@@ -22,7 +22,7 @@ export class BlockPanel {
     this.at.replaceChildren(
       make('p', { className: 'name' }, 'Blocks across'), sizes, kind,
       slider('Height stretch', 0.5, 6, 0.25, () => block.stretch, stretch => { block.set({ stretch }); this.name(); }, v => `x${v}`),
-      make('label', { className: 'check' }, lines, 'Contour lines every 16 blocks'),
+      make('label', { className: 'check' }, lines, 'Contour lines, 16 blocks apart or more'),
       this.scale = make('div', { id: 'legend', hidden: block.real }),
       make('p', { className: 'keys' }, 'Drag to turn it, wheel to come closer, arrow keys to move the square. Right-click for facts.'));
     this.follow();
