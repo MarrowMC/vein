@@ -10,7 +10,7 @@ const WIDEST: i64 = 1024
 const NEARER: f32 = 1.1892071
 const FIRST_STEP: i64 = 32
 /// Squares of 32 points along a block of land.
-const ACROSS: u64 = 16
+const SQUARES: u64 = 16
 /// The views with a button of their own. The rest wait behind "More".
 const MAIN: [str; 6] = ["relief", "height", "biome", "temperature", "rain", "plate"]
 
@@ -121,13 +121,14 @@ fn Screen.look_at(mut s: Screen, at: Place) {
     s.z = at.z.to_f64()
 }
 
-/// Takes the seed of the world the player is in, which is looked at first.
-fn Screen.belongs(mut s: Screen, seed: u64) {
-    if s.own.is_none() {
-        s.seed = .Some(seed)
-        s.words = vein.minecraft.seed_text(seed)
-    }
-    s.own = .Some(seed)
+/// Takes the world the player is in, which is looked at first.
+fn Screen.belongs(mut s: Screen, g: Greeting) {
+    s.own = .Some(g.seed)
+    s.seed = s.own
+    s.words = vein.minecraft.seed_text(g.seed)
+    s.preset = 0
+    s.changed = in_game(g.settings)
+    s.turn += 1
 }
 
 /// Looks at the start of another world.
@@ -230,16 +231,6 @@ fn Screen.pick(mut s: Screen, preset: u64) {
 
 /// Every setting that is not left to the world's own character.
 fn Screen.settings(s: Screen) -> Map<str, f32> { in_game(vein.engine.merge(s.presets[s.preset].settings.clone(), s.changed)) }
-
-/// The lowest and the highest block of a world are the game's to choose.
-fn decided(knob: str) -> bool { knob == "world.floor" || knob == "world.ceiling" }
-
-/// Settings without the ones that the game decides.
-fn in_game(settings: Map<str, f32>) -> Map<str, f32> {
-    let out: Map<str, f32> = Map.new()
-    settings.for_each { key, v => if !decided(key) { out.insert(key.clone(), v) } }
-    out
-}
 
 /// The world to work on, while somebody looks at the screen and its seed is known.
 fn Screen.order(s: Screen) -> Option<Order> {

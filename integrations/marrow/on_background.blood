@@ -6,22 +6,29 @@ const REST: u64 = 15_000_000
 const NEAR_HELD: u64 = 6
 const FAR_HELD: u64 = 6
 
-/// Marrow runs this on a thread of its own while a world is open. It works out the maps, so that frames never wait.
+/// Marrow runs this on a thread of its own while a world or the page for new ones is open. It makes the distant land and
+/// the setup screen's maps, so that frames never wait.
 pub fn on_background() needs { marrow.Background, std.tasks.Tasks } {
     let state = marrow.Background.state()
     if state == 0 { return }
     let desk = desk_of(state)
-    let order = std.sync.Shared.with_mutex(desk) { mut s => s.order() }
-    if order is .Some(o) { provide { vein.standard.Stages } { work(desk, o) } }
+    provide { vein.standard.Stages } { if !work(far_of(state), desk) { let _ = tend(desk) } }
     std.sync.Shared.release_mutex(move desk)
 }
 
+/// Works for the setup screen while somebody looks at it. False when nobody does.
+fn tend(desk: std.sync.Shared<std.sync.Mutex<Screen>>) -> bool needs { marrow.Background, vein.Pipeline, std.tasks.Tasks } {
+    let order = std.sync.Shared.with_mutex(desk) { mut s => s.order() }
+    if order is .Some(o) { show_land(desk, o) }
+    order.is_some()
+}
+
 /// Answers the screen from one world, until it closes or asks for another world.
-priv fn work(desk: std.sync.Shared<std.sync.Mutex<Screen>>, order: Order) needs { marrow.Background, vein.Pipeline, std.tasks.Tasks } {
+priv fn show_land(desk: std.sync.Shared<std.sync.Mutex<Screen>>, order: Order) needs { marrow.Background, vein.Pipeline, std.tasks.Tasks } {
     let rest = std.sync.WaitFlag.new()
     defer std.sync.WaitFlag.close(move rest)
     let settings = std.sync.Shared.with_mutex(desk) { mut s => s.settings() }
-    let w = vein.engine.open("minecraft:overworld", order.seed, settings) catch {
+    let w = vein.engine.open(DIMENSION, order.seed, settings) catch {
         vein.engine.BadSetting { key, why } => {
             std.sync.Shared.with_mutex(desk) { mut s => s.problem = "$key $why" }
             while wants(desk, order) { let _ = rest.wait_timeout(REST) }

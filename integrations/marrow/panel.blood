@@ -105,7 +105,7 @@ priv fn Screen.dial(mut s: Screen, m: Main, r: marrow.Rect) needs { marrow.UiV2 
         for d in g.dials {
             if d.knob.name != m.knob { continue }
             let v = s.value(d)
-            let own = place_of(d, v)
+            let own = stand_of(d, v)
             let to = slider(d, m.title, worth(m, s.comes_out(m.knob, v)), if m.other_way { 1.0 - own } else { own }, r)
             if to is .Some(t) { next = .Some(value_at(d, if m.other_way { 1.0 - t } else { t })) }
         }
@@ -142,7 +142,7 @@ priv fn worth(m: Main, v: f32) -> str {
 }
 
 /// Where a value stands on its slider, from 0 to 1.
-fn place_of(d: vein.setup.Dial, v: f32) -> f32 {
+fn stand_of(d: vein.setup.Dial, v: f32) -> f32 {
     ((v - d.knob.min) / (d.knob.max - d.knob.min).max(0.000001)).max(0.0).min(1.0).pow(1.0 / d.curve)
 }
 

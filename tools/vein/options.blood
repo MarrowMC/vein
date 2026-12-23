@@ -31,7 +31,7 @@ pub fn Options.read(args: [str]) -> Options fails { BadOption } {
         seed: 1
         x: 0
         z: 0
-        size: if args.len() > 0 && args[0] == "view" { 1280 } else { 1024 }
+        size: if args.len() > 0 && (args[0] == "view" || args[0] == "horizon") { 1280 } else { 1024 }
         step: if block { 32 } else { 64 }
         tall: 1.5
         camera: if block { vein.render.Camera { x: 0, z: 0, look: 35.0, tilt: 30.0 } } else { vein.render.Camera { x: 0, z: 0 } }
@@ -72,6 +72,7 @@ priv fn Options.set(mut o: Options, text: str) fails { BadOption } {
                 "sun_height" => o.camera.sun_height = n
                 "haze" => o.camera.haze = n
                 "detail" => o.camera.detail = n
+                "distance" => o.settings.insert("horizon.distance", n)
                 "smooth" => o.camera.smooth = n.max(1.0).to_u64()
                 _ => o.settings.insert(name, n)
             }

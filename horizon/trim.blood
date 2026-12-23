@@ -1,0 +1,79 @@
+namespace vein.horizon
+
+/// Blocks around a far atlas's own tile that realms and squares of the tile may read, and four of its points more.
+priv fn margin(w: vein.World) -> i64 { std.num.max(w.realm * 3 / 4, w.tile() / 64 * 5) + w.tile() / 128 }
+
+/// The part of a far atlas that squares and realms of its own tile read: the tile and `margin` blocks around it. It takes
+/// about a third of the memory, and gives the same land.
+priv fn trimmed(a: vein.Atlas, w: vein.World, margin: i64) -> vein.Atlas {
+    let half = w.tile() / 2 + margin
+    let from = a.index(a.at.x * w.tile() - half, a.at.z * w.tile() - half)
+    let to = a.index(a.at.x * w.tile() + half, a.at.z * w.tile() + half)
+    let i0 = from % a.side
+    let k0 = from / a.side
+    let p = Part { i0, k0, side: std.num.min(to % a.side - i0, to / a.side - k0) + 1, wide: a.side }
+    let extra = vein.Layers.new()
+    for name in a.extra.names() { if a.extra.find(name) is .Some(g) { extra.put(name, p.of(g.view_of())) } }
+    let down = p.of(a.down)
+    for d in mut down { d = p.move_point(d) }
+    vein.Atlas {
+        at: a.at
+        far: true
+        x0: a.x(i0)
+        z0: a.z(k0)
+        cell: a.cell
+        side: p.side
+        edge: p.of(a.edge)
+        gates: a.gates.clone()
+        land: p.of(a.land)
+        plate: p.of(a.plate)
+        stress: p.of(a.stress)
+        uplift: p.of(a.uplift)
+        bedrock: p.of(a.bedrock)
+        hardness: p.of(a.hardness)
+        height: p.of(a.height)
+        temperature: p.of(a.temperature)
+        rain: p.of(a.rain)
+        wind_x: p.of(a.wind_x)
+        wind_z: p.of(a.wind_z)
+        sediment: p.of(a.sediment)
+        flow: p.of(a.flow)
+        down
+        water: p.of(a.water)
+        rivers: a.rivers.clone()
+        soil: p.of(a.soil)
+        fertility: p.of(a.fertility)
+        biome: p.of(a.biome)
+        sites: a.sites.clone()
+        routes: a.routes.clone()
+        extra
+    }
+}
+
+/// A square cut out of a grid `wide` points across.
+@derive(Copy) priv struct Part { i0: u64, k0: u64, side: u64, wide: u64 }
+
+priv fn Part.of<T: std.Copy>(p: Part, grid: [T]) -> Vec<T> {
+    let out: Vec<T> = Vec.with_capacity(p.side * p.side)
+    for k in p.k0..p.k0 + p.side { out.append_copy(grid[k * p.wide + p.i0..k * p.wide + p.i0 + p.side].to_vec()) }
+    out
+}
+
+/// Where a point of the whole grid lies in the part, or its nearest edge.
+priv fn Part.move_point(p: Part, at: u32) -> u32 {
+    let last = p.side - 1
+    let i = std.num.clamp(at.to_u64() % p.wide, p.i0, p.i0 + last) - p.i0
+    let k = std.num.clamp(at.to_u64() / p.wide, p.k0, p.k0 + last) - p.k0
+    (k * p.side + i).to_u32()
+}
+
+/// Bytes an atlas takes.
+priv fn weigh(a: vein.Atlas) -> u64 {
+    let grids = GRIDS + a.extra.names().len() * 4
+    a.side * a.side * grids + a.gates.len() * 64 + a.rivers.len() * 40 + a.sites.len() * 128 + a.routes.len() * 48
+}
+
+/// Bytes of the built-in grids for each point: 16 of four bytes and 3 of two.
+const GRIDS: u64 = 70
+/// Bytes of the grids that Vein's own stages add for each point, and of all lists spread over the points.
+const ADDED: u64 = 22

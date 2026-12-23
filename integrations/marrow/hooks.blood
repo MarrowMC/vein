@@ -6,39 +6,60 @@ const SCREEN_ID: u16 = 0x7665
 /// Client ticks the game may take to open the screen, or a world of its own to tell its seed.
 const PATIENCE: u32 = 20
 
+const CHANNEL: str = "vein:greeting"
+
 /// Marrow calls this once, when the mod loads.
-pub fn on_init() needs { marrow.Core } {
-    match std.hot.try_box_new_shared(std.sync.Shared.new_mutex(Screen {})) {
-        .Ok(state) => marrow.Core.state_handle_set(state)
-        .Err(d) => std.sync.Shared.release_mutex(move d)
-    }
-}
+pub fn on_init() needs { marrow.Core } { marrow.Core.state_handle_set(client_open()) }
 
 /// Marrow calls this once, before the mod goes.
-pub fn on_shutdown() needs { marrow.Core } {
+pub fn on_shutdown() needs { marrow.Core, marrow.GpuV2 } {
     let state = marrow.Core.state_handle_get()
     if state == 0 { return }
     marrow.Core.state_handle_set(0)
-    if std.hot.try_box_into_inner<std.sync.Shared<std.sync.Mutex<Screen>>>(state) is .Some(d) { std.sync.Shared.release_mutex(move d) }
+    let _ = with_far(far_of(state)) { mut f => f.clear() }
+    client_close(state)
 }
 
-/// Opens and closes the screen.
-pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite } {
+/// The server tells who joins which world this is.
+pub fn on_player_join() needs { marrow.Core, marrow.Net } {
+    let g = Greeting { land: vein.horizon.LAND, seed: marrow.Core.rng_seed(), settings: settings(kept_here(), FLOOR, CEILING) }
+    if !marrow.Net.send_player(marrow.Core.event_context().player_id, marrow.channel_hash(CHANNEL), g.write()) {
+        marrow.Core.log(.Warn, "a player was not told which world this is, and will see no distant land")
+    }
+}
+
+/// Learns which world this is, and opens and closes the screen.
+pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
     let state = marrow.Core.state_handle_get()
     if state == 0 { return }
+    let far = far_of(state)
+    listen(far)
     let desk = desk_of(state)
-    std.sync.Shared.with_mutex(desk) { mut s => s.tick() }
+    let lost = std.sync.Shared.with_mutex(desk) { mut s =>
+        s.tick()
+        s.open && !s.making && s.own.is_none()
+    }
+    if lost {
+        if with_far(far) { mut f => f.home() } ?? .None is .Some(g) { std.sync.Shared.with_mutex(desk) { mut s => s.belongs(g) } }
+    }
     std.sync.Shared.release_mutex(move desk)
 }
 
-/// Only the server knows the seed, so only a world of one's own can be shown.
-pub fn on_server_tick() needs { marrow.Core } {
+/// Takes the greetings of a server. Asked every tick, since a game that is its own server calls no hook for it.
+priv fn listen(far: u64) needs { marrow.Core, marrow.Net } {
+    let bytes = [0u8; GREETING_MOST]
+    while marrow.Net.recv(marrow.channel_hash(CHANNEL), mut bytes) is .Some((_, long)) {
+        let g: Option<Greeting> = if long.to_u64() <= GREETING_MOST { Greeting.read(bytes[0..long.to_u64()]) } else { .None }
+        let same = if g is .Some(w) { w.land == vein.horizon.LAND } else { false }
+        if !same { marrow.Core.log(.Warn, "no distant land: this server runs another version of Vein, so yours would show land that is not there") }
+        let _ = with_far(far) { mut f => f.meet(if same { g.clone() } else { .None }) }
+    }
+}
+
+/// Draws the distant land.
+pub fn on_world_render_instanced() needs { marrow.Core, marrow.GpuV2, marrow.WorldRead } {
     let state = marrow.Core.state_handle_get()
-    if state == 0 { return }
-    let desk = desk_of(state)
-    let seed = marrow.Core.rng_seed()
-    std.sync.Shared.with_mutex(desk) { mut s => if s.open { s.belongs(seed) } }
-    std.sync.Shared.release_mutex(move desk)
+    if state != 0 { let _ = with_far(far_of(state)) { mut f => f.show() } }
 }
 
 /// Draws the screen while it is open.
@@ -50,19 +71,8 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.GpuV2, marrow.Input 
     std.sync.Shared.release_mutex(move desk)
 }
 
-/// The box lets in one thread at a time, just long enough to take a handle.
-priv fn desk_of(state: u64) -> std.sync.Shared<std.sync.Mutex<Screen>> {
-    loop {
-        let free = std.hot.try_with_box<std.sync.Shared<std.sync.Mutex<Screen>>, std.sync.Shared<std.sync.Mutex<Screen>>>(state) { d => std.sync.Shared.share(d) }
-        match move free {
-            .Some(d) => return move d
-            .None => continue()
-        }
-    }
-}
-
 priv fn Screen.tick(mut s: Screen) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite } {
-    s.page = marrow.new_world_seed().is_some()
+    s.page = page_seed().is_some()
     if s.page || s.making { return s.tick_page() }
     let down = marrow.Input.key_down(KEY)
     let pressed = !s.key && !s.typing && (down || marrow.Input.key_just_pressed(KEY))
@@ -76,7 +86,7 @@ priv fn Screen.tick(mut s: Screen) needs { marrow.Core, marrow.Input, marrow.Wor
         if leave || gone { s.hide() }
         return
     }
-    if !pressed || marrow.Core.gui_screen_open() { return }
+    if !SCREEN || !pressed || marrow.Core.gui_screen_open() { return }
     // `player_pos` stays at 0, 0 in a client tick of the real game.
     let at = marrow.Core.camera_pose()
     let who = marrow.Core.event_context().player_id

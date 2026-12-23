@@ -13,13 +13,18 @@ fn world_of_one() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
 }
 
 /// One client tick and one picture, as the game does them.
-fn play(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
+fn play(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
     marrow.sim_advance_frame(sim)
     on_client_tick()
     on_hud_2d()
 }
 
-fn press(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
+/// The server of this world says which one it is.
+fn greet(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) { marrow.sim_push_packet(sim, marrow.channel_hash(CHANNEL), 0, home(42).write()) }
+
+fn home(seed: u64) -> Greeting { Greeting { land: vein.horizon.LAND, seed, settings: settings("# Vein\nclimate.warmth = 21.5\n", FLOOR, CEILING) } }
+
+fn press(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
     marrow.sim_tap_key(sim, KEY)
     on_client_tick()
     marrow.sim_advance_frame(sim)
@@ -42,9 +47,9 @@ fn says(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, text: str) -> boo
 fn shown(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Vec<marrow.UiMeshDraw> { std.sync.Shared.with_mutex(sim) { mut s => s.ui_mesh_draws.clone() } }
 
 @budget(max_heap_allocs: 0)
-fn quiet() needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
+fn quiet() needs { marrow.Core, marrow.Input, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
     on_client_tick()
-    on_server_tick()
+    on_world_render_instanced()
     on_hud_2d()
 }
 
@@ -55,7 +60,7 @@ test "the key opens the screen on the player and closes it again" {
         quiet()
         press(sim)
         marrow.sim_set_gui_screen(sim, true, 7)
-        on_server_tick()
+        greet(sim)
         play(sim)
         assert peek() { mut s => s.open && s.me == Place { x: 5000, z: -7001 } }
         assert says(sim, "Around you") && says(sim, "New seed")
@@ -88,18 +93,18 @@ test "the game may refuse the screen, and Escape closes it" {
     marrow.sim_close(move sim)
 }
 
-test "a server that keeps its seed is told apart from a world of one's own" {
+test "the screen waits for the server to say which world this is" {
     let sim = world_of_one()
     provide { marrow.SimHostV2(sim) } {
         on_init()
         press(sim)
         marrow.sim_set_gui_screen(sim, true, 7)
         for _ in 0..PATIENCE + 2 { play(sim) }
-        assert says(sim, "keeps its seed")
-        on_server_tick()
+        assert says(sim, "did not say which world")
+        greet(sim)
         play(sim)
-        assert !says(sim, "keeps its seed")
-        assert peek() { mut s => s.order().is_some() }
+        assert !says(sim, "did not say which world")
+        assert peek() { mut s => s.order().is_some() && s.settings().lookup("climate.warmth") == .Some(21.5) && s.settings().len() == 1 }
         on_shutdown()
     }
     marrow.sim_close(move sim)
@@ -111,7 +116,7 @@ test "the thread builds the block, then the map, and a dial or another seed star
         on_init()
         press(sim)
         marrow.sim_set_gui_screen(sim, true, 7)
-        on_server_tick()
+        greet(sim)
         play(sim)
         peek() { mut s =>
             s.wide = 64
@@ -181,7 +186,7 @@ test "a setting the engine refuses is said on the screen" {
         on_init()
         press(sim)
         marrow.sim_set_gui_screen(sim, true, 7)
-        on_server_tick()
+        greet(sim)
         play(sim)
         peek() { mut s => s.turn_dial("no.such.knob", 1.0) }
         let state = marrow.Core.state_handle_get()
@@ -283,13 +288,12 @@ test "scrolling takes the block nearer in small steps, then a finer block, and b
 test "the land that is looked at follows the player, the start, or whoever moved the map" {
     let s = Screen { wide: 64 }
     s.show(Place { x: 100, z: 200 })
-    s.belongs(7)
+    s.belongs(home(7))
     assert s.wish().round == .Some(Place { x: 100, z: 200 })
     s.reseed(8)
     assert s.wish().round == .None && s.mark().is_none()
     s.found_start(Place { x: -5, z: 6 })
     assert s.mark() == .Some(Place { x: -5, z: 6 }) && s.x == -5.0
-    s.belongs(7)
     assert s.seed == .Some(8)
     s.moved = true
     s.x = 900.0
@@ -312,7 +316,7 @@ test "all settings can be searched, and a typed seed is looked at" {
         on_init()
         press(sim)
         marrow.sim_set_gui_screen(sim, true, 7)
-        on_server_tick()
+        greet(sim)
         let all = groups_of_a_world()
         peek() { mut s => s.groups = all.clone() }
         play(sim)
@@ -340,13 +344,13 @@ test "all settings can be searched, and a typed seed is looked at" {
 test "a world opens with its start in the middle of the block and high land behind it" {
     let start = Place { x: 1000, z: 2000 }
     for step in [4i64, 32, 256] {
-        let b = block_round(start, step, ACROSS)
-        let middle = step * 32 * (ACROSS / 2).to_i64()
+        let b = block_round(start, step, SQUARES)
+        let middle = step * 32 * (SQUARES / 2).to_i64()
         assert (b.cx * 32 * step + middle - start.x).abs() <= step * 16 && (b.cz * 32 * step + middle - start.z).abs() <= step * 16
     }
     let s = Screen {}
     s.show(Place { x: 0, z: 0 })
-    s.belongs(7)
+    s.belongs(home(7))
     s.opened(start, 215.0)
     assert s.eye.turn == 35.0
     s.reseed(8)
@@ -366,7 +370,7 @@ test "a block stays until all of the next one is on the graphics card, and a ref
         on_init()
         press(sim)
         marrow.sim_set_gui_screen(sim, true, 7)
-        on_server_tick()
+        greet(sim)
         peek() { mut s => s.next = slab(32) }
         for _ in 0..3 { play(sim) }
         let old = shown(sim)

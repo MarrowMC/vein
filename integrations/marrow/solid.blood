@@ -61,6 +61,6 @@ fn Solids.whole(s: Solids) -> bool { s.land != 0 && s.water != 0 && s.skin != 0 
 fn Solids.draw(s: Solids, r: marrow.Rect, matrix: [f32; 16]) needs { marrow.UiV2 } {
     let view: [f32; 16] = [0.0; 16]
     for i in 0..16 { view[i % 4 * 4 + i / 4] = matrix[i] }
-    let _ = marrow.UiV2.mesh(r, s.land, s.skin, view, WHITE)
-    let _ = marrow.UiV2.mesh(r, s.water, s.skin, view, WHITE)
+    draw_mesh(r, s.land, s.skin, view)
+    draw_mesh(r, s.water, s.skin, view)
 }

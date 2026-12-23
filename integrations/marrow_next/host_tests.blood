@@ -1,0 +1,11 @@
+namespace vein.marrow
+
+test "a player who joins is told the settings kept with the world" {
+    let sim = marrow.sim_new()
+    marrow.sim_world_settings(sim, "# Vein\nterrain.hills = 0.5\n")
+    provide { marrow.SimHostV2(sim) } { on_player_join() }
+    let sent = std.sync.Shared.with_mutex(sim) { mut s => s.sent[0].payload.clone() }
+    let g = Greeting.read(sent)
+    marrow.sim_close(move sim)
+    assert (if g is .Some(w) { w.settings.lookup("terrain.hills") } else { .None }) == .Some(0.5)
+}

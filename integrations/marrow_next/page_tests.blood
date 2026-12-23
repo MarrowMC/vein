@@ -8,7 +8,7 @@ fn page_with(typed: str) -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
 }
 
 /// One click on a thing on the screen, and what follows from it.
-fn click(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
+fn click(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) needs { marrow.Core, marrow.Input, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
     marrow.sim_click(sim, id)
     on_hud_2d()
     play(sim)

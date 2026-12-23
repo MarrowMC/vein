@@ -19,7 +19,7 @@ struct Builder {
 /// Does the next piece. False when there is nothing left to do.
 fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.sync.Mutex<Screen>>, wish: Wish) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
     let .Some(start) = b.start else {
-        let (start, view) = opening(l, wish.step * 32 * ACROSS.to_i64()) catch { vein.Unloaded { at } => {
+        let (start, view) = opening(l, wish.step * 32 * SQUARES.to_i64()) catch { vein.Unloaded { at } => {
             vein.engine.open_far(mut l, at)
             return true
         } }
@@ -29,7 +29,7 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
     }
     let middle = wish.round ?? start
     let mark = wish.mark ?? start
-    let cut = block_round(middle, wish.step, ACROSS)
+    let cut = block_round(middle, wish.step, SQUARES)
     if cut != b.cut || wish.layer != b.layer {
         if cut != b.cut { tidy(mut l, middle) }
         b.cut = cut
@@ -37,7 +37,7 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
         b.sharp = false
         let far = l.world.cell * 2
         if wish.step >= ROUGH_FROM && wish.step < far && !vein.engine.reached(l, cut.cx, cut.cz, cut.across, cut.across, cut.step) {
-            let wide = block_round(middle, far, ACROSS * wish.step.to_u64() / far.to_u64())
+            let wide = block_round(middle, far, SQUARES * wish.step.to_u64() / far.to_u64())
             while fetch(mut l, wide) {}
             b.shape(l, wide, wish, mark, desk)
         }

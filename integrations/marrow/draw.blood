@@ -39,12 +39,12 @@ priv fn Screen.heading(mut s: Screen, stage: marrow.Rect) needs { marrow.UiV2 } 
     let note = if s.problem != "" {
         s.problem.clone()
     } else if s.seed.is_none() {
-        if s.ticks < PATIENCE { "" } else { "This server keeps its seed to itself." }
+        if s.ticks < PATIENCE { "" } else { "This server did not say which world this is." }
     } else if s.flat && s.asked().is_some() {
         s.reading.clone()
     } else if s.shot is .Some(shot) {
         let sea = if shot.low < 0.0 { ", deepest ${vein.setup.short(0.0 - shot.low)}" } else { "" }
-        "${far(shot.step * ACROSS.to_i64() * 32)} across, highest here ${vein.setup.short(shot.high)}$sea"
+        "${far(shot.step * SQUARES.to_i64() * 32)} across, highest here ${vein.setup.short(shot.high)}$sea"
     } else {
         "Working out the land..."
     }

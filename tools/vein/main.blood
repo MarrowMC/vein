@@ -8,6 +8,8 @@ vein view   [x=0 z=0] [up=2] [look=0] [tilt=0] [fov=70] [far=30000] [size=1280] 
 vein block  [view=relief] [x=0 z=0] [step=32] [look=35] [tilt=30] [tall=1.5] [size=1024]   512 x 512 points cut out of the world, round the likely start unless x or z is given
 vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the world along x
 vein speed  [x=0 z=0]                                       how long each scale takes there, against its budget. Fails when over three times running.
+vein horizon [x=0 z=0] [up=2] [look=0] [distance=65536]     works out distant land there and draws it. Prints time and memory against
+            their budgets and fails when over.
 vein knobs                                                  every setting, with its range
 Common: seed=1 profile=profiles/standard.toml out=out/vein.png, and any knob, such as terrain.peak_height=3000.
 mod=PATH adds the biomes of a Minecraft mod, a jar or its folder; guide=PATH says where they belong. Both may be given again.
@@ -28,7 +30,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(move added) } { run(o)? }
         0
     } catch {
-        OverBudget { name } => complain("too slow: $name")
+        OverBudget { name } => complain("over budget: $name")
         BadOption { text } => complain("cannot read option: $text")
         vein.engine.BadSetting { key, why } => complain("$key: $why")
         toml.Error { line, msg, .. } => complain("profile line $line: $msg")
@@ -121,6 +123,14 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
                 if t.budget_us is .Some(us) { if t.each_us > us { late = .Some(t.name.clone()) } }
             }
             if late is .Some(name) { fail OverBudget { name: name.clone() } }
+        }
+        "horizon" => {
+            let seen = distant(w, vein.render.Camera { x: o.x, z: o.z, ..o.camera })?
+            for c in seen.costs { std.sys.Stdio.write_out("${c.name}: ${c.took}, budget ${c.budget} ${c.unit}\n")? }
+            std.sys.Stdio.write_out(seen.notes)?
+            let t1 = std.perf.now_ns()
+            save(o.out, picture(seen, o.size, o.size * 9 / 16, w.knob("horizon.distance")), t1, t1)?
+            for c in seen.costs { if c.took > c.budget { fail OverBudget { name: c.name.clone() } } }
         }
         "knobs" => for k in w.catalog.knobs {
             let varies = if k.spread > 1.0 { ", up to ${k.spread} times more or less from world to world" } else { "" }

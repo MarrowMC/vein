@@ -1,0 +1,90 @@
+namespace vein.tool
+
+/// Land at one place: its height or that of the water on it, its lit colour, and how far apart its points are.
+@derive(Copy) priv struct Spot { y: f32, color: u32, step: f32 }
+
+/// What the eye sees, drawn from nothing but the sheets.
+priv fn picture(d: Distant, w: u64, h: u64, far: f32) -> image.Image needs { std.tasks.Tasks } {
+    let at: Map<vein.horizon.Square, u64> = Map.new()
+    for id in d.sheets.keys_view() { if d.sheets.get_view(id) is .Some(s) { at.insert(s.at, id) } }
+    // One column of the picture after another, turned round at the end.
+    let tall = std.Vec.filled<u32>(w * h, 0)
+    std.tasks.par_for_chunks_mut(mut tall, h) { i, mut line => column(d, at, i.to_f32() / w.to_f32() * 2.0 - 1.0, w.to_f32() * 0.5, far, mut line) }
+    let pixels = std.Vec.filled<u8>(w * h * 4, 255)
+    for k in 0..h {
+        for i in 0..w {
+            let c = tall[i * h + k]
+            for b in 0..3 { pixels[(k * w + i) * 4 + b] = ((c >> (16 - 8 * b).to_u32()) & 255).to_u8() }
+        }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
+}
+
+/// Walks away from the eye and paints whatever rises above all that came before.
+priv fn column(d: Distant, at: Map<vein.horizon.Square, u64>, across: f32, half: f32, far: f32, mut line: [u32]) {
+    let c = d.camera
+    let wide = (c.fov * 0.5 * TURN).tan()
+    let look = c.look * TURN
+    let dx = look.sin() + look.cos() * across * wide
+    let dz = look.sin() * across * wide - look.cos()
+    let level = line.len().to_f32() * 0.5 + (c.tilt * TURN).tan() * half / wide
+    let eye = (spot(d, at, c.x.to_f64(), c.z.to_f64()) ?? Spot { y: 0.0, color: 0, step: 1.0 }).y + c.up
+    let open = line.len()
+    let t: f32 = 1.0
+    while t < far && open > 0 {
+        let .Some(s) = spot(d, at, c.x.to_f64() + (dx * t).to_f64(), c.z.to_f64() + (dz * t).to_f64()) else { break }
+        let row = (level - (s.y - eye) / t * half / wide).max(0.0)
+        if row < open.to_f32() {
+            let color = vein.look.blend(s.color, PALE, 1.0 - (0.0 - t / 45000.0).exp())
+            while open > 0 && open.to_f32() > row {
+                open -= 1
+                line[open] = color
+            }
+        }
+        t += (s.step * 0.5).max(t * 0.0005).max(0.25)
+    }
+    while open > 0 {
+        open -= 1
+        line[open] = vein.look.blend(PALE, BLUE, ((level - open.to_f32()) / line.len().to_f32()).max(0.0).min(1.0).sqrt())
+    }
+}
+
+const PALE: u32 = 0xc3d6e8
+const BLUE: u32 = 0x3f77c4
+
+priv fn spot(d: Distant, at: Map<vein.horizon.Square, u64>, x: f64, z: f64) -> Option<Spot> {
+    let step = d.top
+    while step >= 1 {
+        let wide = 32 * step
+        let q = vein.horizon.Square { step, cx: x.floor().to_i64().div_floor(wide), cz: z.floor().to_i64().div_floor(wide) }
+        if at.lookup(q) is .Some(id) {
+            if d.sheets.get_view(id) is .Some(s) {
+                let u = ((x - (q.cx * wide).to_f64()) / step.to_f64() + 1.0).to_f32()
+                let v = ((z - (q.cz * wide).to_f64()) / step.to_f64() + 1.0).to_f32()
+                return .Some(lit(s, u, v))
+            }
+        }
+        step /= 2
+    }
+    .None
+}
+
+priv fn lit(s: vein.horizon.Sheet, u: f32, v: f32) -> Spot {
+    let i = u.max(1.0).min(32.9).to_u64()
+    let k = v.max(1.0).min(32.9).to_u64()
+    let fu = u - i.to_f32()
+    let fv = v - k.to_f32()
+    let a = s.top(i, k)
+    let b = s.top(i + 1, k)
+    let c = s.top(i, k + 1)
+    let e = s.top(i + 1, k + 1)
+    let step = s.at.step.to_f32()
+    let east = (b - a) * (1.0 - fv) + (e - c) * fv
+    let south = (c - a) * (1.0 - fu) + (e - b) * fu
+    // The sun stands in the north-west, at 40 degrees.
+    let sun = (0.54 * east + 0.54 * south + 0.64 * step) / (east * east + south * south + step * step).sqrt()
+    let p = vein.horizon.HEAD + (k * vein.horizon.SIDE + i) * vein.horizon.POINT + 4
+    let color = (s.data[p].to_u32() << 16) | (s.data[p + 1].to_u32() << 8) | s.data[p + 2].to_u32()
+    let y = (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + e * fu) * fv
+    Spot { y, color: vein.look.shade(color, 0.35 + 1.15 * sun.max(0.0)), step }
+}

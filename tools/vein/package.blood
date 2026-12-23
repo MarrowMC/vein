@@ -4,10 +4,11 @@ Package {
     deps: [
         Dep { name: "vein" }
         Dep { name: "vein.engine" }
+        Dep { name: "vein.horizon" }
+        Dep { name: "vein.look" }
         Dep { name: "vein.profiles" }
         Dep { name: "vein.render" }
         Dep { name: "vein.compatibility" }
-        Dep { name: "vein.look" }
         Dep { name: "vein.bench" }
         Dep { name: "vein.setup" }
         Dep { name: "vein.standard" }
