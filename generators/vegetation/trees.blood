@@ -39,24 +39,24 @@ priv fn conifers(mut c: vein.Catalog, mut v: Canvas) {
 
     let slim = Conifer { tall: span(9.0, 21.0), girth: span(0.5, 0.5), reach: span(2.6, 4.2) }
     let spruce = looks(mut c, mut v, "spruce", 12, .None) { mut p, mut d => slim.draw(mut p, mut d, s) }
-    c.plants.push(vein.Plant { name: "spruce", looks: move spruce, biomes: ["forest", "tundra", "grassland"], ground: turf.to_vec(), temperature: span(-2.0, 8.0), rain: span(500.0, 9000.0), cover: 15.0, share: 0.95, room: 6.0 })
+    c.plants.push(vein.Plant { name: "spruce", looks: move spruce, biomes: ["forest", "tundra", "grassland"], ground: turf.to_vec(), temperature: span(-2.0, 8.0), rain: span(500.0, 9000.0), cover: 15.0, share: 0.7, room: 6.0 })
     let white = looks(mut c, mut v, "snowy_spruce", 12, .Some(snow)) { mut p, mut d => slim.draw(mut p, mut d, s) }
     c.plants.push(vein.Plant { name: "snowy_spruce", looks: move white, biomes: ["forest", "tundra", "ice"], ground: ["snow"], temperature: span(-9.0, -2.0), cover: 13.0, share: 0.8, room: 6.0 })
 
     let great = Conifer { tall: span(30.0, 52.0), girth: span(1.0, 1.7), bare: 0.16, reach: span(5.5, 8.5), tier: 3.6, roots: 0.4 }
     let fir = looks(mut c, mut v, "giant_fir", 8, .None) { mut p, mut d => great.draw(mut p, mut d, s) }
-    c.plants.push(vein.Plant { name: "giant_fir", looks: move fir, biomes: ["forest", "tundra"], ground: turf.to_vec(), temperature: span(1.0, 11.0), rain: span(900.0, 9000.0), slope: span(0.0, 0.6), cover: 2.6, share: 0.65, room: 13.0 })
+    c.plants.push(vein.Plant { name: "giant_fir", looks: move fir, biomes: ["forest", "tundra"], ground: turf.to_vec(), temperature: span(1.0, 11.0), rain: span(900.0, 9000.0), slope: span(0.0, 0.6), cover: 2.6, share: 0.45, room: 13.0 })
     let white_fir = looks(mut c, mut v, "snowy_fir", 6, .Some(snow)) { mut p, mut d => great.draw(mut p, mut d, s) }
     c.plants.push(vein.Plant { name: "snowy_fir", looks: move white_fir, biomes: ["forest", "tundra", "ice"], ground: ["snow"], temperature: span(-8.0, -2.0), slope: span(0.0, 0.6), cover: 1.6, share: 0.55, room: 13.0 })
 
-    let red = Stuff { log: s.log, bark: c.material("mangrove_wood", .Wood, 0x6e3a2c), leaf: s.leaf }
+    let red = Stuff { log: s.log, bark: c.material("mangrove_wood", .Wood, 0x5b4330), leaf: s.leaf }
     let tower = Conifer { tall: span(60.0, 100.0), girth: span(2.2, 3.4), bare: 0.42, reach: span(6.0, 9.0), tier: 4.4, droop: 0.4, roots: 0.9 }
     let redwood = looks(mut c, mut v, "redwood", 6, .None) { mut p, mut d => tower.draw(mut p, mut d, red) }
     c.plants.push(vein.Plant { name: "redwood", looks: move redwood, biomes: ["forest"], ground: turf.to_vec(), temperature: span(6.0, 18.0), rain: span(1250.0, 9000.0), slope: span(0.0, 0.55), cover: 2.8, share: 0.35, room: 15.0 })
 
     let crooked = Broad { tall: span(9.0, 18.0), girth: span(0.5, 0.5), lean: 0.22, bare: 0.5, limbs: span(4.0, 7.0), reach: span(2.5, 4.5), rise: 0.15, curl: 0.4, puff: span(1.7, 2.5), flat: 0.5, ragged: 0.4 }
     let pine = looks(mut c, mut v, "pine", 12, .None) { mut p, mut d => crooked.draw(mut p, mut d, s) }
-    c.plants.push(vein.Plant { name: "pine", looks: move pine, biomes: ["forest", "grassland", "tundra"], ground: any.to_vec(), temperature: span(0.0, 15.0), slope: span(0.2, 0.85), cover: 9.0, share: 0.75, room: 5.0 })
+    c.plants.push(vein.Plant { name: "pine", looks: move pine, biomes: ["forest", "grassland", "tundra"], ground: any.to_vec(), temperature: span(0.0, 15.0), slope: span(0.2, 0.85), cover: 9.0, share: 0.6, room: 5.0 })
 }
 
 priv fn broadleaves(mut c: vein.Catalog, mut v: Canvas) {
@@ -69,12 +69,12 @@ priv fn broadleaves(mut c: vein.Catalog, mut v: Canvas) {
 
     let plain_oak = Broad { tall: span(5.5, 10.0), girth: span(0.5, 0.5), bare: 0.5, limbs: span(3.0, 6.0), reach: span(2.0, 3.6), puff: span(2.2, 3.1) }
     let oaks = looks(mut c, mut v, "oak", 14, .None) { mut p, mut d => plain_oak.draw(mut p, mut d, oak) }
-    c.plants.push(vein.Plant { name: "oak", looks: oaks.clone(), biomes: ["forest"], ground: turf.to_vec(), temperature: mild, cover: 13.0, share: 0.9, room: 6.0 })
+    c.plants.push(vein.Plant { name: "oak", looks: oaks.clone(), biomes: ["forest"], ground: turf.to_vec(), temperature: mild, cover: 13.0, share: 0.6, room: 6.0 })
     c.plants.push(vein.Plant { name: "field_oak", looks: move oaks, biomes: ["grassland"], ground: turf.to_vec(), temperature: mild, cover: 1.2, share: 0.75, room: 6.0 })
 
     let old_oak = Broad { tall: span(13.0, 21.0), girth: span(1.0, 1.7), lean: 0.12, bare: 0.35, limbs: span(6.0, 9.0), reach: span(6.0, 9.5), rise: 0.35, forks: 1, puff: span(2.8, 4.0), flat: 0.7, roots: 0.5 }
     let great_oaks = looks(mut c, mut v, "great_oak", 8, .None) { mut p, mut d => old_oak.draw(mut p, mut d, oak) }
-    c.plants.push(vein.Plant { name: "great_oak", looks: great_oaks.clone(), biomes: ["forest"], ground: turf.to_vec(), temperature: mild, slope: span(0.0, 0.5), cover: 2.2, share: 0.75, room: 15.0 })
+    c.plants.push(vein.Plant { name: "great_oak", looks: great_oaks.clone(), biomes: ["forest"], ground: turf.to_vec(), temperature: mild, slope: span(0.0, 0.5), cover: 2.2, share: 0.5, room: 15.0 })
     c.plants.push(vein.Plant { name: "lone_oak", looks: move great_oaks, biomes: ["grassland"], ground: turf.to_vec(), temperature: mild, slope: span(0.0, 0.5), cover: 0.3, room: 15.0 })
 
     let slender = Broad { tall: span(9.0, 16.0), girth: span(0.5, 0.5), bare: 0.42, limbs: span(6.0, 9.0), reach: span(1.4, 2.4), crown: .Column, rise: 0.9, puff: span(1.5, 2.1), flat: 1.1 }

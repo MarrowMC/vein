@@ -7,7 +7,7 @@ const PLANT_STEP: i64 = 4
 const CANOPY: str = "vegetation.canopy"
 
 /// Twice the square of how far the two mood noises usually stray, so that a grove takes the share of land its plant asks for.
-const MOOD_SPREAD: f32 = 0.32
+const MOOD_SPREAD: f32 = 0.2
 
 /// What decides who grows at a point, apart from the ground itself.
 priv struct Mood { u: [f32; 1600], v: [f32; 1600], glade: [f32; 1600] }
@@ -37,7 +37,7 @@ priv fn wanted(w: vein.World, c: vein.Column, m: Mood, plant: u16, at: u64) -> f
 }
 
 /// Between clearings and the thick of the wood.
-priv fn openness(m: Mood, at: u64) -> f32 { ((m.glade[at] + 0.38) * 3.2).max(0.06).min(1.3) }
+priv fn openness(m: Mood, at: u64) -> f32 { ((m.glade[at] + 0.26) * 2.6).max(0.04).min(1.1) }
 
 /// Whether the ground at a point can carry a plant.
 priv fn carries(w: vein.World, c: vein.Column, plant: u16, at: u64) -> bool {

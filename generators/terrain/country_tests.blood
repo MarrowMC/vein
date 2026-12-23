@@ -1,7 +1,7 @@
 namespace vein.terrain
 
 priv fn world_of(seed: u64) -> vein.World {
-    let c = vein.Catalog.new()
+    let c = vein.Catalog.new(5)
     add_knobs(mut c)
     vein.World.new("country", seed, move c, Map.new())
 }

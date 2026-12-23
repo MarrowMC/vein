@@ -130,7 +130,7 @@ test "the last cover that fits wins and one with an unknown name is left out and
 priv fn worlds_of(settings: Map<str, f32>, more: bool) -> Vec<World> {
     let out: Vec<World> = []
     for seed in 0..64u64 {
-        let c = Catalog.new()
+        let c = Catalog.new(5)
         if more {
             c.knob("b.other", 5.0, 1.0, 100.0, "")
             c.vary("b.other", 3.0)

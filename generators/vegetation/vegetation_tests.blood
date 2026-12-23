@@ -92,8 +92,7 @@ test "groves take the share of the land their plant asks for" {
             }
         }
         let part = held / (12 * 36 * vein.COLUMN_AREA).to_f32()
-        dbg(part)
-        assert part > share * 0.6 && part < share * 1.5
+        assert part > share * 0.8 && part < share * 1.2
     }
 }
 
