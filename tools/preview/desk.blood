@@ -1,0 +1,115 @@
+namespace vein.preview
+
+/// The worlds held in memory. Every request takes turns with it, but land is worked out away from it, so a slow realm
+/// holds up only those who asked for that realm.
+pub struct Desk { worlds: Vec<Held>, opening: Vec<Plot>, turns: u64 }
+
+/// `turn` is new whenever the land must be worked out again, so that answers about the old land are not mixed in.
+priv struct Held { info: vein.WorldInfo, turn: u64, start: vein.render.Spot, land: vein.Land }
+
+/// A piece of land that one atlas covers.
+@derive(Copy, Eq) priv struct Plot { turn: u64, far: bool, at: vein.Realm }
+
+/// The world has changed since the page last heard of it.
+@derive(Copy) pub struct Changed {}
+
+priv enum Next { Done(Vec<u8>), Open(Vec<Plot>), Wait }
+
+/// Near atlases take about 50 MB each and far ones 65 MB.
+const NEAR_KEPT: u64 = 24
+const FAR_KEPT: u64 = 9
+
+/// Puts a world on the desk, under a new turn if it is there already.
+pub fn Desk.put(mut d: Desk, move info: vein.WorldInfo, start: vein.render.Spot, move land: vein.Land) {
+    d.turns += 1
+    let held = Held { info, turn: d.turns, start, land }
+    for i in 0..d.worlds.len() {
+        if d.worlds[i].info.id == held.info.id {
+            d.worlds[i] = move held
+            return
+        }
+    }
+    d.worlds.push(move held)
+}
+
+/// Which place a world has on the desk.
+pub fn Desk.find(d: Desk, id: str) -> u64 fails { vein.WorldError } {
+    for i in 0..d.worlds.len() { if d.worlds[i].info.id == id { return i } }
+    fail .Unknown { id: id.clone() }
+}
+
+/// Works out what a page asked for, opening whatever land that takes.
+pub fn answer(desk: std.sync.Shared<std.sync.Mutex<Desk>>, q: Query) -> Vec<u8>
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.WorldError, Changed, std.tasks.Cancelled } {
+    loop {
+        let next = std.sync.Shared.with_mutex(desk) { mut d => d.attempt(q)? }
+        match move next {
+            .Done(bytes) => return move bytes
+            .Wait => std.tasks.sleep(std.time.millis(3))?
+            .Open(plots) => {
+                let _ = std.tasks.par_map_dynamic(plots, 1) { p => open(desk, q.world, p) }
+            }
+        }
+    }
+}
+
+pub fn Desk.attempt(mut d: Desk, q: Query) -> Next
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.WorldError, Changed } {
+    let i = d.find(q.world)?
+    if d.worlds[i].turn != q.turn { fail Changed {} }
+    let missing: Vec<Plot> = []
+    if q.ask.run(d.worlds[i].land, q.turn, mut missing) is .Some(bytes) { return .Done(bytes.clone()) }
+    let plots: Vec<Plot> = []
+    for p in missing {
+        let base = d.worlds[i].land.base_of(p)
+        let first = base ?? p
+        if d.opening.contains(first) { continue }
+        d.opening.push(first)
+        plots.push(first)
+    }
+    if plots.is_empty() { .Wait } else { .Open(move plots) }
+}
+
+/// The far plot that must be there before this one, if it is not.
+priv fn vein.Land.base_of(l: vein.Land, p: Plot) -> Option<Plot> {
+    if p.far { return .None }
+    let tile = l.world.tile_at(p.at.x * l.world.realm, p.at.z * l.world.realm)
+    if (try l.far_atlas(tile)).is_ok() { return .None }
+    .Some(Plot { turn: p.turn, far: true, at: tile })
+}
+
+/// A small land of its own to work a plot out in, if the world is still there.
+pub fn Desk.bench(d: Desk, id: str, p: Plot) -> Option<vein.Land> {
+    let i = (try d.find(id)).ok() ?? return .None
+    let l = d.worlds[i].land
+    let land = vein.Land.new(l.world.clone())
+    if !p.far {
+        let tile = l.world.tile_at(p.at.x * l.world.realm, p.at.z * l.world.realm)
+        for a in l.far { if a.at == tile { land.far.push(a.clone()) } }
+    }
+    .Some(move land)
+}
+
+priv fn open(desk: std.sync.Shared<std.sync.Mutex<Desk>>, id: str, p: Plot) needs { vein.Pipeline } {
+    let .Some(land) = std.sync.Shared.with_mutex(desk) { mut d => d.bench(id, p) } else { return }
+    if p.far { vein.engine.open_far(mut land, p.at) } else { vein.engine.open_near(mut land, p.at) }
+    let made = (if p.far { land.far.pop()? } else { land.near.pop()? }) catch { NotFound => return }
+    std.sync.Shared.with_mutex(desk) { mut d => d.keep(p, move made) }
+}
+
+pub fn Desk.keep(mut d: Desk, p: Plot, move a: vein.Atlas) {
+    d.opening.retain { o => o != p }
+    for h in mut d.worlds {
+        if h.turn == p.turn {
+            let realm = h.land.world.realm
+            if p.far {
+                h.land.far.push(move a)
+                if h.land.far.len() > FAR_KEPT { h.land.far.remove(0) ?? return }
+            } else {
+                h.land.near.push(move a)
+                vein.engine.trim(mut h.land, p.at.x * realm, p.at.z * realm, NEAR_KEPT)
+            }
+            return
+        }
+    }
+}

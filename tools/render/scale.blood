@@ -1,0 +1,78 @@
+namespace vein.render
+
+/// How the numbers of a layer become colours: `stops` spread evenly from `lo` to `hi`.
+pub struct Scale { pub lo: f32, pub hi: f32, pub stops: Vec<u32> }
+
+/// The colour of one number; those beyond the ends take the end colours.
+pub fn Scale.color(s: Scale, v: f32) -> u32 {
+    let last = s.stops.len() - 1
+    let at = ((v - s.lo) / (s.hi - s.lo).max(0.000001)).max(0.0).min(1.0) * last.to_f32()
+    let i = std.num.min(at.to_u64(), last - 1)
+    vein.look.blend(s.stops[i], s.stops[i + 1], at - i.to_f32())
+}
+
+/// One thing a map can show. Layers that are not a number, such as biomes, have no stops.
+pub struct Layer {
+    pub name: str
+    pub title: str
+    pub unit: str
+    pub scale: Scale
+}
+
+/// Everything a map of this world can show.
+pub fn layers(w: vein.World) -> Vec<Layer> {
+    let peak = knob_or(w, "terrain.peak_height", 1800.0)
+    let deep = knob_or(w, "terrain.ocean_depth", 1200.0)
+    let split = peak / (peak + deep)
+    [
+        plain("relief", "Land")
+        plain("biome", "Biomes")
+        plain("rock", "Rock")
+        plain("plate", "Plates")
+        field("height", "Height", "blocks", 0.0 - deep, peak, height_stops(split))
+        field("depth", "Water depth", "blocks", 0.0, 400.0, water_stops())
+        field("slope", "Slope", "rise over run", 0.0, 2.0, ramp_stops())
+        field("temperature", "Temperature", "°C", -30.0, 40.0, heat_stops())
+        field("rain", "Rain", "mm a year", 0.0, 3500.0, rain_stops())
+        field("wind", "Wind", "blocks a second", 0.0, 20.0, ramp_stops())
+        field("land", "Land and ocean", "", -1.0, 1.0, split_stops())
+        field("stress", "Plate stress", "", -1.0, 1.0, split_stops())
+        field("uplift", "Uplift", "blocks", 0.0, peak, ramp_stops())
+        field("hardness", "Rock hardness", "", 0.0, 1.0, ramp_stops())
+        field("sediment", "Sediment", "blocks", 0.0, 24.0, ramp_stops())
+        field("flow", "River flow", "powers of 10, cubic blocks a second", 0.0, 5.0, water_stops())
+        field("soil", "Soil depth", "blocks", 0.0, 8.0, ramp_stops())
+        field("fertility", "Fertility", "", 0.0, 1.0, rain_stops())
+    ]
+}
+
+/// The layer of that name. A name that is not listed is a grid a mod added, shown from 0 to 1.
+pub fn layer(w: vein.World, name: str) -> Layer {
+    for l in layers(w) { if l.name == name { return l.clone() } }
+    field(name, name, "", 0.0, 1.0, ramp_stops())
+}
+
+priv fn knob_or(w: vein.World, name: str, or: f32) -> f32 {
+    for k in w.catalog.knobs { if k.name == name { return w.knob(name) } }
+    or
+}
+
+priv fn plain(name: str, title: str) -> Layer { field(name, title, "", 0.0, 0.0, []) }
+
+priv fn field(name: str, title: str, unit: str, lo: f32, hi: f32, move stops: Vec<u32>) -> Layer {
+    Layer { name: name.clone(), title: title.clone(), unit: unit.clone(), scale: Scale { lo, hi, stops: move stops } }
+}
+
+/// Blues below the sea and land colours above it, with the shore where the sea is: `land` is the part of the range above it.
+priv fn height_stops(land: f32) -> Vec<u32> {
+    let below = ((1.0 - land) * 16.0).round().to_u64()
+    let sea = Scale { lo: 0.0, hi: 1.0, stops: [0x081a3a, 0x16467e, 0x5fa8cc] }
+    let dry = Scale { lo: 0.0, hi: 1.0, stops: [0x4f8a4c, 0xa9b561, 0xc79a58, 0x8f5f49, 0xb9aaa6, 0xffffff] }
+    [if i < below { sea.color(i.to_f32() / below.to_f32()) } else { dry.color((i - below).to_f32() / (16 - below).to_f32()) } for i in 0..17]
+}
+
+priv fn ramp_stops() -> Vec<u32> { [0x0d1b3e, 0x155d7a, 0x2f9e7b, 0xb5cf5c, 0xfff6d5] }
+priv fn water_stops() -> Vec<u32> { [0xe9e4d4, 0x8fd0d9, 0x3f86c8, 0x1d4a96, 0x0c2147] }
+priv fn heat_stops() -> Vec<u32> { [0xf4f8ff, 0x7fb2e8, 0x3b7fb0, 0x79b96b, 0xf2d864, 0xe07b35, 0x8c1c13] }
+priv fn rain_stops() -> Vec<u32> { [0xd9b46b, 0xe8dc9a, 0x9cc766, 0x3f9b63, 0x1f6f8b, 0x26398c] }
+priv fn split_stops() -> Vec<u32> { [0x14366e, 0x6f9fd8, 0xf1ede2, 0xd9895b, 0x7c1d1d] }

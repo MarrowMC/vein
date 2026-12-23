@@ -52,7 +52,7 @@ priv fn tile_of(w: vein.World, colors: [u32], c: vein.Column, x: f32, z: f32, to
         height: c.height.clone()
         water: c.water.clone()
         bedrock: c.bedrock.clone()
-        color: vein.look.ground(w, colors, c)
+        color: vein.look.ground(w, colors, c, 0)
         low: 0.0
         layers: 0
         blocks: []

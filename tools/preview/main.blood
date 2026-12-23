@@ -1,0 +1,67 @@
+namespace vein.preview
+
+/// Serves the live page on this computer only. Usage: preview [port=3400] [seed=1] [profile=standard], and any knob.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    try {
+        let o = Options.read(std.os.args())?
+        provide { std.tasks.PoolTasks, vein.standard.Stages } { serve(o)? }
+        0
+    } catch {
+        BadOption { text } => complain("cannot read option: $text")
+        vein.engine.BadSetting { key, why } => complain("$key: $why")
+        vein.Unloaded { .. } => complain("the first place could not be worked out")
+        toml.Error { line, msg, .. } => complain("profile line $line: $msg")
+        std.Malformed { .. } => complain("the profile is not text")
+        std.sys.IoError { .. } => complain("cannot read the profile, or the port is in use")
+        http.WorkerLimitExceeded { limit, .. } => complain("this computer allows only $limit workers")
+        e => complain("the paths of the page do not fit together: ${std.text.show(e)}")
+    }
+}
+
+priv fn complain(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+    1
+}
+
+const WORKERS: u64 = 8
+
+priv fn serve(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, vein.Pipeline }
+    fails { vein.engine.BadSetting, vein.Unloaded, toml.Error, std.Malformed, std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let base = vein.engine.read_settings(std.sys.Fs.read_text("profiles/${o.profile}.toml")?)?
+    let settings = vein.engine.merge(move base, o.settings)
+    let w = vein.engine.open("first", o.seed, settings)?
+    let land = vein.Land.new(move w)
+    let start = vein.render.dramatic(mut land, 0, 0)?
+    // Counting on from the clock, a page left open sees that the server is a new one.
+    let desk = Desk { worlds: [], opening: [], turns: std.perf.now_ns() / 1000000 }
+    let info = vein.WorldInfo {
+        id: "first"
+        seed: o.seed
+        profile: o.profile.clone()
+        settings
+        spawn: vein.Spot { x: 0, y: 0, z: 0 }
+        state: .Ready
+        created: 1
+    }
+    desk.put(move info, start, move land)
+    let shared = std.sync.Shared.new_mutex(move desk)
+    defer std.sync.Shared.release_mutex(move shared)
+    listen(shared, o.port)?
+}
+
+priv fn listen(desk: std.sync.Shared<std.sync.Mutex<Desk>>, port: u16) needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    provide { Site, Clerk(desk), http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+        let pool = http.WorkerPool.new(http.WorkerConfig { offload: http.OffloadOptions { max_in_flight: 256 }, workers: WORKERS })?
+        defer pool.release()
+        scope {
+            let t = fork { pool.run() }
+            defer std.tasks.Task.join_ok(move t)
+            defer pool.close()
+            provide { http.WorkerLane.FromPool(pool) } {
+                std.sys.Stdio.eprintln("Vein is at http://127.0.0.1:${port}")
+                http.serve_exchange(port)?
+            }
+        }
+    }
+}

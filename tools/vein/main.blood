@@ -9,7 +9,8 @@ vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the wo
 vein speed  [x=0 z=0]                                       how long each scale takes there, against its budget. Fails when over three times running.
 vein knobs                                                  every setting, with its range
 Common: seed=1 profile=profiles/standard.toml out=out/vein.png, and any knob, such as terrain.peak_height=3000.
-Views: relief, biome, height, water, temperature, rain, hardness, sediment, soil, fertility, slope, or a named layer.
+Views: relief, biome, rock, plate, height, depth, slope, temperature, rain, wind, land, stress, uplift, hardness, sediment,
+flow, soil, fertility, or a layer a mod added.
 size is in pixels, step is blocks per pixel, a power of 2 up to 4096. Above 64 the picture comes from the far atlas.
 """
 
@@ -54,12 +55,8 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             let land = vein.Land.new(move w)
             vein.engine.reach(mut land, cx, cz, n, n, o.step)
             let t1 = std.perf.now_ns()
-            let kind = match o.view_as {
-                "relief" => vein.render.View.Relief
-                "biome" => vein.render.View.Biome
-                _ => vein.render.View.Field { name: o.view_as.clone() }
-            }
-            let pic = vein.render.map(land, kind, cx, cz, n, n, o.step)?
+            let what = vein.render.layer(land.world, o.view_as)
+            let pic = vein.render.map(land, what, cx, cz, n, n, o.step)?
             save(o.out, pic, t0, t1)?
         }
         "view" => {
