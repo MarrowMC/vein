@@ -137,6 +137,7 @@ test "merging gives shapes and materials the numbers of the world" {
 test "grey leaves take the colour of the biome they grow in" {
     let p = growing(HERE, oak("minecraft:blob_foliage_placer"))
     put(mut p, "data/demo/worldgen/biome/bog.json", r##"{"effects": {"foliage_color": "#ff8000"}, "features": [["demo:thing"]]}"##)
+    put(mut p, "data/minecraft/tags/block/leaves.json", r#"{"values": ["demo:leaves"]}"#)
     let c = plain(mut p, Guide.read("")?)
     let leaf = c.materials[(c.find_material("demo:leaves[distance=1,persistent=false]") ?? 0).to_u64()]
     assert leaf.tint

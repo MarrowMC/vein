@@ -57,7 +57,7 @@ priv fn read_biome(c: std.json.Cursor, id: str) -> vein.Biome fails { std.json.B
     let r = bend(damp, [(0.0, 100.0), (0.4, 700.0), (0.8, 1500.0), (1.0, 2600.0)])
     vein.Biome {
         name: id.clone()
-        color: (hex & 0xffffff).to_u32()
+        color: hex(color, 0x79a04d)
         temperature: vein.Span { lo: t - 5.0, hi: t + 5.0 }
         rain: vein.Span { lo: r * 0.6, hi: r * 1.5 }
         height: LAND
