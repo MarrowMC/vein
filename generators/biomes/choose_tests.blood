@@ -8,7 +8,7 @@ priv fn land(name: str, weight: f32, warm: f32) -> vein.Biome {
 }
 
 /// How many of 16384 cells at one climate go to each biome, and who got each cell.
-priv fn drawn(biomes: Vec<vein.Biome>, warmth: f32, settings: Map<str, f32>) -> Vec<u16> {
+priv fn taken(biomes: Vec<vein.Biome>, warmth: f32, settings: Map<str, f32>) -> Vec<u16> {
     let c = vein.Catalog.new()
     for b in biomes { c.biomes.push(b.clone()) }
     c.share_land()
@@ -29,7 +29,7 @@ priv fn part(of: Vec<u16>, n: u16) -> f32 {
 }
 
 test "biomes that fit equally share the land by weight" {
-    let got = drawn([land("a", 1.0, 20.0), land("b", 3.0, 20.0), land("cold", 9.0, 2.0)], 18.0, Map.new())
+    let got = taken([land("a", 1.0, 20.0), land("b", 3.0, 20.0), land("cold", 9.0, 2.0)], 18.0, Map.new())
     assert (part(got, 0) - 0.25).abs() < 0.02
     assert (part(got, 1) - 0.75).abs() < 0.02
     assert part(got, 2) == 0.0
@@ -38,23 +38,23 @@ test "biomes that fit equally share the land by weight" {
 test "a mod with many biomes gets no more land than one with a few" {
     let all: Vec<vein.Biome> = [land("one", 1.0, 20.0)]
     for i in 0..30 { all.push(land("big:$i", 1.0, 20.0)) }
-    assert (part(drawn(all, 10.0, Map.new()), 0) - 0.5).abs() < 0.02
+    assert (part(taken(all, 10.0, Map.new()), 0) - 0.5).abs() < 0.02
     let more: Map<str, f32> = Map.new()
     more.insert("biomes.share.vein", 3.0)
-    assert (part(drawn(all, 10.0, more), 0) - 0.75).abs() < 0.02
+    assert (part(taken(all, 10.0, more), 0) - 0.75).abs() < 0.02
 }
 
 test "a new biome takes land only for itself" {
-    let before = drawn([land("a", 1.0, 20.0), land("b", 1.0, 20.0)], 10.0, Map.new())
-    let after = drawn([land("a", 1.0, 20.0), land("b", 1.0, 20.0), land("c", 1.0, 20.0)], 10.0, Map.new())
+    let before = taken([land("a", 1.0, 20.0), land("b", 1.0, 20.0)], 10.0, Map.new())
+    let after = taken([land("a", 1.0, 20.0), land("b", 1.0, 20.0), land("c", 1.0, 20.0)], 10.0, Map.new())
     for i in 0..before.len() { assert after[i] == before[i] || after[i] == 2 }
     assert (part(after, 2) - 0.3333).abs() < 0.02
 }
 
 test "a biome fades out past its own range" {
     let both: Vec<vein.Biome> = [land("a", 1.0, 20.0), land("b", 1.0, 16.0)]
-    let near = part(drawn(both, 17.0, Map.new()), 1)
-    let far = part(drawn(both, 21.0, Map.new()), 1)
+    let near = part(taken(both, 17.0, Map.new()), 1)
+    let far = part(taken(both, 21.0, Map.new()), 1)
     assert near > 0.2 && near < 0.45
     assert far < 0.05
 }
@@ -72,6 +72,27 @@ test "a place where nothing fits does not depend on its neighbours" {
     let beside = [9u16; 8]
     choose(w.contenders, cells, warm, other, other, mut beside)
     assert alone[0] == 0 && beside[0] == 0 && beside[1] == 1
+}
+
+test "a piece of land in one cell gets what each of its points gets among other cells" {
+    let w = world()
+    let same = [0u32; 320]
+    let mixed = [0u32; 320]
+    let warm = [0.0f32; 320]
+    let wet = [900.0f32; 320]
+    let high = [80.0f32; 320]
+    let whole = [0u16; 320]
+    let apart = [0u16; 320]
+    for cell in 1..40u32 {
+        for i in 0..320 {
+            same[i] = cell
+            mixed[i] = if i == 319 { 0 } else { cell }
+            warm[i] = cell.to_f32() + i.to_f32() * 0.01
+        }
+        choose(w.contenders, same, warm, wet, high, mut whole)
+        choose(w.contenders, mixed, warm, wet, high, mut apart)
+        for i in 0..319 { assert whole[i] == apart[i] }
+    }
 }
 
 priv fn world() -> vein.World {
