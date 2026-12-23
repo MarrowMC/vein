@@ -5,7 +5,9 @@ const LAND: u64 = 1024
 /// Pixels of a side: its length and its height.
 const WIDE: u64 = 512
 const HIGH: u64 = 256
-const SLAB: u32 = 0x3c3d42
+/// Rows of the cut water that draw a bright line along the level of the sea.
+const SEA_LINE: u64 = 4
+const SLAB: u32 = 0x2b2c31
 
 /// One picture that covers a whole block, as red, green, blue and alpha: the land from above, the water beside it,
 /// under them the four cut sides, and in the last row of pictures the water and the slab of each side.
@@ -29,8 +31,10 @@ pub fn skin(g: Ground, cut: Faces, scale: Option<vein.look.Scale>) -> Skin needs
             let deep = (row - LAND - HIGH).to_f32() / (HIGH - 1).to_f32()
             for x in 0..wide {
                 let lit = facing(x / WIDE)
-                if x % WIDE < WIDE / 2 {
-                    put(mut line, x, vein.look.shade(vein.look.blend(0x6cbcf0, 0x1a4f9c, deep.sqrt()), lit), (150.0 + 70.0 * deep).to_u8())
+                if x % WIDE < WIDE / 2 && row < LAND + HIGH + SEA_LINE {
+                    put(mut line, x, vein.look.shade(0xd4f1ff, lit), 235)
+                } else if x % WIDE < WIDE / 2 {
+                    put(mut line, x, vein.look.shade(vein.look.blend(0x58b4ee, 0x123f86, deep.sqrt()), lit), (165.0 + 65.0 * deep).to_u8())
                 } else {
                     put(mut line, x, vein.look.shade(SLAB, lit), 255)
                 }
@@ -132,6 +136,16 @@ priv fn side_color(g: Ground, cut: Faces, scale: Option<vein.look.Scale>, side: 
     if scale is .Some(s) { return vein.look.shade(g.tint(s, y), facing(side)) }
     let at = ((side * rows + j) * wide + i) * 4
     let color = cut.px[at].to_u32() << 16 | cut.px[at + 1].to_u32() << 8 | cut.px[at + 2].to_u32()
-    let deep = (0.0 - y / (wide.to_f32() * g.block.step.to_f32() * 0.02 - g.low.min(0.0))).max(0.0).min(1.0)
-    vein.look.shade(color, facing(side) * (0.9 - 0.5 * deep))
+    let deep = (y / g.floor()).max(0.0).min(1.0)
+    vein.look.shade(color, facing(side) * (0.82 - 0.42 * deep) * g.bed(side, x, y))
+}
+
+/// How dark a bed of rock is. Beds are as thick as they must be to be seen on a block of any size, and they wave.
+priv fn Ground.bed(g: Ground, side: u64, x: u64, y: f32) -> f32 {
+    let across = x.to_f32() / WIDE.to_f32() + side.to_f32()
+    let wave = (across * 5.0).sin() * 0.5 + (across * 13.0 + 1.7).sin() * 0.2
+    let at = y / ((g.side - 1).to_f32() * g.block.step.to_f32() * 0.011) + wave
+    let own = (at.floor() * 12.9898).sin() * 43758.547
+    let line = 1.0 - vein.look.ease(0.0, 0.14, at - at.floor())
+    0.7 + 0.3 * (own - own.floor()) - 0.14 * line
 }

@@ -5,7 +5,10 @@ const ROUGH_FROM: i64 = 32
 
 /// Builds the block of land and the small pictures of the views piece by piece, so that a newer wish never waits long.
 struct Builder {
+    /// A likely start and the highest land near it.
     start: Option<Place> = .None
+    peak: Place = Place { x: 0, z: 0 }
+    exact: bool = false
     layer: str = ""
     cut: vein.setup.Block = vein.setup.Block { step: 0, cx: 0, cz: 0, across: 0 }
     model: Option<vein.setup.Model> = .None
@@ -17,16 +20,16 @@ struct Builder {
 /// Does the next piece. False when there is nothing left to do.
 fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.sync.Mutex<Screen>>, wish: Wish) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
     let .Some(start) = b.start else {
-        let spot = vein.setup.spawn(l) catch { vein.Unloaded { at } => {
+        let (start, peak) = opening(l) catch { vein.Unloaded { at } => {
             vein.engine.open_far(mut l, at)
             return true
         } }
-        let start = Place { x: spot.x, z: spot.z }
         b.start = .Some(start)
-        std.sync.Shared.with_mutex(desk) { mut s => s.found_start(start) }
+        b.peak = peak
+        std.sync.Shared.with_mutex(desk) { mut s => s.opened(start, vein.setup.turn_to(peak.x - start.x, peak.z - start.z)) }
         return true
     }
-    let middle = wish.round ?? start
+    let middle = wish.round ?? framed(start, b.peak, wish.step * 32 * ACROSS.to_i64())
     let mark = wish.mark ?? start
     let cut = block_round(middle, wish.step, ACROSS)
     if cut != b.cut || wish.layer != b.layer {
@@ -56,13 +59,34 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
         b.drawn = .Some(wish.clone())
         return true
     }
-    if b.thumbs == .Some(cut) { return false }
+    if b.thumbs == .Some(cut) {
+        if b.exact || wish.mark != .Some(start) { return false }
+        b.exact = true
+        if (try vein.engine.spawn(mut l)).ok() is .Some(spot) {
+            std.sync.Shared.with_mutex(desk) { mut s => s.found_start(Place { x: spot.x, z: spot.z }) }
+        }
+        vein.engine.trim(mut l, middle.x, middle.z, NEAR_HELD)
+        return true
+    }
     let wide = vein.setup.Block { step: cut.step * 8, cx: cut.cx.div_floor(8), cz: cut.cz.div_floor(8), across: 2 }
     if fetch(mut l, wide) { return true }
     let sheet = thumbs(l, wide)
     std.sync.Shared.with_mutex(desk) { mut s => s.views = move sheet }
     b.thumbs = .Some(cut)
     true
+}
+
+/// Where a world is likely to start, and the highest land near it.
+fn opening(l: vein.Land) -> (Place, Place) needs { vein.Pipeline } fails { vein.Unloaded } {
+    let start = vein.setup.spawn(l)?
+    let peak = vein.setup.highest(l, start)?
+    (Place { x: start.x, z: start.z }, Place { x: peak.x, z: peak.z })
+}
+
+/// The middle of a block of `size` blocks that shows both the start and, where it can, the highest land.
+fn framed(start: Place, peak: Place, size: i64) -> Place {
+    let most = size * 7 / 20
+    Place { x: start.x + std.num.clamp((peak.x - start.x) / 2, 0 - most, most), z: start.z + std.num.clamp((peak.z - start.z) / 2, 0 - most, most) }
 }
 
 /// Works out the first missing piece of land under a block. False when all of it is there.

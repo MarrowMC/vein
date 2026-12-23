@@ -96,7 +96,7 @@ test "a block of land is closed, faces outward, and its top is in the picture wh
             for i in part.order { assert i.to_u64() < part.corners.len() }
             for c in part.corners { assert c.u >= 0.0 && c.u <= 1.0 && c.v >= 0.0 && c.v <= 1.0 }
         }
-        for n in 0..64 * 64 * 2 {
+        for n in 0u64..64 * 64 * 2 {
             let (a, b, c) = (m.land.corners[m.land.order[n * 3].to_u64()], m.land.corners[m.land.order[n * 3 + 1].to_u64()], m.land.corners[m.land.order[n * 3 + 2].to_u64()])
             assert (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z) > 0.0
         }
@@ -116,4 +116,10 @@ test "the colours of heights reach the ends of the land, with the shore at the s
     let span = ends(-900.0, 1500.0)
     assert height_color(s, span, -900.0) == 0x000000 && height_color(s, span, 0.0) == 0x404040 && height_color(s, span, 1500.0) == 0xffffff
     assert ends(40.0, 60.0).0 < 0.0
+}
+
+test "the eye turns so that high land lies behind the start" {
+    assert turn_to(1000, -1000) == 35.0 && turn_to(1000, 1000) == 125.0
+    assert turn_to(-1000, 1000) == 215.0 && turn_to(-1000, -1000) == 305.0
+    assert turn_to(0, 0) == Eye {}.turn
 }

@@ -141,6 +141,12 @@ fn Screen.found_start(mut s: Screen, at: Place) {
     if !s.moved { s.back() }
 }
 
+/// A new world opens on the side that shows its highest land behind its start.
+fn Screen.opened(mut s: Screen, start: Place, turn: f32) {
+    if !s.moved && !s.at_home() { s.eye.turn = turn }
+    s.found_start(start)
+}
+
 /// Blocks from the middle of the map to its edge.
 fn Screen.reach(s: Screen) -> f64 { (s.wide * s.step).to_f64() * 0.5 }
 

@@ -27,8 +27,8 @@ pub struct Model {
 pub fn model(g: Ground, cut: Faces, move skin: Skin) -> Model {
     let size = (g.side - 1).to_f32() * g.block.step.to_f32()
     let bottom = cut.low.to_f32() * g.tall
-    let floor = (g.low.min(0.0) - size * 0.02).max(bottom)
-    let foot = floor - size * 0.03
+    let floor = g.floor()
+    let foot = floor - size * 0.02
     let land = Mesh { corners: [], order: [] }
     let water = Mesh { corners: [], order: [] }
     let half = 0.5 / LAND.to_f32()
@@ -52,6 +52,9 @@ pub fn model(g: Ground, cut: Faces, move skin: Skin) -> Model {
     for f in 0..4 { wall(mut land, mut water, g, f, (bottom, floor, foot, cut.high.to_f32() * g.tall), skin) }
     Model { land, water, skin: move skin, side: g.side, size, foot, top: g.high, low: g.low / g.tall, high: g.high / g.tall, found: [] }
 }
+
+/// Where the rock of a block ends: far enough under its lowest ground to look like a thick slab.
+fn Ground.floor(g: Ground) -> f32 { g.low.min(0.0) - (g.side - 1).to_f32() * g.block.step.to_f32() * 0.07 }
 
 priv fn Skin.part(s: Skin, rows: u64) -> f32 { rows.to_f32() / s.high.to_f32() }
 

@@ -31,6 +31,11 @@ pub fn faces(l: vein.Land, b: Block, low: i64, high: i64) -> Faces needs { vein.
         for n in 0..stacks.len() {
             for i in 0..32 { draw(l.world, colors, stacks[n], if flat { i } else { edge }, if flat { edge } else { i }, bottom, rows, mut out.px, (f * rows * wide + n * 32 + i) * 4, wide * 4) }
         }
+        // Under the floor of the world the lowest rock goes on.
+        let first = std.num.max(l.world.floor.div_floor(tall) - bottom, 0).to_u64() * 32
+        for row in 0..first {
+            for i in 0..wide * 4 { out.px[(f * rows + row) * wide * 4 + i] = out.px[(f * rows + first) * wide * 4 + i] }
+        }
     }
     out
 }

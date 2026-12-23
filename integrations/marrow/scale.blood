@@ -2,6 +2,14 @@ namespace vein.marrow
 
 const SLICES: u64 = 24
 
+/// The room that the numbers or names of a view take beside the block, out of `wide`.
+fn Screen.beside(s: Screen, wide: f32) -> f32 needs { marrow.UiV2 } {
+    if s.layer == "relief" { return 0.0 }
+    let most: f32 = 44.0
+    if s.shot is .Some(shot) { if shot.layer == s.layer { for k in shot.found { most = most.max(long(k.name)) } } }
+    (most + 24.0).min(wide * 0.4).floor()
+}
+
 /// What the colours mean: a bar with numbers and their unit, or the names of what is in sight.
 fn Screen.scale(s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
     let .Some(shot) = s.shot else { return }

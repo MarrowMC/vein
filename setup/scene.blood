@@ -3,7 +3,7 @@ namespace vein.setup
 /// Cuts a block out of the world and paints what a view shows on it. Heights are drawn `tall` times too high.
 pub fn scene(l: vein.Land, b: Block, what: vein.look.Layer, tall: f32) -> Model needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
     let g = ground(l, b, what, tall)?
-    let low = (g.low / tall).floor().to_i64() - b.step * 4
+    let low = (g.floor() / tall).floor().to_i64()
     let cut = faces(l, b, low, (g.high / tall).ceil().to_i64())?
     let scale: Option<vein.look.Scale> = if what.name == "height" { .Some(what.scale.clone()) } else { .None }
     let painted = skin(g, cut, scale)

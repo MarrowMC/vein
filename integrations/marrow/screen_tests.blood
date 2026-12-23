@@ -294,3 +294,18 @@ test "all settings can be searched, and a typed seed is looked at" {
     } }
     marrow.sim_close(move sim)
 }
+
+test "a world opens with its start in the block and its highest land behind it" {
+    let start = Place { x: 1000, z: 2000 }
+    assert framed(start, Place { x: 5000, z: -2000 }, 16384) == Place { x: 3000, z: 0 }
+    let far = framed(start, Place { x: 13000, z: 2000 }, 4096)
+    assert far.x - start.x == 1433 && far.z == start.z
+    let s = Screen {}
+    s.show(Place { x: 0, z: 0 })
+    s.belongs(7)
+    s.opened(start, 215.0)
+    assert s.eye.turn == 35.0
+    s.reseed(8)
+    s.opened(start, 215.0)
+    assert s.eye.turn == 215.0 && s.mark() == .Some(start)
+}

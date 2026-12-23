@@ -9,9 +9,7 @@ fn Screen.everything(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
         let own = s.preset
         s.pick(own)
     }
-    let field = marrow.rect(r.x, r.y + 14.0, r.w, 13.0)
-    let e = marrow.UiV2.text_edit("vein.search", s.search, "Search", 40, marrow.rect(field.x + 3.0, field.y + 3.0, field.w - 6.0, field.h - 3.0), marrow.EDIT_FLAG_BORDERLESS)
-    outline(field, if e.focused { ACCENT } else { EDGE })
+    let e = field("vein.search", s.search, "Search", marrow.rect(r.x, r.y + 13.0, r.w, 15.0), 0)
     s.typing = e.focused
     if e.changed { s.search = e.value.clone() }
     s.list(marrow.rect(r.x, r.y + 32.0, r.w, r.h - 50.0))
