@@ -4,6 +4,7 @@ const HELP: str = """
 vein map    [view=relief] [x=0 z=0] [size=1024] [step=64]   a picture from above, centred on x, z
 vein view   [x=0 z=0] [up=2] [look=0] [tilt=0] [fov=70] [far=30000] [size=1280]   what an eye sees there
             look is a compass bearing: 0 north, 90 east. view=auto finds a low place facing a tall wall near x, z.
+            view=start stands where a new player does.
             Also sun=BEARING sun_height=32 haze=1 detail=800 smooth=2.
 vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the world along x
 vein speed  [x=0 z=0]                                       how long each scale takes there, against its budget. Fails when over three times running.
@@ -78,6 +79,11 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
                 let spot = vein.render.dramatic(mut land, o.x, o.z)?
                 eye = vein.render.Camera { x: spot.x, z: spot.z, look: spot.look, tilt: spot.tilt, ..eye }
                 std.sys.Stdio.write_out("x=${spot.x} z=${spot.z} look=${spot.look} tilt=${spot.tilt}\n")?
+            }
+            if o.view_as == "start" {
+                let s = vein.engine.spawn(mut land)?
+                eye = vein.render.Camera { x: s.x, z: s.z, ..eye }
+                std.sys.Stdio.write_out("x=${s.x} y=${s.y} z=${s.z}\n")?
             }
             let sight = vein.render.prepare(mut land, eye, 9.0 / 16.0)?
             let t1 = std.perf.now_ns()

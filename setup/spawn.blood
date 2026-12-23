@@ -2,8 +2,8 @@ namespace vein.setup
 
 /// Where a player is likely to start, from the far atlas alone. `vein.engine.spawn` looks closer.
 pub fn spawn(l: vein.Land) -> vein.Spot needs { vein.Pipeline } fails { vein.Unloaded } {
-    for ring in 0..vein.engine.SPAWN_RINGS {
-        if vein.engine.likely_spawns(l, ring)?.get_cloned(0) is .Some(s) { return s }
+    for band in 0..vein.engine.SPAWN_BANDS {
+        if vein.engine.likely_spawns(l, band)?.get_cloned(0) is .Some(s) { return s }
     }
     vein.Spot { x: 0, y: 1, z: 0 }
 }
