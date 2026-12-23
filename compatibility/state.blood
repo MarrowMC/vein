@@ -40,7 +40,7 @@ priv fn own_name(name: str, traits: Vec<str>) -> str {
 priv fn with_trait(state: str, key: str, value: str) -> str {
     let block = block_of(state)
     let traits: Vec<str> = []
-    if block.len() < state.len() { traits = state[block.len() + 1..state.len() - 1].split(",").filter { t => !t.starts_with("$key=") }.map { t => t.clone() } }
+    if block.len() < state.len() { for t in state[block.len() + 1..state.len() - 1].split(",") { if !t.starts_with("$key=") { traits.push(t.clone()) } } }
     traits.push("$key=$value")
     traits.sort()
     if block.contains(":") { named(block, traits) } else { own_name(block, traits) }

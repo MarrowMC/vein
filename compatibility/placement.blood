@@ -1,7 +1,7 @@
 namespace vein.compatibility
 
 /// Where and how often the files of a mod put something, in one 16 by 16 square of land.
-priv struct Spread {
+pub struct Spread {
     /// How many groups, how many tries in each, and how far those lie from its middle. One group of one is a single plant.
     groups: f32 = 1.0
     tries: f32 = 1.0
@@ -89,7 +89,14 @@ priv fn Spread.only_on(mut at: Spread, c: std.json.Cursor) fails { std.json.Bad 
 }
 
 /// How thick something grows where it does, in 32 by 32 blocks, and on which part of the land.
-priv struct Thickness { cover: f32, share: f32 }
+pub struct Thickness { cover: f32, share: f32 }
+
+/// The same place for a part of what grows there.
+pub fn Spread.part(at: Spread, share: f32) -> Spread {
+    let out = at.clone()
+    out.groups *= share
+    out
+}
 
 /// Tries that hit the same block give one plant, so many tries fill the ground without ever passing it.
 pub fn Spread.thickness(at: Spread) -> Thickness {

@@ -82,7 +82,7 @@ priv fn random_branches(c: std.json.Cursor, mut d: vein.compatibility.Drawing) -
         let x = s.x + w.x
         let z = s.z + w.z
         // The ground is as much in the way as wood is.
-        if s.y < open || !((0..=open).all { i => d.is_free(x, s.y - i, z) }) { continue }
+        if s.y < open || !((0..=open.to_u64()).all { i => d.is_free(x, s.y - i.to_i64(), z) }) { continue }
         branch(mut d, block, w, x, s.y, z, leafy)
     }
     true

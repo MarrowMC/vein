@@ -102,12 +102,6 @@ priv fn Pack.sprouts_among(mut p: Pack, list: std.json.Cursor, name: str, from: 
     for a in all { p.sprouts_in(a.what, name, from.part(a.weight / sum), mut out, depth)? }
 }
 
-priv fn Spread.part(at: Spread, share: f32) -> Spread {
-    let out = at.clone()
-    out.groups *= share
-    out
-}
-
 /// Turns one kind of plant into an entry of the catalog.
 priv fn grow(mut c: vein.Catalog, mut p: Pack, s: Sprout, biomes: [str]) needs { Growth } fails { std.json.Bad } {
     let settings = std.json.Cursor.new(s.settings)
@@ -162,7 +156,7 @@ priv fn add_small(mut c: vein.Catalog, mut p: Pack, s: Sprout, name: str, states
             continue
         }
         let stack = [low.clone()].to_vec()
-        if low.contains("half=lower") { stack.push(with_trait(low, "half", "upper")) }
+        if low.contains("half=lower") { stack.push(with_trait(low, "half", "upper")) } else if is_double(low) { stack.push("${low}_top") }
         let parts: Vec<vein.Part> = []
         for y in 0..stack.len() {
             add_material(mut c, mut p, stack[y])

@@ -130,3 +130,8 @@ priv fn home_of(biome: str) -> Option<Home> {
 priv fn home(cold: f32, warm: f32, dry: f32, wet: f32, height: vein.Span) -> Option<Home> {
     .Some(Home { temperature: vein.Span { lo: cold, hi: warm }, rain: vein.Span { lo: dry, hi: wet }, height })
 }
+
+/// Whether a plant of the game is two blocks high.
+priv fn is_double(name: str) -> bool {
+    ["tall_grass", "large_fern", "sunflower", "lilac", "rose_bush", "peony"].contains(name)
+}
