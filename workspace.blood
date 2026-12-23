@@ -2,6 +2,7 @@ Workspace {
     members: [
         "api"
         "engine"
+        "look"
         "tools/render"
         "tools/vein"
         "tools/preview"

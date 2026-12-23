@@ -24,7 +24,7 @@ pub struct Tile {
 /// Squares with points farther apart than this are drawn as smooth ground, nearer ones as blocks.
 const BLOCK_STEP: i64 = 8
 
-priv fn flat_tile(w: vein.World, c: vein.Column, x: f32, z: f32) -> Tile {
+priv fn flat_tile(w: vein.World, colors: [u32], c: vein.Column, x: f32, z: f32) -> Tile {
     let crest = std.Vec.filled<f32>(1024, 0.0)
     let top: f32 = vein.DRY
     for k in 0..32 {
@@ -36,10 +36,10 @@ priv fn flat_tile(w: vein.World, c: vein.Column, x: f32, z: f32) -> Tile {
             top = top.max(crest[k * 32 + i])
         }
     }
-    tile_of(w, c, x, z, top, move crest)
+    tile_of(w, colors, c, x, z, top, move crest)
 }
 
-priv fn tile_of(w: vein.World, c: vein.Column, x: f32, z: f32, top: f32, move crest: Vec<f32>) -> Tile {
+priv fn tile_of(w: vein.World, colors: [u32], c: vein.Column, x: f32, z: f32, top: f32, move crest: Vec<f32>) -> Tile {
     Tile {
         x
         z
@@ -52,7 +52,7 @@ priv fn tile_of(w: vein.World, c: vein.Column, x: f32, z: f32, top: f32, move cr
         height: c.height.clone()
         water: c.water.clone()
         bedrock: c.bedrock.clone()
-        color: ground(w, c)
+        color: vein.look.ground(w, colors, c)
         low: 0.0
         layers: 0
         blocks: []
@@ -60,7 +60,7 @@ priv fn tile_of(w: vein.World, c: vein.Column, x: f32, z: f32, top: f32, move cr
 }
 
 /// `near` holds the features of the column and the eight around it.
-priv fn block_tile(l: vein.Land, c: vein.Column, near: [vein.Feature], x: f32, z: f32) -> Tile
+priv fn block_tile(l: vein.Land, colors: [u32], c: vein.Column, near: [vein.Feature], x: f32, z: f32) -> Tile
     needs { vein.Pipeline } fails { vein.Unloaded } {
     let tall = 32 * c.step
     let deep: f32 = 1000000.0
@@ -90,7 +90,7 @@ priv fn block_tile(l: vein.Land, c: vein.Column, near: [vein.Feature], x: f32, z
             }
         }
     }
-    let t = tile_of(l.world, c, x, z, top, move crest)
+    let t = tile_of(l.world, colors, c, x, z, top, move crest)
     t.low = low
     t.layers = layers
     t.blocks = move blocks

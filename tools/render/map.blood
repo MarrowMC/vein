@@ -8,16 +8,17 @@ pub fn map(l: vein.Land, view_as: View, cx: i64, cz: i64, nx: u64, nz: u64, step
     needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
     let made = vein.engine.columns(l, cx, cz, nx, nz, step)?
     let range = range_of(made, view_as)
+    let colors = vein.look.colors(l.world.catalog)
     let wide = nx * 32
     let out = std.Vec.filled<u8>(wide * nz * 32 * 4, 255)
     std.tasks.par_for_chunks_mut(mut out, wide * 32 * 4) { row, mut px =>
-        for i in 0..nx { paint(l, made[row * nx + i], view_as, range, mut px, i * 32, wide) }
+        for i in 0..nx { paint(l, made[row * nx + i], view_as, range, colors, mut px, i * 32, wide) }
     }
     image.Image { w: wide.to_u32(), h: (nz * 32).to_u32(), pixels: move out }
 }
 
-priv fn paint(l: vein.Land, c: vein.Column, view_as: View, range: vein.Span, mut px: [u8], left: u64, wide: u64) {
-    let land = if view_as is .Relief { ground(l.world, c) } else { [] }
+priv fn paint(l: vein.Land, c: vein.Column, view_as: View, range: vein.Span, colors: [u32], mut px: [u8], left: u64, wide: u64) {
+    let land = if view_as is .Relief { vein.look.ground(l.world, colors, c) } else { [] }
     for z in 0..32 {
         for x in 0..32 {
             let at = c.at(x, z)
@@ -39,9 +40,9 @@ priv fn relief(c: vein.Column, at: u64, land: u32) -> u32 {
     let light = ((1.0 + dx * 0.9 + dz * 0.9) / (1.0 + dx * dx + dz * dz).sqrt()).max(0.15).min(1.6)
     if c.water[at] > c.height[at] {
         let deep = ((c.water[at] - c.height[at]) / 400.0).min(1.0)
-        return shade(blend(0x3f86c8, 0x0c2147, deep.sqrt()), 0.85 + light * 0.15)
+        return vein.look.shade(vein.look.blend(0x3f86c8, 0x0c2147, deep.sqrt()), 0.85 + light * 0.15)
     }
-    shade(land, light)
+    vein.look.shade(land, light)
 }
 
 /// A named grid of a column; unknown names read as 0.
