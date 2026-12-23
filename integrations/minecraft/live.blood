@@ -1,0 +1,126 @@
+namespace vein.minecraft
+
+/// A world that is worked out while people walk in it. Any number of threads may fill chunks at once.
+pub linear struct Live {
+    priv keeper: std.sync.Shared<std.sync.Mutex<Keeper>>
+    priv columns: std.sync.Shared<std.sync.Mutex<Columns>>
+    priv palette: std.sync.Shared<Palette>
+}
+
+/// Everybody reads the same land. The list is empty only while the thread that holds the lock adds to it.
+priv linear struct Keeper { land: Vec<std.sync.Shared<vein.Land>> }
+
+/// The columns made last. Each serves four chunks, their whole height, and the columns beside it.
+priv linear struct Columns { held: Vec<Option<std.sync.Shared<vein.Column>>> }
+
+/// Columns are kept for a square of land this many columns wide, 1024 blocks.
+const COLUMNS_WIDE: i64 = 32
+const REALMS_HELD: u64 = 8
+
+pub fn Live.open(move w: vein.World, move p: Palette) -> Live {
+    let held = Vec.new_linear<Option<std.sync.Shared<vein.Column>>>()
+    for _ in 0..COLUMNS_WIDE * COLUMNS_WIDE { held.push_linear(.None) }
+    let land = Vec.new_linear<std.sync.Shared<vein.Land>>()
+    land.push_linear(std.sync.Shared.new(vein.Land.new(move w)))
+    Live {
+        keeper: std.sync.Shared.new_mutex(Keeper { land: move land })
+        columns: std.sync.Shared.new_mutex(Columns { held: move held })
+        palette: std.sync.Shared.new(move p)
+    }
+}
+
+/// Another handle on the same world.
+pub fn Live.share(l: Live) -> Live {
+    Live {
+        keeper: std.sync.Shared.share(l.keeper)
+        columns: std.sync.Shared.share(l.columns)
+        palette: std.sync.Shared.share(l.palette)
+    }
+}
+
+pub fn Live.release(move l: Live) {
+    let Live { keeper, columns, palette } = move l
+    std.sync.Shared.release(move palette)
+    std.sync.Shared.release_mutex_with(move keeper) { move k =>
+        let Keeper { land } = move k
+        land.drain_with { move s => std.sync.Shared.release(move s) }
+    }
+    std.sync.Shared.release_mutex_with(move columns) { move c =>
+        let Columns { held } = move c
+        held.drain_with { move s => forget(move s) }
+    }
+}
+
+priv fn forget(move s: Option<std.sync.Shared<vein.Column>>) {
+    match move s {
+        .Some(c) => std.sync.Shared.release(move c)
+        .None => {}
+    }
+}
+
+/// Land that holds every realm the column at (`cx`, `cz`) and the eight around it stand on.
+fn Live.land(l: Live, cx: i64, cz: i64) -> std.sync.Shared<vein.Land> needs { vein.Pipeline } {
+    let now = std.sync.Shared.with_mutex(l.keeper) { mut k => k.now() }
+    if covers(now, cx, cz) { return now }
+    std.sync.Shared.release(move now)
+    std.sync.Shared.with_mutex(l.keeper) { mut k =>
+        k.grow(cx, cz)
+        k.now()
+    }
+}
+
+priv fn covers(s: std.sync.Shared<vein.Land>, cx: i64, cz: i64) -> bool {
+    std.sync.Shared.with(s) { w => vein.engine.reached(w, cx, cz, 1, 1, 1) }
+}
+
+priv fn Keeper.now(k: Keeper) -> std.sync.Shared<vein.Land> {
+    std.sync.Shared.share(k.land.view_linear()[0])
+}
+
+/// Waits until the chunks being filled are done with the land, then adds what is missing.
+priv fn Keeper.grow(mut k: Keeper, cx: i64, cz: i64) needs { vein.Pipeline } {
+    if covers(k.land.view_linear()[0], cx, cz) { return }
+    let held = k.land.pop_linear() catch { NotFound => return }
+    let pause = std.sync.WaitFlag.new()
+    loop (s = move held) {
+        match std.sync.Shared.try_unwrap(move s) {
+            .Ok(w) => {
+                vein.engine.reach(mut w, cx, cz, 1, 1, 1)
+                vein.engine.trim(mut w, cx * 32, cz * 32, REALMS_HELD)
+                k.land.push_linear(std.sync.Shared.new(move w))
+                break
+            }
+            .Err(busy) => {
+                let _ = pause.wait_timeout(500_000)
+                continue(move busy)
+            }
+        }
+    }
+    std.sync.WaitFlag.close(move pause)
+}
+
+fn Live.column(l: Live, land: vein.Land, cx: i64, cz: i64) -> std.sync.Shared<vein.Column> needs { vein.Pipeline } {
+    let slot = (cz.rem_floor(COLUMNS_WIDE) * COLUMNS_WIDE + cx.rem_floor(COLUMNS_WIDE)).to_u64()
+    let known = std.sync.Shared.with_mutex(l.columns) { mut c => held_at(c.held.view_linear()[slot], cx, cz) }
+    match move known {
+        .Some(c) => return move c
+        .None => {}
+    }
+    let made = std.sync.Shared.new(vein.engine.column(land, cx, cz, 1) catch {
+        vein.Unloaded { .. } => {
+            assert false
+            vein.Column.new(cx, cz, 1)
+        }
+    })
+    let mine = std.sync.Shared.share(made)
+    let old = std.sync.Shared.with_mutex(l.columns) { mut c => std.mem.replace(mut c.held[slot], .Some(move mine)) }
+    forget(move old)
+    made
+}
+
+priv fn held_at(s: Option<std.sync.Shared<vein.Column>>, cx: i64, cz: i64) -> Option<std.sync.Shared<vein.Column>> {
+    match s {
+        .Some(c) => if (std.sync.Shared.with(c) { c => c.cx == cx && c.cz == cz }) { .Some(std.sync.Shared.share(c)) } else { .None }
+        .None => .None
+    }
+}

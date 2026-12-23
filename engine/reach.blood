@@ -15,6 +15,27 @@ pub fn reach(mut l: vein.Land, cx: i64, cz: i64, nx: u64, nz: u64, step: i64) ne
     }
 }
 
+/// Whether `reach` has nothing left to do for these squares.
+pub fn reached(l: vein.Land, cx: i64, cz: i64, nx: u64, nz: u64, step: i64) -> bool {
+    for k in 0..nz + 2 {
+        for i in 0..nx + 2 {
+            let x = cx + i.to_i64() - 1
+            let z = cz + k.to_i64() - 1
+            if step > l.world.cell {
+                if !holds(l.far, tile_of(l.world, x, z, step)) { return false }
+            } else {
+                for r in owners(l.world, x, z, step) { if !holds(l.near, r) { return false } }
+            }
+        }
+    }
+    true
+}
+
+priv fn holds(atlases: [vein.Atlas], at: vein.Realm) -> bool {
+    for a in atlases { if a.at == at { return true } }
+    false
+}
+
 /// Works out one realm and the wide land it lies in.
 pub fn open_near(mut l: vein.Land, at: vein.Realm) needs { vein.Pipeline } {
     for a in l.near { if a.at == at { return } }

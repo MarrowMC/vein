@@ -1,0 +1,103 @@
+namespace vein.minecraft
+
+/// A world's materials and biomes as the numbers the game gave them. Rock below y 0 is deepslate.
+pub struct Palette { priv high: Vec<u16>, priv deep: Vec<u16>, priv bedrock: u16, priv biomes: Vec<u16> }
+
+/// Names every block and biome of a world once. Block 0 is air and has no name.
+pub fn Palette.new(c: vein.Catalog, block: |str| -> u16, biome: |str| -> u16) -> Palette {
+    let bedrock = block("minecraft:bedrock")
+    let deep_rock = block(DEEP_ROCK)
+    let high: Vec<u16> = []
+    let deep: Vec<u16> = []
+    for m in c.materials {
+        let name = block_of(m)
+        let n = if name == "minecraft:air" { 0 } else { block(name) }
+        high.push(n)
+        deep.push(if name == "minecraft:stone" { deep_rock } else { n })
+    }
+    Palette { high, deep, bedrock, biomes: [biome(biome_of(b)) for b in c.biomes] }
+}
+
+/// Works out `sections` x 16 layers of a 16 x 16 chunk from `min_y` up. `put` gets the number of a section and its
+/// blocks, y then z then x, or one block when the section is all the same. All-air sections are left out.
+pub fn Live.fill(l: Live, chunk_x: i64, chunk_z: i64, min_y: i64, sections: u64, put: |u64, [u16]| -> ())
+    needs { vein.Pipeline } {
+    let cx = chunk_x.div_floor(2)
+    let cz = chunk_z.div_floor(2)
+    let land = l.land(cx, cz)
+    std.sync.Shared.with(land) { w =>
+        let near = l.features_near(w, cx, cz)
+        let column = l.column(w, cx, cz)
+        std.sync.Shared.with(l.palette) { p => std.sync.Shared.with(column) { c =>
+            let cube = vein.Cube.new(cx, 0, cz, 1)
+            let blocks = [0u16; 4096]
+            let at = std.i64.MIN
+            let filled = false
+            for s in 0..sections {
+                let y = min_y + s.to_i64() * 16
+                let cy = y.div_floor(32)
+                if cy != at {
+                    at = cy
+                    filled = vein.engine.cube(w, c, near, cy, mut cube) catch {
+                        vein.Unloaded { .. } => {
+                            assert false
+                            false
+                        }
+                    }
+                }
+                if !filled { continue }
+                let numbers = if y < 0 { p.deep.view_of() } else { p.high.view_of() }
+                cut(cube, numbers, half(chunk_x), half(y.div_floor(16)), half(chunk_z), mut blocks)
+                if y == w.world.floor { for i in 0..256 { blocks[i] = p.bedrock } }
+                if !same(blocks) { put(s, blocks) } else if blocks[0] != 0 { put(s, blocks[0..1]) }
+            }
+        } }
+        std.sync.Shared.release(move column)
+    }
+    std.sync.Shared.release(move land)
+}
+
+/// The biome of each 4 x 4 square of a chunk, z then x. It is the same at every height.
+pub fn Live.biomes(l: Live, chunk_x: i64, chunk_z: i64) -> [u16; 16] needs { vein.Pipeline } {
+    let cx = chunk_x.div_floor(2)
+    let cz = chunk_z.div_floor(2)
+    let out = [0u16; 16]
+    let land = l.land(cx, cz)
+    let column = std.sync.Shared.with(land) { w => l.column(w, cx, cz) }
+    std.sync.Shared.with(l.palette) { p => std.sync.Shared.with(column) { c =>
+        for i in 0..16 { out[i] = p.biomes[c.biome[c.at(half(chunk_x) + i % 4 * 4 + 2, half(chunk_z) + i / 4 * 4 + 2)]] }
+    } }
+    std.sync.Shared.release(move column)
+    std.sync.Shared.release(move land)
+    out
+}
+
+/// Where a chunk or section starts inside its 32 wide column or cube.
+priv fn half(at: i64) -> u64 { at.rem_floor(2).to_u64() * 16 }
+
+priv fn Live.features_near(l: Live, w: vein.Land, cx: i64, cz: i64) -> Vec<vein.Feature> needs { vein.Pipeline } {
+    let out: Vec<vein.Feature> = []
+    for z in cz - 1..=cz + 1 {
+        for x in cx - 1..=cx + 1 {
+            let c = l.column(w, x, z)
+            std.sync.Shared.with(c) { c => out.append_copy(c.features) }
+            std.sync.Shared.release(move c)
+        }
+    }
+    out
+}
+
+priv fn cut(cube: vein.Cube, numbers: [u16], x0: u64, y0: u64, z0: u64, mut out: [u16; 4096]) {
+    for y in 0..16 {
+        for z in 0..16 {
+            let from = cube.at(x0, y0 + y, z0 + z)
+            let to = (y * 16 + z) * 16
+            for x in 0..16 { out[to + x] = numbers[cube.blocks[from + x]] }
+        }
+    }
+}
+
+priv fn same(blocks: [u16; 4096]) -> bool {
+    for b in blocks { if b != blocks[0] { return false } }
+    true
+}
