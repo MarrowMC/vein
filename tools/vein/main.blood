@@ -21,7 +21,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         std.sys.IoError { .. } => complain("cannot read or write a file")
         std.Malformed { .. } => complain("the profile is not text")
         vein.Unloaded { .. } => complain("that realm is not worked out")
-        _ => complain("cannot draw the picture")
+        image.Error { .. } => complain("cannot make the picture file")
     }
 }
 

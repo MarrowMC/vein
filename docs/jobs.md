@@ -33,8 +33,12 @@ to 1 must agree on shape. `blood test vein.standard` checks the borders; add you
 **Your loop**: change, `tools/run.sh map ...` or `slice ...`, open the PNG with Read, judge it, repeat. Try several seeds
 and both near and far views. Aim for something that makes a person stop and look. If it looks like plain noise, it is wrong.
 
-**Speed.** Hot loops do not allocate. Use `Noise.fill2` and `fill3`, never one point at a time. Budgets on this PC for the
-whole pipeline: a realm under 10 s, a column under 1 ms, a cube under 2 ms. Take a small share and say what you measured.
+**Go wild.** The user asked for extreme mountains and a world that goes super wild. When in doubt, choose the bolder shape. Calm
+country is there to make the next wall look impossible, and it still has to be good to build on.
+
+**Speed matters as much as looks.** Hot loops do not allocate. Use `Noise.fill2`, `bend2` and `fill3`, never one point at a time, and
+skip work that cannot change the result. Budgets on this PC for the whole pipeline: a wide land under 2 s, a realm under 3 s, a
+column under 1 ms, a cube under 1 ms. Take a small share, measure before and after, and say what you measured.
 
 **This PC is shared and the user games on it.** Use `blood` through `tools/env.sh` only, which queues builds. Prefer
 `blood test NAME` over a full check. Never stop a process that is not yours. No subagents. No Codex or other providers.

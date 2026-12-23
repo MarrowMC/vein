@@ -94,7 +94,7 @@ pub fn Atlas.far(w: World, at: Realm) -> Atlas {
     let wide = w.tile() * 2
     let a = blank_atlas(at, true, at.x * w.tile() - wide / 2, at.z * w.tile() - wide / 2, w.cell * 16, wide)
     w.fill_edge(at, mut a.edge, a.side, a.x0, a.z0, a.cell)
-    for i in 0..a.edge.len() { a.edge[i] = a.edge[i].abs() }
+    for e in mut a.edge { e = e.abs() }
     a
 }
 

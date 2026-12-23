@@ -111,5 +111,5 @@ priv fn Noise.octave(n: Noise, o: u32, step: i64) -> Octave {
 
 priv fn finish(shape: NoiseShape, mut out: [f32], total: f32) {
     let k = if shape is .Smooth { 1.0 / total } else { 2.0 / total }
-    for i in 0..out.len() { out[i] *= k }
+    for v in mut out { v *= k }
 }
