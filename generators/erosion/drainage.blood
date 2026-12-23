@@ -1,0 +1,193 @@
+namespace vein.erosion
+
+const BUCKETS: u64 = 65536
+const NONE: u32 = 4294967295
+const DIAGONAL: f32 = 1.41421356
+
+const OUTSIDE: u8 = 0
+const LAND: u8 = 1
+const QUEUED: u8 = 2
+const DONE: u8 = 3
+/// Sea, a gate or the lowest point of a closed realm: water ends here.
+const BASE: u8 = 4
+
+/// Where water runs inside one realm. `order` lists every land point after the one it drains to, so walking it forward
+/// goes upstream and backward goes downstream.
+pub struct Drainage {
+    pub side: u64
+    pub kind: Vec<u8>
+    pub order: Vec<u32>
+    pub down: Vec<u32>
+    pub flow: Vec<f32>
+    /// The ground as water sees it, with every hollow filled to its rim.
+    pub level: Vec<f32>
+    priv bits: Vec<u64>
+    priv spare: Vec<u32>
+}
+
+/// `kind` marks each point `OUTSIDE`, `LAND` or `BASE`. `bits` holds random bits that bend flow off the grid's eight ways.
+priv fn new_drainage(side: u64, move kind: Vec<u8>, move bits: Vec<u64>) -> Drainage {
+    let n = side * side
+    let down = std.Vec.filled<u32>(n, 0)
+    for i in 0..n { down[i] = i.to_u32() }
+    Drainage {
+        side
+        kind: move kind
+        order: []
+        down: move down
+        flow: std.Vec.filled<f32>(n, 0.0)
+        level: std.Vec.filled<f32>(n, 0.0)
+        bits: move bits
+        spare: []
+    }
+}
+
+priv fn around(side: u64) -> [i64; 8] {
+    let s = side.to_i64()
+    [-s, -1, 1, s, -s - 1, -s + 1, s - 1, s + 1]
+}
+
+@inline
+priv fn beside(c: u64, offset: i64) -> u64 { (c.to_i64() + offset).to_u64() }
+
+/// Floods the land from its outlets upward, so each hollow drains over its lowest rim.
+priv fn flood(mut d: Drainage, h: [f32]) {
+    let ways = around(d.side)
+    let n = h.len()
+    let first = std.Vec.filled<u32>(BUCKETS, NONE)
+    let last = std.Vec.filled<u32>(BUCKETS, NONE)
+    let next = std.Vec.filled<u32>(n, NONE)
+    let top: f32 = 1.0
+    let open: u64 = 0
+    for i in 0..n {
+        d.level[i] = if d.kind[i] == BASE { h[i].max(0.0) } else { h[i] }
+        if d.kind[i] == LAND {
+            top = top.max(h[i])
+            open += 1
+        }
+    }
+    let scale = (BUCKETS - 1).to_f32() / top
+    d.order = Vec.with_capacity<u32>(open)
+    for c in 0..n {
+        if d.kind[c] != BASE { continue }
+        for way in ways {
+            let m = beside(c, way)
+            if d.kind[m] == LAND { enqueue(mut d, mut first, mut last, mut next, m, c, h[m].max(d.level[c]), scale) }
+        }
+    }
+    for bucket in 0..BUCKETS {
+        while first[bucket] != NONE {
+            let c = first[bucket].to_u64()
+            first[bucket] = next[c]
+            d.kind[c] = DONE
+            steepest(mut d, c, ways)
+            d.order.push(c.to_u32())
+            for way in ways {
+                let m = beside(c, way)
+                if d.kind[m] == LAND { enqueue(mut d, mut first, mut last, mut next, m, c, h[m].max(d.level[c]), scale) }
+            }
+        }
+    }
+    for c in d.order { d.kind[c.to_u64()] = LAND }
+}
+
+priv fn enqueue(mut d: Drainage, mut first: [u32], mut last: [u32], mut next: [u32], at: u64, from: u64, level: f32, scale: f32) {
+    d.kind[at] = QUEUED
+    d.level[at] = level
+    d.down[at] = from.to_u32()
+    next[at] = NONE
+    let b = std.num.min((level.max(0.0) * scale).to_u64(), BUCKETS - 1)
+    if first[b] == NONE { first[b] = at.to_u32() } else { next[last[b].to_u64()] = at.to_u32() }
+    last[b] = at.to_u32()
+}
+
+/// Turns a flooded point down its steepest way out, if one is steeper than the way the flood came.
+priv fn steepest(mut d: Drainage, c: u64, ways: [i64; 8]) {
+    let best: f32 = 0.0
+    for n in 0..8 {
+        let m = beside(c, ways[n])
+        if d.kind[m] < DONE { continue }
+        let fall = pull(d.level[c] - d.level[m], d.bits[c], n)
+        if fall > best {
+            best = fall
+            d.down[c] = m.to_u32()
+        }
+    }
+}
+
+@inline
+priv fn pull(drop: f32, bits: u64, n: u64) -> f32 {
+    let weight = 0.6 + ((bits >> (n * 8).to_u32()) & 255).to_f32() / 320.0
+    if n < 4 { drop * weight } else { drop * weight / DIAGONAL }
+}
+
+/// Finds the ways again after `level` changed, for land without hollows. Water keeps its old way unless another falls
+/// away much faster, or streams over flat ground would straighten round after round.
+priv fn reroute(mut d: Drainage) needs { std.tasks.Tasks } {
+    let ways = around(d.side)
+    let side = d.side
+    let down = std.mem.take(mut d.down)
+    std.tasks.par_for_chunks_mut(mut down, side) { k, mut row =>
+        for i in 0..side {
+            let c = k * side + i
+            if d.kind[c] != LAND { continue }
+            let best = (d.level[c] - d.level[row[i].to_u64()]) * 1.3 + 0.3
+            for n in 0..8 {
+                let m = beside(c, ways[n])
+                if d.kind[m] == OUTSIDE { continue }
+                let fall = pull(d.level[c] - d.level[m], d.bits[c], n)
+                if fall > best {
+                    best = fall
+                    row[i] = m.to_u32()
+                }
+            }
+        }
+    }
+    d.down = move down
+    sort_by_level(mut d)
+}
+
+/// Radix sort, eleven bits at a time. Equal levels keep their order.
+priv fn sort_by_level(mut d: Drainage) {
+    let n = d.order.len()
+    if d.spare.len() != n { d.spare = std.Vec.filled<u32>(n, 0) }
+    let counts = std.Vec.filled<u32>(3 * 2048, 0)
+    for c in d.order {
+        let key = rank(d.level[c.to_u64()])
+        counts[(key & 2047).to_u64()] += 1
+        counts[2048 + ((key >> 11) & 2047).to_u64()] += 1
+        counts[4096 + (key >> 22).to_u64()] += 1
+    }
+    for pass in 0..3 {
+        let total: u32 = 0
+        for b in 0..2048 {
+            let count = counts[pass * 2048 + b]
+            counts[pass * 2048 + b] = total
+            total += count
+        }
+        let from = std.mem.take(mut d.order)
+        let to = std.mem.take(mut d.spare)
+        let shift = (pass * 11).to_u32()
+        for c in from {
+            let slot = pass * 2048 + ((rank(d.level[c.to_u64()]) >> shift) & 2047).to_u64()
+            to[counts[slot].to_u64()] = c
+            counts[slot] += 1
+        }
+        d.order = move to
+        d.spare = move from
+    }
+}
+
+@inline
+priv fn rank(level: f32) -> u32 { level.max(0.0).to_bits() }
+
+/// Adds up the water through every point from the `wet` that falls on each and what the gates bring.
+priv fn gather(mut d: Drainage, wet: [f32]) {
+    for i in 0..wet.len() { d.flow[i] = wet[i] }
+    let i = d.order.len()
+    while i > 0 {
+        i -= 1
+        let c = d.order[i].to_u64()
+        d.flow[d.down[c].to_u64()] += d.flow[c]
+    }
+}

@@ -1,0 +1,102 @@
+namespace vein.erosion
+
+/// The least fall from point to point. It differs from place to place, so rivers wander over flat ground.
+const CREEP: f32 = 0.004
+const HIGH: f32 = 1000000.0
+
+/// Ground heights where rivers cut as fast as the land rises back toward its target, solved in one walk upstream. No
+/// slope is left steeper than its rock can stand, and wide rivers keep a flat valley floor.
+priv fn carve(mut d: Drainage, g: Ground, cap: [f32], mut h: [f32], mut work: Work) {
+    let ways = around(g.side)
+    for i in 0..h.len() {
+        work.roof[i] = HIGH
+        work.plain[i] = 0.0
+    }
+    for c in 0..h.len() {
+        if d.kind[c] == BASE {
+            h[c] = g.target[c]
+            work.plain[c] = if h[c] > 0.0 { valley(d.flow[c], 0.0) } else { 0.0 }
+            lean(d, g, c, h[c].max(0.0), ways, mut work)
+        }
+    }
+    for i in 0..d.order.len() {
+        let c = d.order[i].to_u64()
+        let to = d.down[c].to_u64()
+        let apart = if to + 1 == c || c + 1 == to || to + g.side == c || c + g.side == to { 1.0 } else { DIAGONAL }
+        let below = h[to].max(0.0)
+        let want = g.target[c]
+        let f = g.bite[c] * work.power[c] / apart
+        let creep = CREEP * (0.25 + (d.bits[c] >> 48).to_f32() / 24000.0)
+        let v = if want > below { (want + f * below) / (1.0 + f) } else { below }
+        v = v.min(work.roof[c]).min(cap[c]).max(below + creep)
+        v = want + (v - want) * g.free[c]
+        h[c] = v
+        d.level[c] = v.max(d.level[to] + creep)
+        let run = apart * g.cell
+        work.plain[c] = work.plain[c].max(valley(d.flow[c], (v - below) / run))
+        lean(d, g, c, v, ways, mut work)
+    }
+}
+
+/// Grids the solver reuses from round to round.
+priv struct Work { roof: Vec<f32>, plain: Vec<f32>, power: Vec<f32> }
+
+/// Keeps the points around `c` from standing steeper above it than their rock allows.
+@inline
+priv fn lean(d: Drainage, g: Ground, c: u64, v: f32, ways: [i64; 8], mut work: Work) {
+    let flat = work.plain[c]
+    for n in 0..8 {
+        let m = beside(c, ways[n])
+        if d.kind[m] != LAND { continue }
+        let run = if n < 4 { g.cell } else { g.cell * DIAGONAL }
+        let most = if flat > run {
+            work.plain[m] = work.plain[m].max(flat - run)
+            v + run * 0.015
+        } else {
+            v + run * stands(g, m, v)
+        }
+        if most < work.roof[m] { work.roof[m] = most }
+    }
+}
+
+/// Blocks of flat floor to each side of a river: a few times its width on gentle ground, none in a steep valley.
+@inline
+priv fn valley(flow: f32, slope: f32) -> f32 {
+    let steep = slope * 60.0
+    river_width(flow) * 4.0 / (1.0 + steep * steep)
+}
+
+/// How hard the water through each point works: its flow against the usual, to a power below one.
+priv fn power(d: Drainage, g: Ground, mut out: Vec<f32>) needs { std.tasks.Tasks } {
+    let per = 1.0 / USUAL_FLOW
+    std.tasks.par_for_chunks_mut(mut out, g.side) { k, mut row =>
+        for i in 0..row.len() {
+            let at = k * g.side + i
+            if d.kind[at] == LAND { row[i] = (d.flow[at] * per).pow(0.6) }
+        }
+    }
+}
+
+/// The highest ground allowed below each gate that brings water in, falling evenly from there to where the water ends.
+priv fn cap_below_gates(a: vein.Atlas, d: Drainage, g: Ground, mut cap: [f32]) {
+    for i in 0..cap.len() { cap[i] = HIGH }
+    for gate in a.gates {
+        if gate.to != a.at { continue }
+        let start = doorstep(a, gate)
+        let steps: f32 = 0.0
+        let c = start
+        while d.kind[c] == LAND {
+            c = d.down[c].to_u64()
+            steps += 1.0
+        }
+        let low = g.target[c].max(0.0)
+        let fall = (g.target[start] - low).max(0.0) / steps.max(1.0)
+        let level = g.target[start]
+        c = start
+        while d.kind[c] == LAND {
+            cap[c] = cap[c].min(level)
+            level -= fall
+            c = d.down[c].to_u64()
+        }
+    }
+}

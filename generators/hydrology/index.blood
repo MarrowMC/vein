@@ -1,0 +1,27 @@
+namespace vein.hydrology
+
+/// Pieces lie sorted by the atlas cell under their middle; this layer counts those in all cells up to each one, so a
+/// row of cells is one run of pieces.
+const INDEX: str = "hydrology.index"
+
+priv fn cell_of(a: vein.Atlas, r: vein.River) -> u64 {
+    a.index(((r.ax + r.bx) * 0.5).floor().to_i64(), ((r.az + r.bz) * 0.5).floor().to_i64())
+}
+
+priv fn keep_sorted(mut a: vein.Atlas, pieces: [vein.River]) {
+    let n = a.side * a.side
+    let start = std.Vec.filled<u32>(n + 1, 0)
+    for r in pieces { start[cell_of(a, r) + 1] += 1 }
+    for i in 0..n { start[i + 1] += start[i] }
+    let sorted: Vec<vein.River> = []
+    for r in pieces { sorted.push(r) }
+    for r in pieces {
+        let c = cell_of(a, r)
+        sorted[start[c].to_u64()] = r
+        start[c] += 1
+    }
+    let ends = std.Vec.filled<f32>(n, 0.0)
+    for i in 0..n { ends[i] = start[i].to_f32() }
+    a.rivers = move sorted
+    a.extra.put(INDEX, move ends)
+}

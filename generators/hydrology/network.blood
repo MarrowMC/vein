@@ -1,0 +1,96 @@
+namespace vein.hydrology
+
+const NONE: u32 = 4294967295
+
+/// The rivers of one realm on the atlas grid. `order` lists land points from the springs down.
+priv struct Network {
+    order: Vec<u32>
+    /// The neighbour upstream that brings each point the most water, or `NONE`.
+    main: Vec<u32>
+    /// Water level where a river or lake lies.
+    level: Vec<f32>
+    least: f32
+    /// Points where a gate's river enters or leaves, with their gate.
+    doors: Vec<Door>
+}
+
+@derive(Copy) priv struct Door { at: u64, gate: vein.Gate }
+
+priv fn trace(w: vein.World, a: vein.Atlas) -> Network {
+    let least = flow_for_width(2.0) / w.knob("hydrology.streams").max(0.01)
+    let net = Network { order: from_springs(a.down), main: main_stems(a, least), level: a.height.clone(), least, doors: doors(a) }
+    set_levels(a, mut net)
+    net
+}
+
+priv fn is_river(a: vein.Atlas, net: Network, at: u64) -> bool { a.flow[at] >= net.least && a.height[at] > 0.0 }
+
+priv fn from_springs(down: [u32]) -> Vec<u32> {
+    let waits = std.Vec.filled<u8>(down.len(), 0)
+    for i in 0..down.len() { if down[i].to_u64() != i { waits[down[i].to_u64()] += 1 } }
+    let order: Vec<u32> = Vec.with_capacity<u32>(down.len())
+    for i in 0..down.len() {
+        let c = i
+        if waits[c] != 0 { continue }
+        while down[c].to_u64() != c {
+            order.push(c.to_u32())
+            waits[c] = 255
+            c = down[c].to_u64()
+            waits[c] -= 1
+            if waits[c] != 0 { break }
+        }
+    }
+    order
+}
+
+priv fn main_stems(a: vein.Atlas, least: f32) -> Vec<u32> {
+    let main = std.Vec.filled<u32>(a.down.len(), NONE)
+    for i in 0..a.down.len() {
+        let to = a.down[i].to_u64()
+        if to == i || a.flow[i] < least { continue }
+        if main[to] == NONE || a.flow[main[to].to_u64()] < a.flow[i] { main[to] = i.to_u32() }
+    }
+    main
+}
+
+/// The point where erosion let each gate's river through: the one inside this realm nearest to the gate.
+priv fn doors(a: vein.Atlas) -> Vec<Door> {
+    let out: Vec<Door> = []
+    for gate in a.gates {
+        let middle = a.index(gate.x.to_i64(), gate.z.to_i64())
+        let best = middle
+        let gap: f32 = 1000000.0
+        let ci = std.num.clamp(middle % a.side, 5, a.side - 6)
+        let ck = std.num.clamp(middle / a.side, 5, a.side - 6)
+        for k in ck - 4..ck + 5 {
+            for i in ci - 4..ci + 5 {
+                let at = k * a.side + i
+                let dx = a.x(i).to_f32() - gate.x
+                let dz = a.z(k).to_f32() - gate.z
+                let d = dx * dx + dz * dz
+                if a.edge[at] > 0.0 && d < gap {
+                    gap = d
+                    best = at
+                }
+            }
+        }
+        if a.height[best] > 0.0 { out.push(Door { at: best, gate }) }
+    }
+    out
+}
+
+/// Levels just under the banks that never rise on the way down.
+priv fn set_levels(a: vein.Atlas, mut net: Network) {
+    for i in 0..net.level.len() { net.level[i] = (a.height[i] - 1.5).max(0.0) }
+    for d in net.doors { net.level[d.at] = d.gate.level }
+    for c in net.order {
+        let i = c.to_u64()
+        let to = a.down[i].to_u64()
+        if is_river(a, net, i) && a.down[to].to_u64() != to { net.level[to] = net.level[to].min(net.level[i]) }
+    }
+    let n = net.order.len()
+    for back in 0..n {
+        let i = net.order[n - 1 - back].to_u64()
+        net.level[i] = net.level[i].max(net.level[a.down[i].to_u64()])
+    }
+}

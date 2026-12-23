@@ -1,0 +1,8 @@
+namespace vein.hydrology
+
+/// Width and depth in blocks of the bed that a flow in cubic blocks a second makes.
+priv fn width_of(flow: f32) -> f32 { (22.0 * flow.max(0.0).sqrt()).max(2.0).min(200.0) }
+
+priv fn depth_of(flow: f32) -> f32 { 1.0 + 2.2 * flow.max(0.0).pow(0.35) }
+
+priv fn flow_for_width(width: f32) -> f32 { width * width / 484.0 }

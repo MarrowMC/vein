@@ -1,0 +1,149 @@
+namespace vein.erosion
+
+/// What erosion needs to know about each point of one realm.
+priv struct Ground {
+    side: u64
+    cell: f32
+    /// The land as it would stand without rivers.
+    target: Vec<f32>
+    /// 0 on the border, where nothing may move, to 1 well inside.
+    free: Vec<f32>
+    /// How deep a given flow cuts, and how steep a slope stands, before the bands in the rock.
+    bite: Vec<f32>
+    steep: Vec<f32>
+    /// How far above its place in the bands of rock each point lies, since they are tilted and bent.
+    tilt: Vec<f32>
+    bands: Vec<f32>
+    wet: Vec<f32>
+}
+
+const BANDS: u64 = 256
+const BAND_BLOCKS: f32 = 8.0
+/// The flow that falls on one 64-block cell in a mild climate, against which cutting is measured.
+const USUAL_FLOW: f32 = 0.0000415
+
+priv fn survey_ground(w: vein.World, a: vein.Atlas) -> Ground needs { std.tasks.Tasks } {
+    let n = a.height.len()
+    let side = a.side
+    let cell = a.cell.to_f32()
+    let strength = w.knob("erosion.strength")
+    let talus = w.knob("erosion.talus")
+    let banding = w.knob("erosion.benches")
+    let free = std.Vec.filled<f32>(n, 0.0)
+    let bite = std.Vec.filled<f32>(n, 0.0)
+    let steep = std.Vec.filled<f32>(n, 0.0)
+    let tilt = std.Vec.filled<f32>(n, 0.0)
+    let wet = std.Vec.filled<f32>(n, 0.0)
+    let rock = vein.Noise { stream: w.stream("erosion.rock"), period: 6000.0, octaves: 4 }
+    let dip = vein.Noise { stream: w.stream("erosion.dip"), period: 14000.0, octaves: 3 }
+    std.tasks.par_for_chunks_mut(mut free, side) { k, mut row =>
+        for i in 0..side { row[i] = a.inside(k * side + i, cell * 6.0) }
+    }
+    std.tasks.par_for_chunks_mut(mut bite, side) { k, mut row =>
+        rock.fill2(mut row, side, a.x0, a.z(k), a.cell)
+        for i in 0..side {
+            let hard = (a.hardness[k * side + i] + row[i] * 0.35).max(0.0).min(1.0)
+            row[i] = strength * (1.7 - 1.4 * hard)
+        }
+    }
+    std.tasks.par_for_chunks_mut(mut steep, side) { k, mut row =>
+        rock.fill2(mut row, side, a.x0, a.z(k), a.cell)
+        for i in 0..side {
+            let hard = (a.hardness[k * side + i] + row[i] * 0.35).max(0.0).min(1.0)
+            row[i] = talus * (0.4 + 1.3 * hard * hard)
+        }
+    }
+    std.tasks.par_for_chunks_mut(mut tilt, side) { k, mut row =>
+        dip.fill2(mut row, side, a.x0, a.z(k), a.cell)
+        for i in 0..side { row[i] *= 500.0 }
+    }
+    let share = 0.4 / 1000.0 * cell * cell / 31557600.0
+    for i in 0..n { if a.edge[i] > 0.0 { wet[i] = a.rain[i].max(20.0) * share } }
+    Ground {
+        side
+        cell
+        target: a.height.clone()
+        free: move free
+        bite: move bite
+        steep: move steep
+        tilt: move tilt
+        bands: bands(w.stream("erosion.bands"), banding)
+        wet: move wet
+    }
+}
+
+/// How much steeper or gentler than usual each layer of rock stands, from the bottom up, in a stack that repeats.
+priv fn bands(s: vein.Stream, strength: f32) -> Vec<f32> {
+    let out = std.Vec.filled<f32>(BANDS, 1.0)
+    let i: u64 = 0
+    let hard = true
+    while i < BANDS {
+        let thick = 4 + (vein.unit(s.at2(i.to_i64(), 0)) * 14.0).to_u64()
+        let v = vein.unit(s.at2(i.to_i64(), 1))
+        let factor = if hard { 1.4 + v * 1.8 } else { 0.35 + v * 0.35 }
+        for j in i..std.num.min(i + thick, BANDS) { out[j] = 1.0 + (factor - 1.0) * strength }
+        hard = !hard
+        i += thick
+    }
+    out
+}
+
+@inline
+priv fn stands(g: Ground, at: u64, height: f32) -> f32 {
+    let layer = ((height + g.tilt[at] + 4096.0).max(0.0) / BAND_BLOCKS).to_u64() % BANDS
+    g.steep[at] * g.bands[layer]
+}
+
+/// Marks where water can run and where it ends: the sea, the gates that lead out, or the lowest point of a closed realm.
+priv fn outlets(a: vein.Atlas, g: Ground) -> Vec<u8> {
+    let kind = std.Vec.filled<u8>(a.height.len(), OUTSIDE)
+    let last = a.side - 1
+    let ends = false
+    let lowest: u64 = 0
+    let low: f32 = 1000000.0
+    for k in 1..last {
+        for i in 1..last {
+            let at = k * a.side + i
+            if a.edge[at] <= 0.0 { continue }
+            kind[at] = LAND
+            if g.target[at] <= 0.0 {
+                kind[at] = BASE
+                ends = true
+            } else if g.free[at] == 1.0 && g.target[at] < low {
+                low = g.target[at]
+                lowest = at
+            }
+        }
+    }
+    for gate in a.gates {
+        if gate.from == a.at {
+            kind[doorstep(a, gate)] = BASE
+            ends = true
+        }
+    }
+    if !ends { kind[lowest] = BASE }
+    kind
+}
+
+/// The point just inside this realm that is nearest to a gate.
+priv fn doorstep(a: vein.Atlas, g: vein.Gate) -> u64 {
+    let middle = a.index(g.x.to_i64(), g.z.to_i64())
+    let best = middle
+    let gap: f32 = 1000000.0
+    let ci = std.num.clamp(middle % a.side, 5, a.side - 6)
+    let ck = std.num.clamp(middle / a.side, 5, a.side - 6)
+    for k in ck - 4..ck + 5 {
+        for i in ci - 4..ci + 5 {
+            let at = k * a.side + i
+            if a.edge[at] <= 0.0 { continue }
+            let dx = a.x(i).to_f32() - g.x
+            let dz = a.z(k).to_f32() - g.z
+            let d = dx * dx + dz * dz
+            if d < gap {
+                gap = d
+                best = at
+            }
+        }
+    }
+    best
+}
