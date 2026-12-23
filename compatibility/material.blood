@@ -40,7 +40,11 @@ priv fn color_of(p: Pack, block: str) -> Option<u32> {
     let texture = texture_of(p, model, 0) ?? "$space:block/$name"
     let (from, file) = split_id(texture)
     let .Some(png) = p.files.lookup("assets/$from/textures/$file.png") else { return .None }
-    let picture = image.decode(png, image.Caps {}) catch { _ => return .None }
+    let picture = image.decode(png, image.Caps {}) catch {
+        image.Error.Malformed => return .None
+        image.Error.Unsupported => return .None
+        image.Error.PixelLimit { .. } => return .None
+    }
     average(picture.pixels)
 }
 

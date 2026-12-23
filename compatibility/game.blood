@@ -1,6 +1,6 @@
 namespace vein.compatibility
 
-priv struct Known { kind: vein.MaterialKind, color: u32 }
+@derive(Copy) priv struct Known { kind: vein.MaterialKind, color: u32 }
 
 /// Kind and usual colour of the game's own blocks that mods build with. `.Air` when it is not in the list. The colours are
 /// our own estimates, so no file of the game is needed.
