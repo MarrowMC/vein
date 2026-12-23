@@ -44,11 +44,30 @@ priv fn wear_down(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
             h[i] = g.target[i]
             d.flow[i] = 0.0
         }
-        a.sediment[i] += (h[i] - g.target[i]).max(0.0) + (work.plain[i] * 0.02).min(12.0)
     }
     a.height = move h
+    soften(mut a.height, g, work.power)
+    for i in 0..n {
+        a.sediment[i] += (a.height[i] - g.target[i]).max(0.0) + (work.plain[i] * 0.02).min(12.0)
+    }
     a.flow = move d.flow
     a.down = move d.down
+}
+
+/// Rounds off slopes and ridges by one point's reach, and leaves beds and the border as they are.
+priv fn soften(mut height: Vec<f32>, g: Ground, power: [f32]) needs { std.tasks.Tasks } {
+    let from = height.clone()
+    let s = g.side
+    std.tasks.par_for_chunks_mut(mut height, s) { k, mut row =>
+        if k == 0 || k + 1 == s { return }
+        for i in 1..s - 1 {
+            let c = k * s + i
+            if from[c] <= 0.0 { continue }
+            let ring = from[c - 1] + from[c + 1] + from[c - s] + from[c + s]
+            let corners = from[c - s - 1] + from[c - s + 1] + from[c + s - 1] + from[c + s + 1]
+            row[i] += (ring * 0.125 + corners * 0.0625 - from[c] * 0.75) * g.free[c] / (1.0 + power[c])
+        }
+    }
 }
 
 priv fn random_bits(s: vein.Stream, a: vein.Atlas) -> Vec<u64> needs { std.tasks.Tasks } {

@@ -167,7 +167,7 @@ priv fn reroute(mut d: Drainage) needs { std.tasks.Tasks } {
 priv fn sort_by_level(mut d: Drainage) {
     let n = d.order.len()
     if d.spare.len() != n { d.spare = std.Vec.filled<u32>(n, 0) }
-    let counts = std.Vec.filled<u32>(3 * 2048, 0)
+    let counts = [0u32; 6144]
     for c in d.order {
         let key = rank(d.level[c.to_u64()])
         counts[(key & 2047).to_u64()] += 1

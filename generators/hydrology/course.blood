@@ -12,7 +12,7 @@ priv fn lay_rivers(w: vein.World, a: vein.Atlas, net: Network) -> Vec<vein.River
     let out: Vec<vein.River> = []
     for i in 0..a.down.len() {
         let to = a.down[i].to_u64()
-        if to == i || !is_river(a, net, i) { continue }
+        if to == i || !is_channel(a, net, i) { continue }
         let from = nodes[i]
         let next = nodes[to]
         if net.main[to] != i.to_u32() || a.height[to] <= 0.0 {

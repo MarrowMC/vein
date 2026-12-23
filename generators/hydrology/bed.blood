@@ -4,26 +4,28 @@ const AREA: u64 = 1600
 const FAR: f32 = 1000000.0
 
 /// The piece each point of a column answers to: blocks from its water's edge (below 0 in the water), its level there,
-/// half its width and its depth.
+/// half its width and its depth, which is 0 for a dry gully.
 priv struct Nearest { gap: [f32; 1600], level: [f32; 1600], half: [f32; 1600], depth: [f32; 1600], any: bool }
 
 /// Cuts beds and gorges into the ground of a column and fills them.
-priv fn carve_rivers(a: vein.Atlas, mut c: vein.Column) {
+priv fn carve_rivers(a: vein.Atlas, least: f32, mut c: vein.Column) {
     let near = Nearest { gap: [FAR; 1600], level: [0.0f32; 1600], half: [0.0f32; 1600], depth: [0.0f32; 1600], any: false }
-    find_nearest(a, c, mut near)
+    find_nearest(a, least, c, mut near)
     if !near.any { return }
     for i in 0..AREA {
         let gap = near.gap[i]
         if gap >= FAR { continue }
         let level = near.level[i]
-        if gap < 0.0 {
+        if near.depth[i] == 0.0 {
+            c.height[i] = c.height[i].min(level + gap.max(0.0) * 0.7)
+        } else if gap < 0.0 {
             let in_from_edge = (0.0 - gap / near.half[i]).min(1.0)
             let bed = level - near.depth[i] * (in_from_edge * (2.0 - in_from_edge)).max(0.35)
             c.height[i] = c.height[i].min(bed)
             c.water[i] = level
         } else {
             let past = (gap - near.half[i] * 1.5).max(0.0)
-            let roof = level + 0.8 + gap.min(6.0) * 0.12 + past * 0.5 + past * past * 0.012
+            let roof = level + 0.8 + gap.min(6.0) * 0.12 + past * 0.35 + past * past * 0.012
             let bank = level + 0.6 - (gap - 3.0).max(0.0) * 0.4
             c.height[i] = c.height[i].min(roof).max(bank)
             if c.water[i] > c.height[i] && c.water[i] > level + 1.0 { c.water[i] = vein.DRY }
@@ -31,7 +33,7 @@ priv fn carve_rivers(a: vein.Atlas, mut c: vein.Column) {
     }
 }
 
-priv fn find_nearest(a: vein.Atlas, c: vein.Column, mut near: Nearest) {
+priv fn find_nearest(a: vein.Atlas, least: f32, c: vein.Column, mut near: Nearest) {
     let Option.Some(ends) = a.extra.find(INDEX) else { return }
     let wide = ((vein.COLUMN_SIDE - 1).to_i64()) * c.step
     let pad = a.cell * 2
@@ -40,7 +42,7 @@ priv fn find_nearest(a: vein.Atlas, c: vein.Column, mut near: Nearest) {
     for k in low / a.side..high / a.side + 1 {
         let first = k * a.side + low % a.side
         let from = if first == 0 { 0 } else { ends[first - 1].to_u64() }
-        for j in from..ends[k * a.side + high % a.side].to_u64() { mark(a.rivers[j], c, mut near) }
+        for j in from..ends[k * a.side + high % a.side].to_u64() { mark(a.rivers[j], least, c, mut near) }
     }
 }
 
@@ -48,7 +50,8 @@ priv fn find_nearest(a: vein.Atlas, c: vein.Column, mut near: Nearest) {
 priv fn reach_of(half: f32) -> f32 { 24.0 + half * 2.0 }
 
 /// Lets one piece claim the points it is nearest to.
-priv fn mark(r: vein.River, c: vein.Column, mut near: Nearest) {
+priv fn mark(r: vein.River, least: f32, c: vein.Column, mut near: Nearest) {
+    let depth = if r.discharge < least { 0.0 } else { r.depth }
     let step = c.step.to_f32()
     let half = (r.width * 0.5).max((step * 0.6).min(r.width * 1.5))
     let reach = half + reach_of(half)
@@ -77,7 +80,7 @@ priv fn mark(r: vein.River, c: vein.Column, mut near: Nearest) {
                 near.gap[at] = gap
                 near.level[at] = r.level_a + (r.level_b - r.level_a) * t
                 near.half[at] = half
-                near.depth[at] = r.depth
+                near.depth[at] = depth
             }
         }
     }

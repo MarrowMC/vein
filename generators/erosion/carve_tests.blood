@@ -1,0 +1,74 @@
+namespace vein.erosion
+
+const SIDE: u64 = 32
+
+/// A square island rising to the middle, with its shore as the only way out.
+priv fn island() -> Ground {
+    let n = SIDE * SIDE
+    let target = std.Vec.filled<f32>(n, -5.0)
+    for k in 2..SIDE - 2 {
+        for i in 2..SIDE - 2 {
+            let shore = std.num.min(std.num.min(i, SIDE - 1 - i), std.num.min(k, SIDE - 1 - k))
+            target[k * SIDE + i] = (shore * 40).to_f32()
+        }
+    }
+    Ground {
+        side: SIDE
+        cell: 64.0
+        target: move target
+        free: std.Vec.filled<f32>(n, 1.0)
+        bite: std.Vec.filled<f32>(n, 1.0)
+        steep: std.Vec.filled<f32>(n, 1.0)
+        tilt: std.Vec.filled<f32>(n, 0.0)
+        bands: std.Vec.filled<f32>(BANDS, 1.0)
+        wet: std.Vec.filled<f32>(n, USUAL_FLOW)
+    }
+}
+
+priv fn drain(g: Ground) -> Drainage {
+    let kind = std.Vec.filled<u8>(SIDE * SIDE, OUTSIDE)
+    let bits = std.Vec.filled<u64>(SIDE * SIDE, 0)
+    let s = vein.Stream.named(5, "test")
+    for k in 1..SIDE - 1 {
+        for i in 1..SIDE - 1 {
+            let at = k * SIDE + i
+            kind[at] = if g.target[at] > 0.0 { LAND } else { BASE }
+            bits[at] = s.at2(i.to_i64(), k.to_i64())
+        }
+    }
+    let d = new_drainage(SIDE, move kind, move bits)
+    find_ways(mut d, g.target)
+    d
+}
+
+priv fn work_room() -> Work {
+    let n = SIDE * SIDE
+    Work { roof: std.Vec.filled<f32>(n, 0.0), plain: std.Vec.filled<f32>(n, 0.0), power: std.Vec.filled<f32>(n, 5.0) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wear_unaided(mut d: Drainage, g: Ground, mut cap: [f32], mut h: [f32], mut work: Work) {
+    gather(mut d, g.wet)
+    keep_below_border(mut d, g, mut cap, mut work.roof)
+    carve(mut d, g, cap, mut h, mut work)
+}
+
+test "every point of worn land falls to the next and all rain reaches the sea" {
+    let g = island()
+    let d = drain(g)
+    let h = g.target.clone()
+    let cap = std.Vec.filled<f32>(h.len(), 0.0)
+    wear_unaided(mut d, g, mut cap, mut h, mut work_room())
+    let reached: f32 = 0.0
+    for i in 0..h.len() {
+        if d.kind[i] == LAND {
+            assert h[i] > h[d.down[i].to_u64()].max(0.0)
+            assert h[i] <= g.target[i] + 1.0
+        } else if d.kind[i] == BASE {
+            reached += d.flow[i]
+        }
+    }
+    let rain = d.order.len().to_f32() * USUAL_FLOW
+    let shore = (30 * 30 - d.order.len()).to_f32() * USUAL_FLOW
+    assert (reached - rain - shore).abs() < 0.0001
+}

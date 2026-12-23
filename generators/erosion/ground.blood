@@ -37,7 +37,10 @@ priv fn survey_ground(w: vein.World, a: vein.Atlas) -> Ground needs { std.tasks.
     let rock = vein.Noise { stream: w.stream("erosion.rock"), period: 6000.0, octaves: 4 }
     let dip = vein.Noise { stream: w.stream("erosion.dip"), period: 14000.0, octaves: 3 }
     std.tasks.par_for_chunks_mut(mut free, side) { k, mut row =>
-        for i in 0..side { row[i] = a.inside(k * side + i, cell * 6.0) }
+        for i in 0..side {
+            let t = a.inside(k * side + i, cell * 7.0)
+            row[i] = t * t * (3.0 - 2.0 * t)
+        }
     }
     std.tasks.par_for_chunks_mut(mut bite, side) { k, mut row =>
         rock.fill2(mut row, side, a.x0, a.z(k), a.cell)

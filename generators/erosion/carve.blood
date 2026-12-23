@@ -3,6 +3,8 @@ namespace vein.erosion
 /// The least fall from point to point. It differs from place to place, so rivers wander over flat ground.
 const CREEP: f32 = 0.004
 const HIGH: f32 = 1000000.0
+/// Work below which water soaks away before it cuts a bed.
+const SLOPES_ONLY: f32 = 1.6
 
 /// Ground heights where rivers cut as fast as the land rises back toward its target, solved in one walk upstream. No
 /// slope is left steeper than its rock can stand, and wide rivers keep a flat valley floor.
@@ -72,7 +74,7 @@ priv fn power(d: Drainage, g: Ground, mut out: Vec<f32>) needs { std.tasks.Tasks
     std.tasks.par_for_chunks_mut(mut out, g.side) { k, mut row =>
         for i in 0..row.len() {
             let at = k * g.side + i
-            if d.kind[at] == LAND { row[i] = (d.flow[at] * per).pow(0.6) }
+            if d.kind[at] == LAND { row[i] = ((d.flow[at] * per).pow(0.6) - SLOPES_ONLY).max(0.0) }
         }
     }
 }
