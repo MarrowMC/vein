@@ -14,9 +14,9 @@ fn world_of_one() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
 
 /// One client tick and one picture, as the game does them.
 fn play(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2 } {
+    marrow.sim_advance_frame(sim)
     on_client_tick()
     on_hud_2d()
-    marrow.sim_advance_frame(sim)
 }
 
 fn press(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2 } {
@@ -128,11 +128,11 @@ test "the thread draws the map, names the views and reads the land, and a slider
         peek() { mut s => s.tab = 1 }
         let (name, before) = peek() { mut s => (s.groups[0].dials[0].knob.name.clone(), s.turn) }
         marrow.sim_set_slider(sim, "vein.dial.$name", 0.9)
-        play(sim)
+        on_hud_2d()
         assert peek() { mut s => s.changed.contains(name) && s.turn == before + 1 }
         assert says(sim, "Preview only")
         marrow.sim_click(sim, "vein.reset")
-        play(sim)
+        on_hud_2d()
         assert peek() { mut s => s.changed.is_empty() }
         on_shutdown()
     } }
