@@ -1,0 +1,110 @@
+namespace vein.marrow
+
+/// Points of the map along one GUI pixel.
+const SHARP: i64 = 2
+const CLOSEST: i64 = 1
+const WIDEST: i64 = 1024
+const FIRST_STEP: i64 = 128
+
+@derive(Copy, Eq) struct Place { x: i64, z: i64 }
+
+/// A picture of the land that is wanted: `side` x `side` squares of 32 points, `step` blocks apart, from square (`cx`, `cz`).
+@derive(Eq) struct Ask { layer: str, step: i64, cx: i64, cz: i64, side: i64 }
+
+struct Chart { ask: Ask, px: Vec<u8> }
+
+/// The world the background thread works on. `turn` counts changes of the settings.
+@derive(Copy, Eq) struct Order { seed: u64, turn: u64 }
+
+/// The setup screen: what the player looks at and chose, and the answers the background thread has found so far.
+struct Screen {
+    open: bool = false
+    ticks: u32 = 0
+    key: bool = false
+    seed: Option<u64> = .None
+    me: Place = Place { x: 0, z: 0 }
+    x: f64 = 0.0
+    z: f64 = 0.0
+    step: i64 = FIRST_STEP
+    wide: i64 = 0
+    layer: str = "relief"
+    tab: u32 = 0
+    grab: Option<(f32, f32)> = .None
+    hover: Option<Place> = .None
+    changed: Map<str, f32> = Map.new()
+    turn: u64 = 0
+    layers: Vec<vein.look.Layer> = []
+    groups: Vec<vein.setup.Group> = []
+    unfilled: Vec<str> = []
+    chart: Option<Chart> = .None
+    sent: bool = false
+    busy: bool = false
+    read: Option<Place> = .None
+    reading: str = ""
+    problem: str = ""
+}
+
+fn Screen.show(mut s: Screen, me: Place) {
+    s.open = true
+    s.ticks = 0
+    s.seed = .None
+    s.problem = ""
+    s.look_at(me)
+}
+
+fn Screen.hide(mut s: Screen) {
+    s.open = false
+    s.grab = .None
+    s.hover = .None
+}
+
+fn Screen.look_at(mut s: Screen, at: Place) {
+    s.me = at
+    s.x = at.x.to_f64()
+    s.z = at.z.to_f64()
+}
+
+/// Blocks from the middle of the map to its edge.
+fn Screen.reach(s: Screen) -> f64 { (s.wide * s.step).to_f64() * 0.5 }
+
+/// The squares that cover the map wherever its middle lies in them.
+fn Screen.ask(s: Screen) -> Ask {
+    let square = (s.step * 32).to_f64()
+    Ask {
+        layer: s.layer.clone()
+        step: s.step
+        cx: ((s.x - s.reach()) / square).floor().to_i64()
+        cz: ((s.z - s.reach()) / square).floor().to_i64()
+        side: (s.wide + 31) / 32 + 1
+    }
+}
+
+/// Zooms by a power of two and keeps the land at (`x`, `z`) where it is on the screen.
+fn Screen.zoom(mut s: Screen, closer: bool, x: f64, z: f64) {
+    let step = if closer { s.step / 2 } else { s.step * 2 }
+    if step < CLOSEST || step > WIDEST { return }
+    let by = step.to_f64() / s.step.to_f64()
+    s.x = x + (s.x - x) * by
+    s.z = z + (s.z - z) * by
+    s.step = step
+}
+
+fn Screen.value(s: Screen, d: vein.setup.Dial) -> f32 { s.changed.lookup(d.knob.name) ?? d.value }
+
+fn Screen.turn_dial(mut s: Screen, knob: str, v: f32) {
+    s.changed.insert(knob.clone(), v)
+    s.turn += 1
+}
+
+fn Screen.reset(mut s: Screen) {
+    if s.changed.is_empty() { return }
+    s.changed.clear()
+    s.turn += 1
+}
+
+/// The world to work on, while somebody looks at the screen and its seed is known.
+fn Screen.order(s: Screen) -> Option<Order> {
+    if !s.open || s.wide == 0 { return .None }
+    let .Some(seed) = s.seed else { return .None }
+    .Some(Order { seed, turn: s.turn })
+}

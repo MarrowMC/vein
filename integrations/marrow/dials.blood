@@ -1,0 +1,47 @@
+namespace vein.marrow
+
+const DIAL: f32 = 18.0
+const PROMISE: str = "Preview only. This world keeps the settings it was made with."
+
+/// Every setting as a slider under the name of its group.
+fn Screen.dials(mut s: Screen, th: kit_vanilla.VanillaTheme, r: marrow.Rect) needs { marrow.UiV2 } {
+    let foot = 42.0
+    let well = kit_vanilla.mc_list_well_sdk(th, "vein.dials", marrow.rect(r.x, r.y, r.w, r.h - foot))
+    let content: f32 = 2.0
+    for g in s.groups { content += 14.0 + g.dials.len().to_f32() * (DIAL + 2.0) }
+    let down = scrolled(th, "vein.dials.list", well, content)
+    let moved: Option<(str, f32)> = .None
+    let help: Option<(str, str)> = .None
+    let y = well.y + 2.0 - down
+    marrow.UiV2.push_clip(well)
+    for g in s.groups {
+        if y + 14.0 > well.y && y < well.y + well.h { label("", g.title, well.x + 4.0, y + 3.0, WHITE) }
+        y += 14.0
+        for d in g.dials {
+            let at = marrow.rect(well.x + 2.0, y, well.w - 12.0, DIAL)
+            y += DIAL + 2.0
+            if at.y + DIAL <= well.y || at.y >= well.y + well.h { continue }
+            let v = s.value(d)
+            let now = place_of(d, v)
+            let next = kit_vanilla.mc_slider_sdk(th, "vein.dial.${d.knob.name}", "${d.title}: ${vein.setup.short(v)}", now, 0.0, 1.0, 0.0, at)
+            if (next - now).abs() > 0.0005 { moved = .Some((d.knob.name.clone(), value_at(d, next))) }
+            if marrow.UiV2.hit_test(at) { help = .Some((d.title.clone(), d.knob.help.clone())) }
+        }
+    }
+    marrow.UiV2.pop_clip()
+    if moved is .Some((knob, v)) { s.turn_dial(knob, v) }
+    let y = r.y + r.h - foot + 4.0
+    for line in wrapped(PROMISE, letters(r.w)) {
+        label("", line, r.x, y, INK)
+        y += 10.0
+    }
+    if kit_vanilla.mc_button_sdk(th, "vein.reset", "Reset", !s.changed.is_empty(), marrow.rect(r.x, r.y + r.h - 16.0, r.w, 16.0)) { s.reset() }
+    if help is .Some((title, text)) { kit_vanilla.mc_tooltip_sdk("vein.help", title, wrapped(text, 40)) }
+}
+
+/// Where a value stands on its slider, from 0 to 1.
+priv fn place_of(d: vein.setup.Dial, v: f32) -> f32 {
+    ((v - d.knob.min) / (d.knob.max - d.knob.min).max(0.000001)).max(0.0).min(1.0).pow(1.0 / d.curve)
+}
+
+priv fn value_at(d: vein.setup.Dial, t: f32) -> f32 { d.knob.min + (d.knob.max - d.knob.min) * t.pow(d.curve) }

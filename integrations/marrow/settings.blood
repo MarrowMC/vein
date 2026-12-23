@@ -1,0 +1,13 @@
+namespace vein.marrow
+
+/// Heights of the standard profile. A mod has no file to read `profiles/standard.toml` from.
+const PEAK_HEIGHT: f32 = 1850.0
+const OCEAN_DEPTH: f32 = 1750.0
+
+/// What every world made in the game starts from.
+fn standard() -> Map<str, f32> {
+    let out: Map<str, f32> = Map.new()
+    out.insert("terrain.peak_height", PEAK_HEIGHT)
+    out.insert("terrain.ocean_depth", OCEAN_DEPTH)
+    out
+}

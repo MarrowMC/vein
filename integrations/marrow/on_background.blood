@@ -1,0 +1,72 @@
+namespace vein.marrow
+
+/// How long the thread rests when the map is done, in nanoseconds.
+const REST: u64 = 15_000_000
+/// Atlases kept while the map moves. Each takes 50 to 65 MB.
+const NEAR_HELD: u64 = 6
+const FAR_HELD: u64 = 6
+
+/// Marrow runs this on a thread of its own while a world is open. It works out the maps, so that frames never wait.
+pub fn on_background() needs { marrow.Background, std.tasks.Tasks } {
+    let state = marrow.Background.state()
+    if state == 0 { return }
+    let desk = desk_of(state)
+    let order = std.sync.Shared.with_mutex(desk) { mut s => s.order() }
+    if order is .Some(o) { provide { vein.standard.Stages } { work(desk, o) } }
+    std.sync.Shared.release_mutex(move desk)
+}
+
+/// Answers the screen from one world, until it closes or asks for another world.
+priv fn work(desk: std.sync.Shared<std.sync.Mutex<Screen>>, order: Order) needs { marrow.Background, vein.Pipeline } {
+    let rest = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move rest)
+    let settings = std.sync.Shared.with_mutex(desk) { mut s => vein.engine.merge(standard(), s.changed) }
+    let w = vein.engine.open("minecraft:overworld", order.seed, settings) catch {
+        vein.engine.BadSetting { key, why } => {
+            std.sync.Shared.with_mutex(desk) { mut s => s.problem = "$key $why" }
+            while wants(desk, order) { let _ = rest.wait_timeout(REST) }
+            return
+        }
+    }
+    let l = vein.Land.new(move w)
+    let layers = vein.look.layers(l.world)
+    let groups = vein.setup.groups(l.world, [])
+    std.sync.Shared.with_mutex(desk) { mut s =>
+        s.problem = ""
+        s.layers = move layers
+        if s.groups.is_empty() { s.groups = move groups }
+    }
+    let p = Painter.new(l.world, Ask { layer: "", step: 1, cx: 0, cz: 0, side: 0 })
+    let named = false
+    while wants(desk, order) {
+        let ask = std.sync.Shared.with_mutex(desk) { mut s => s.ask() }
+        if ask != p.ask { p = Painter.new(l.world, ask) }
+        if p.carry_on(mut l, desk) || answer(desk, l) { continue }
+        if !named {
+            named = true
+            let flat = vein.setup.unfilled(l) catch { vein.Unloaded { at } => {
+                vein.engine.open_far(mut l, at)
+                named = false
+                continue
+            } }
+            std.sync.Shared.with_mutex(desk) { mut s => s.unfilled = move flat }
+        }
+        let _ = rest.wait_timeout(REST)
+    }
+}
+
+priv fn wants(desk: std.sync.Shared<std.sync.Mutex<Screen>>, order: Order) -> bool needs { marrow.Background } {
+    !marrow.Background.stopping() && std.sync.Shared.with_mutex(desk) { mut s => s.order() == .Some(order) }
+}
+
+/// Reads the land under the pointer. False when there is nothing new to read.
+priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Screen>>, l: vein.Land) -> bool needs { vein.Pipeline } {
+    let (at, step, name): (Option<Place>, i64, str) = std.sync.Shared.with_mutex(desk) { mut s => (if s.hover == s.read { .None } else { s.hover }, s.step, s.layer.clone()) }
+    let .Some(p) = at else { return false }
+    let text = try { vein.setup.read(l, vein.look.layer(l.world, name), p.x, p.z, step)?.text } catch { vein.Unloaded { .. } => "" }
+    std.sync.Shared.with_mutex(desk) { mut s =>
+        s.read = .Some(p)
+        s.reading = move text
+    }
+    true
+}

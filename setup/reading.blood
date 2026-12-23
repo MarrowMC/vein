@@ -27,7 +27,7 @@ pub fn read(l: vein.Land, what: vein.look.Layer, x: i64, z: i64, step: i64) -> R
 }
 
 /// Three figures or so: 1240, 86, 4.3, 0.25.
-priv fn short(v: f32) -> str {
+pub fn short(v: f32) -> str {
     let big = v.abs()
     let unit: f32 = if big >= 100.0 { 1.0 } else if big >= 10.0 { 10.0 } else { 100.0 }
     let n = (big * unit).round().to_i64()

@@ -1,0 +1,94 @@
+namespace vein.marrow
+
+/// Names the map picture among Marrow's pictures: "veinsmap" in ASCII.
+const PICTURE: u64 = 0x7665_696E_736D_6170
+const WHITE: u32 = 0xFFFFFFFF
+
+/// The map, which can be dragged and zoomed, and what lies under the pointer.
+fn Screen.map(mut s: Screen, th: kit_vanilla.VanillaTheme, r: marrow.Rect) needs { marrow.UiV2, marrow.Input } {
+    let well = kit_vanilla.mc_list_well_sdk(th, "vein.well", r)
+    s.wide = well.w.to_i64() * SHARP
+    let mouse = marrow.UiV2.sense("vein.map", marrow.UiRole.Panel, "Map", well)
+    let (mx, my) = marrow.Input.mouse_pos()
+    let scale = s.step.to_f64() * SHARP.to_f64()
+    if mouse.held {
+        marrow.UiV2.capture_mouse()
+        if s.grab is .Some((gx, gy)) {
+            s.x -= (mx - gx).to_f64() * scale
+            s.z -= (my - gy).to_f64() * scale
+        }
+        s.grab = .Some((mx, my))
+    } else {
+        s.grab = .None
+    }
+    let x = s.x - s.reach() + (mx - well.x).to_f64() * scale
+    let z = s.z - s.reach() + (my - well.y).to_f64() * scale
+    s.hover = .None
+    if mouse.hovered {
+        s.hover = .Some(Place { x: x.floor().to_i64().div_floor(s.step) * s.step, z: z.floor().to_i64().div_floor(s.step) * s.step })
+        let turned = marrow.Input.scroll_delta()
+        if turned != 0.0 { s.zoom(turned > 0.0, x, z) }
+    }
+    marrow.UiV2.push_clip(well)
+    s.picture(well)
+    s.pin(well)
+    marrow.UiV2.pop_clip()
+    s.lines(th, marrow.rect(r.x, r.y + r.h + 3.0, r.w, LINES))
+}
+
+/// Where a place lies on the screen.
+priv fn Screen.spot(s: Screen, well: marrow.Rect, x: f64, z: f64) -> (f32, f32) {
+    let scale = s.step.to_f64() * SHARP.to_f64()
+    (well.x + ((x - s.x + s.reach()) / scale).to_f32(), well.y + ((z - s.z + s.reach()) / scale).to_f32())
+}
+
+/// The newest picture, moved and stretched to where its land is now, so the map follows the mouse at once.
+priv fn Screen.picture(mut s: Screen, well: marrow.Rect) needs { marrow.UiV2 } {
+    let (px, left, top, wide) = match s.chart {
+        .Some(c) => (c.ask.side * 32, c.ask.cx * 32 * c.ask.step, c.ask.cz * 32 * c.ask.step, c.ask.side * 32 * c.ask.step)
+        .None => return
+    }
+    let (x, y) = s.spot(well, left.to_f64(), top.to_f64())
+    let across = wide.to_f32() / (s.step * SHARP).to_f32()
+    let from = marrow.rect(0.0, 0.0, px.to_f32(), px.to_f32())
+    let to = marrow.rect(x, y, across, across)
+    if s.sent && marrow.UiV2.sprite(PICTURE, from, to, WHITE) { return }
+    if s.chart is .Some(c) { s.sent = marrow.UiV2.sprite_upload(PICTURE, px.to_u32(), px.to_u32(), c.px) }
+    if s.sent { let _ = marrow.UiV2.sprite(PICTURE, from, to, WHITE) }
+}
+
+/// Marks the player.
+priv fn Screen.pin(s: Screen, well: marrow.Rect) needs { marrow.UiV2 } {
+    let (x, y) = s.spot(well, s.me.x.to_f64(), s.me.z.to_f64())
+    let (px, py) = (x.floor(), y.floor())
+    flat(marrow.rect(px - 3.0, py - 1.0, 7.0, 3.0), 0x000000FF)
+    flat(marrow.rect(px - 1.0, py - 3.0, 3.0, 7.0), 0x000000FF)
+    flat(marrow.rect(px - 2.0, py, 5.0, 1.0), WHITE)
+    flat(marrow.rect(px, py - 2.0, 1.0, 5.0), WHITE)
+}
+
+priv fn Screen.lines(mut s: Screen, th: kit_vanilla.VanillaTheme, r: marrow.Rect) needs { marrow.UiV2 } {
+    if s.problem != "" {
+        label("vein.problem", s.problem, r.x, r.y + 12.0, ALARM)
+    } else if s.seed.is_none() {
+        label("vein.problem", if s.ticks < PATIENCE { "" } else { "This server keeps its seed to itself." }, r.x, r.y + 12.0, ALARM)
+    } else if s.hover.is_some() {
+        label("vein.reading", s.reading, r.x, r.y + 12.0, INK)
+    } else {
+        label("vein.hint", if s.chart.is_none() || s.busy { "Working out the land..." } else { "Drag to move, scroll to zoom" }, r.x, r.y + 12.0, FAINT)
+    }
+    let across = s.wide * s.step
+    let place = match s.hover {
+        .Some(p) => "${p.x}, ${p.z}"
+        .None => if across < 10_000 { "$across blocks across" } else { "${across / 1000} km across" }
+    }
+    label("vein.place", place, r.x, r.y + 1.0, INK)
+    let x = r.x + r.w - 58.0
+    let (mx, mz) = (s.x, s.z)
+    if kit_vanilla.mc_button_sdk(th, "vein.closer", "+", s.step > CLOSEST, marrow.rect(x, r.y, 14.0, 12.0)) { s.zoom(true, mx, mz) }
+    if kit_vanilla.mc_button_sdk(th, "vein.wider", "-", s.step < WIDEST, marrow.rect(x + 16.0, r.y, 14.0, 12.0)) { s.zoom(false, mx, mz) }
+    if kit_vanilla.mc_button_sdk(th, "vein.me", "Me", true, marrow.rect(x + 32.0, r.y, 26.0, 12.0)) {
+        let me = s.me
+        s.look_at(me)
+    }
+}

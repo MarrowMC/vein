@@ -1,0 +1,206 @@
+namespace vein.marrow
+
+/// A world with one player in it, at a spot far from the middle.
+fn world_of_one() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = marrow.sim_new()
+    let at = marrow.Vec3d { x: 5000.5, y: 90.0, z: -7000.5 }
+    let _ = marrow.sim_add_player(sim, 1, 0, at)
+    std.sync.Shared.with_mutex(sim) { mut s =>
+        s.pos = at
+        s.rng_seed = 42
+    }
+    sim
+}
+
+/// One client tick and one picture, as the game does them.
+fn play(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2 } {
+    on_client_tick()
+    on_hud_2d()
+    marrow.sim_advance_frame(sim)
+}
+
+fn press(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2 } {
+    marrow.sim_tap_key(sim, KEY)
+    on_client_tick()
+    marrow.sim_advance_frame(sim)
+}
+
+fn peek<T>(f: (mut Screen) -> T) -> T needs { marrow.Core } {
+    let desk = desk_of(marrow.Core.state_handle_get())
+    let out = std.sync.Shared.with_mutex(desk, f)
+    std.sync.Shared.release_mutex(move desk)
+    out
+}
+
+fn says(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, text: str) -> bool {
+    std.sync.Shared.with_mutex(sim) { mut s =>
+        for g in s.glyphs { if g.content.contains(text) { return true } }
+        false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn quiet() needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2 } {
+    on_client_tick()
+    on_server_tick()
+    on_hud_2d()
+}
+
+test "the key opens the screen on the player and closes it again" {
+    let sim = world_of_one()
+    provide { marrow.SimHostV2(sim) } {
+        on_init()
+        quiet()
+        press(sim)
+        marrow.sim_set_gui_screen(sim, true, 7)
+        play(sim)
+        assert peek() { mut s => s.open && s.me == Place { x: 5000, z: -7001 } }
+        assert says(sim, "Vein")
+        press(sim)
+        assert !peek() { mut s => s.open }
+        assert !marrow.Core.gui_screen_open()
+        on_shutdown()
+        assert marrow.Core.state_handle_get() == 0
+        quiet()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "the game may refuse the screen, and Escape closes it" {
+    let sim = marrow.sim_new()
+    provide { marrow.SimHostV2(sim) } {
+        on_init()
+        press(sim)
+        assert !peek() { mut s => s.open }
+        let _ = marrow.sim_add_player(sim, 1, 0, marrow.Vec3d { x: 0.0, y: 0.0, z: 0.0 })
+        press(sim)
+        marrow.sim_set_gui_screen(sim, true, 7)
+        for _ in 0..PATIENCE + 2 { play(sim) }
+        assert peek() { mut s => s.open }
+        marrow.sim_set_gui_screen(sim, false, 0)
+        play(sim)
+        assert !peek() { mut s => s.open }
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "a server that keeps its seed is told apart from a world of one's own" {
+    let sim = world_of_one()
+    provide { marrow.SimHostV2(sim) } {
+        on_init()
+        press(sim)
+        marrow.sim_set_gui_screen(sim, true, 7)
+        for _ in 0..PATIENCE + 2 { play(sim) }
+        assert says(sim, "keeps its seed")
+        on_server_tick()
+        play(sim)
+        assert !says(sim, "keeps its seed")
+        assert peek() { mut s => s.order().is_some() }
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "the thread draws the map, names the views and reads the land, and a slider starts a new world" {
+    let sim = world_of_one()
+    provide { std.tasks.PoolTasks } { provide { marrow.SimHostV2(sim) } {
+        on_init()
+        press(sim)
+        marrow.sim_set_gui_screen(sim, true, 7)
+        on_server_tick()
+        play(sim)
+        peek() { mut s =>
+            s.wide = 64
+            s.hover = .Some(Place { x: 5120, z: -7040 })
+        }
+        let state = marrow.Core.state_handle_get()
+        scope {
+            let t = fork { provide { marrow.SimBackground(state, false) } { on_background() } }
+            assert soon() { mut s => s.chart.is_some() && !s.busy && s.reading != "" }
+            assert peek() { mut s => s.layers.len() > 5 && s.groups.len() > 2 && s.problem == "" }
+            peek() { mut s => s.hide() }
+            std.tasks.Task.join_ok(move t)
+        }
+        peek() { mut s => s.open = true }
+        play(sim)
+        assert std.sync.Shared.with_mutex(sim) { mut s => s.sprite_uploads.contains(PICTURE) }
+        peek() { mut s => s.tab = 1 }
+        let (name, before) = peek() { mut s => (s.groups[0].dials[0].knob.name.clone(), s.turn) }
+        marrow.sim_set_slider(sim, "vein.dial.$name", 0.9)
+        play(sim)
+        assert peek() { mut s => s.changed.contains(name) && s.turn == before + 1 }
+        assert says(sim, "Preview only")
+        marrow.sim_click(sim, "vein.reset")
+        play(sim)
+        assert peek() { mut s => s.changed.is_empty() }
+        on_shutdown()
+    } }
+    marrow.sim_close(move sim)
+}
+
+test "a setting the engine refuses is said on the screen" {
+    let sim = world_of_one()
+    provide { std.tasks.PoolTasks } { provide { marrow.SimHostV2(sim) } {
+        on_init()
+        press(sim)
+        marrow.sim_set_gui_screen(sim, true, 7)
+        on_server_tick()
+        play(sim)
+        peek() { mut s => s.turn_dial("no.such.knob", 1.0) }
+        let state = marrow.Core.state_handle_get()
+        scope {
+            let t = fork { provide { marrow.SimBackground(state, false) } { on_background() } }
+            assert soon() { mut s => s.problem.contains("no.such.knob") }
+            play(sim)
+            assert says(sim, "no.such.knob")
+            peek() { mut s => s.hide() }
+            std.tasks.Task.join_ok(move t)
+        }
+        on_shutdown()
+    } }
+    marrow.sim_close(move sim)
+}
+
+test "the thread leaves at once when the game asks it to, or when nobody looks" {
+    let sim = world_of_one()
+    provide { std.tasks.PoolTasks } { provide { marrow.SimHostV2(sim) } {
+        on_init()
+        let state = marrow.Core.state_handle_get()
+        provide { marrow.SimBackground(state, false) } { on_background() }
+        provide { marrow.SimBackground(0, false) } { on_background() }
+        peek() { mut s =>
+            s.show(Place { x: 0, z: 0 })
+            s.seed = .Some(1)
+            s.wide = 64
+        }
+        provide { marrow.SimBackground(state, true) } { on_background() }
+        assert peek() { mut s => s.chart.is_none() }
+        on_shutdown()
+    } }
+    marrow.sim_close(move sim)
+}
+
+test "zooming keeps the land under the pointer in its place" {
+    let s = Screen { wide: 400 }
+    s.look_at(Place { x: 1000, z: 1000 })
+    let before = (9000.0 - s.x) / s.step.to_f64()
+    s.zoom(true, 9000.0, 1000.0)
+    assert s.step == FIRST_STEP / 2
+    assert (9000.0 - s.x) / s.step.to_f64() == before
+    for _ in 0..20 { s.zoom(true, 0.0, 0.0) }
+    assert s.step == CLOSEST
+    for _ in 0..20 { s.zoom(false, 0.0, 0.0) }
+    assert s.step == WIDEST
+}
+
+/// Waits for the background thread, a minute at most.
+fn soon(f: (mut Screen) -> bool) -> bool needs { marrow.Core } {
+    let rest = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move rest)
+    for _ in 0..6000 {
+        if peek(f) { return true }
+        let _ = rest.wait_timeout(10_000_000)
+    }
+    false
+}

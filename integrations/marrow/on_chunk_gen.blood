@@ -1,9 +1,5 @@
 namespace vein.marrow
 
-/// Heights of the standard profile. A mod has no file to read `profiles/standard.toml` from.
-const PEAK_HEIGHT: f32 = 1850.0
-const OCEAN_DEPTH: f32 = 1750.0
-
 /// Marrow calls this when a dimension opens, for each piece of each chunk, and when the dimension closes.
 pub fn on_chunk_gen() needs { marrow.ChunkGen, std.tasks.Tasks } {
     let call = marrow.ChunkGen.call()
@@ -19,9 +15,7 @@ pub fn on_chunk_gen() needs { marrow.ChunkGen, std.tasks.Tasks } {
 
 priv fn claim(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
     let bottom = call.world_min_y.to_i64()
-    let settings: Map<str, f32> = Map.new()
-    settings.insert("terrain.peak_height", PEAK_HEIGHT)
-    settings.insert("terrain.ocean_depth", OCEAN_DEPTH)
+    let settings = standard()
     settings.insert("world.floor", bottom.to_f32())
     settings.insert("world.ceiling", (bottom + call.world_height.to_i64()).to_f32())
     let w = vein.engine.open("minecraft:overworld", call.seed, settings) catch {

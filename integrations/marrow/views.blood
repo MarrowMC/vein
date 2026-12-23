@@ -1,0 +1,68 @@
+namespace vein.marrow
+
+const ROW: f32 = 12.0
+
+/// The list of things the map can show, and what the colours mean.
+fn Screen.views(mut s: Screen, th: kit_vanilla.VanillaTheme, r: marrow.Rect) needs { marrow.UiV2 } {
+    let high = (r.h * 0.58 / ROW).floor() * ROW + 2.0
+    let well = kit_vanilla.mc_list_well_sdk(th, "vein.views", marrow.rect(r.x, r.y, r.w, high))
+    let content = s.layers.len().to_f32() * ROW
+    let down = scrolled(th, "vein.views.list", well, content)
+    let wide = well.w - (if content > well.h { 9.0 } else { 0.0 })
+    let picked: Option<str> = .None
+    marrow.UiV2.push_clip(well)
+    for i in 0..s.layers.len() {
+        let y = well.y + i.to_f32() * ROW - down
+        if y + ROW <= well.y || y >= well.y + well.h { continue }
+        let v = s.layers[i]
+        if s.unfilled.contains(v.name) {
+            label("", v.title, well.x + 4.0, y + 2.0, FAINT)
+        } else if kit_vanilla.mc_list_row_sdk(th, "vein.view.${v.name}", v.title, v.name == s.layer, marrow.rect(well.x, y, wide, ROW)) {
+            picked = .Some(v.name.clone())
+        }
+    }
+    marrow.UiV2.pop_clip()
+    if picked is .Some(name) {
+        s.layer = name
+        s.busy = true
+    }
+    for v in s.layers { if v.name == s.layer { legend(th, v, marrow.rect(r.x, r.y + high + 4.0, r.w, r.h - high - 4.0)) } }
+}
+
+/// What the colours of a view mean: a scale with its ends, or a list of names.
+priv fn legend(th: kit_vanilla.VanillaTheme, v: vein.look.Layer, r: marrow.Rect) needs { marrow.UiV2 } {
+    if v.keys.is_empty() {
+        let parts = (v.scale.stops.len() - 1).to_f32()
+        for i in 0..v.scale.stops.len() - 1 {
+            let from = (r.w * i.to_f32() / parts).floor()
+            let to = (r.w * (i + 1).to_f32() / parts).floor()
+            gradient(marrow.rect(r.x + from, r.y, to - from, 10.0), solid(v.scale.stops[i]), solid(v.scale.stops[i + 1]))
+        }
+        let hi = vein.setup.short(v.scale.hi)
+        label("vein.low", vein.setup.short(v.scale.lo), r.x, r.y + 13.0, INK)
+        label("vein.high", hi, r.x + r.w - marrow.UiV2.measure_text(hi, 0, 1.0, 0), r.y + 13.0, INK)
+        let y = r.y + 25.0
+        for line in wrapped(v.unit, letters(r.w)) {
+            label("", line, r.x, y, FAINT)
+            y += 10.0
+        }
+        return
+    }
+    let well = kit_vanilla.mc_list_well_sdk(th, "vein.legend", r)
+    let half = (well.w * 0.5 - 4.0).floor()
+    let down = scrolled(th, "vein.legend.list", well, ((v.keys.len() + 1) / 2).to_f32() * 11.0 + 2.0)
+    marrow.UiV2.push_clip(well)
+    for i in 0..v.keys.len() {
+        let x = well.x + 3.0 + (i % 2).to_f32() * half
+        let y = well.y + 2.0 + (i / 2).to_f32() * 11.0 - down
+        flat(marrow.rect(x, y, 9.0, 9.0), 0x373737FF)
+        flat(marrow.rect(x + 1.0, y + 1.0, 7.0, 7.0), solid(v.keys[i].color))
+        marrow.UiV2.push_clip(marrow.rect(x, y, half - 2.0, 11.0))
+        label("", v.keys[i].name, x + 12.0, y + 1.0, WHITE)
+        marrow.UiV2.pop_clip()
+    }
+    marrow.UiV2.pop_clip()
+}
+
+/// How many letters fit a width, for lines that are wrapped.
+fn letters(wide: f32) -> u64 { (wide / 5.6).to_u64() }
