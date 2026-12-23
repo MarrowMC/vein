@@ -12,7 +12,7 @@ volcanoes = 3
 [terrain]
 peak_height = 1300
 ocean_depth = 900
-karst = 2.5
+karst = 1.5
 
 [climate]
 warmth = 22

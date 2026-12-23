@@ -22,7 +22,7 @@ const LAYERS: u64 = 1
 
 /// Stands for the land that this build makes, so that two builds can tell whether theirs is the same. Whoever changes
 /// the land changes this too: a test says to what.
-pub const LAND: u64 = 15989069874449438909
+pub const LAND: u64 = 9923286091868709021
 
 /// How heights of a world become whole numbers. One scale serves the whole world, so that edges meet exactly.
 @derive(Copy) pub struct Scale { pub low: i64, pub unit: f32 }
