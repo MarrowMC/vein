@@ -1,0 +1,86 @@
+namespace vein.horizon
+
+/// The surface of one square, flat and without pointers. `data` can go to a graphics card or a socket as it is. All
+/// numbers in it are little-endian: a head of `HEAD` bytes, then `layers` times `SIDE` x `SIDE` points of `POINT` bytes,
+/// x first. The first layer is the ground.
+///
+/// The head: `x` and `z` of the square's corner in whole blocks (i64), `step` (i32), the height in blocks that a stored 0
+/// stands for (i32), blocks for each 1 above it (f32), `SIDE` (u16), `layers` (u16).
+/// A point: height (u16), water level (u16, 0 where dry), red, green, blue, and how much grows there (u8 each, 0 for now).
+///
+/// Point (0, 0) lies `PAD` steps before the corner, so slopes can be worked out right up to the edge. Squares side by side
+/// hold the same points along the edge they share.
+///
+/// `id` belongs to this sheet alone. The same square made again gets another.
+pub struct Sheet { pub id: u64, pub at: Square, pub data: Vec<u8> }
+
+pub const HEAD: u64 = 32
+pub const POINT: u64 = 8
+pub const PAD: u64 = 1
+pub const SIDE: u64 = 33 + 2 * PAD
+const LAYERS: u64 = 1
+
+/// How heights of a world become whole numbers. One scale serves the whole world, so that edges meet exactly.
+@derive(Copy) pub struct Scale { pub low: i64, pub unit: f32 }
+
+/// The finest scale that still holds every height from floor to ceiling, at best a 16th of a block.
+pub fn Scale.of(w: vein.World) -> Scale {
+    let low = w.floor - 1
+    let unit: f32 = 0.0625
+    while (w.ceiling - low).to_f32() / unit > 65534.0 { unit *= 2.0 }
+    Scale { low, unit }
+}
+
+priv fn Scale.pack(s: Scale, height: f32) -> u16 {
+    ((height - s.low.to_f32()) / s.unit + 0.5).max(1.0).min(65535.0).to_u16()
+}
+
+/// Works out a square whose realms are there.
+pub fn make(l: vein.Land, colors: [u32], q: Square) -> Sheet needs { vein.Pipeline } fails { vein.Unloaded } {
+    let c = vein.engine.column(l, q.cx, q.cz, q.step)?
+    // The same patches as `vein.look.ground` paints, reaching over the edge.
+    let patch = std.Vec.filled<f32>(vein.COLUMN_AREA, 0.0)
+    let mottle = vein.Noise { stream: l.world.stream("render.mottle"), period: (c.step.to_f32() * 24.0).max(140.0), octaves: 3 }
+    mottle.fill2(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    let s = Scale.of(l.world)
+    let b = std.bytes.Bytes.with_capacity(HEAD + LAYERS * SIDE * SIDE * POINT)
+    b.push_u64_le((q.cx * q.wide()).to_u64())
+    b.push_u64_le((q.cz * q.wide()).to_u64())
+    b.push_u32_le(q.step.to_u32())
+    b.push_u32_le(s.low.to_u32())
+    b.push_u32_le(s.unit.to_bits())
+    b.push_u16_le(SIDE.to_u16())
+    b.push_u16_le(LAYERS.to_u16())
+    for k in 0..SIDE {
+        let row = (k + vein.COLUMN_PAD - PAD) * vein.COLUMN_SIDE + vein.COLUMN_PAD - PAD
+        for at in row..row + SIDE {
+            let wet = c.water[at] > c.height[at]
+            b.push_u16_le(s.pack(c.height[at]))
+            b.push_u16_le(if wet { s.pack(c.water[at]) } else { 0 })
+            let color = vein.look.cover(l.world, colors, c, patch, at)
+            b.push_u32_le(((color >> 16) & 255) | (color & 0xff00) | ((color & 255) << 16))
+        }
+    }
+    Sheet { id: 0, at: q, data: std.bytes.Bytes.into_vec(move b) }
+}
+
+/// Height of the ground in blocks at a point, both 0 to `SIDE - 1`.
+pub fn Sheet.height(s: Sheet, i: u64, k: u64) -> f32 { s.level(HEAD + (k * SIDE + i) * POINT) }
+
+/// Water level at a point, or `vein.DRY`.
+pub fn Sheet.water(s: Sheet, i: u64, k: u64) -> f32 {
+    let at = HEAD + (k * SIDE + i) * POINT + 2
+    if s.data[at] == 0 && s.data[at + 1] == 0 { vein.DRY } else { s.level(at) }
+}
+
+/// Reads a whole number of eight bytes, such as `x` at 0 and `z` at 8 in the head.
+pub fn Sheet.whole(s: Sheet, at: u64) -> i64 { (s.word(at).to_u64() | (s.word(at + 4).to_u64() << 32)).to_i64() }
+
+priv fn Sheet.level(s: Sheet, at: u64) -> f32 {
+    let stored = s.data[at].to_u32() | (s.data[at + 1].to_u32() << 8)
+    s.word(20).to_i32().to_f32() + stored.to_f32() * std.f32.from_bits(s.word(24))
+}
+
+priv fn Sheet.word(s: Sheet, at: u64) -> u32 {
+    s.data[at].to_u32() | (s.data[at + 1].to_u32() << 8) | (s.data[at + 2].to_u32() << 16) | (s.data[at + 3].to_u32() << 24)
+}

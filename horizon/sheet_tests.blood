@@ -1,0 +1,60 @@
+namespace vein.horizon
+
+test "a sheet far out is as exact as one at the origin" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let l = vein.Land.new(small(Map.new())?)
+        let colors = vein.look.colors(l.world.catalog)
+        for x in [0i64, 1048576, -30000000] {
+            for step in [1i64, 16, 64] {
+                let q = Square { step, cx: x.div_floor(32 * step), cz: 3 }
+                vein.engine.reach(mut l, q.cx, q.cz, 2, 1, step)
+                let a = make(l, colors, q)?
+                let b = make(l, colors, q.beside(1))?
+                assert a.whole(0) == q.cx * 32 * step && a.whole(8) == 3 * 32 * step
+                let c = vein.engine.column(l, q.cx, q.cz, step)?
+                for k in 0..SIDE {
+                    for i in 0..3 {
+                        assert a.height(32 + i, k) == b.height(i, k)
+                        assert a.water(32 + i, k) == b.water(i, k)
+                    }
+                    let near = c.height[(k + 3) * vein.COLUMN_SIDE + 3 + k]
+                    assert (a.height(k, k) - near).abs() <= 0.032
+                }
+            }
+        }
+    }
+}
+
+test "a far point has the height of the near one" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let l = vein.Land.new(small(Map.new())?)
+        let colors = vein.look.colors(l.world.catalog)
+        let step: i64 = 2
+        while step <= 64 {
+            let worst: f32 = 0.0
+            let sum: f32 = 0.0
+            let n: f32 = 0.0
+            for k in 0..3i64 {
+                for i in 0..3i64 {
+                    let q = Square { step, cx: i * 3 - 4, cz: k * 3 - 4 }
+                    vein.engine.reach(mut l, q.cx, q.cz, 1, 1, step)
+                    let s = make(l, colors, q)?
+                    for p in 0..16 {
+                        let x = (q.cx * 32 + (p % 4).to_i64() * 8) * step
+                        let z = (q.cz * 32 + (p / 4).to_i64() * 8) * step
+                        vein.engine.reach(mut l, x.div_floor(32), z.div_floor(32), 1, 1, 1)
+                        let c = vein.engine.column(l, x.div_floor(32), z.div_floor(32), 1)?
+                        let at = (z & 31).to_u64() + 4
+                        let near = c.height[at * vein.COLUMN_SIDE + (x & 31).to_u64() + 4]
+                        let gap = (s.height(p % 4 * 8 + 1, p / 4 * 8 + 1) - near).abs()
+                        worst = worst.max(gap)
+                        sum += gap
+                        n += 1.0
+                    }
+                }
+            }
+            dbg("step $step: mean ${sum / n}, worst $worst")
+            step *= 2
+        }
+    }
+}

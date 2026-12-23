@@ -1,0 +1,129 @@
+namespace vein.horizon
+
+/// Knows which atlases squares are worked out from. Atlases are large and slow to make, so only those with work left, and
+/// as many others as there is memory for, are kept.
+pub struct Shelf {
+    /// Which realms the squares with points one near cell apart stand on, by square.
+    priv stands: Map<Square, Vec<vein.Realm>>
+    /// Bytes an atlas takes for each point, the most seen so far.
+    pub grain: u64
+}
+
+/// An atlas to work out.
+@derive(Copy, Eq) pub struct Ask { pub far: bool, pub at: vein.Realm }
+
+/// What to work out next, and what else must stay for it. `tight` when something that is wanted does not fit in memory.
+pub struct Choice { pub make: Vec<Ask>, pub keep: Vec<Ask>, pub tight: bool }
+
+/// Atlases made side by side.
+const MAKERS: u64 = 8
+const KNOWN: u64 = 20000
+
+/// Knows nothing yet.
+pub fn Shelf.new() -> Shelf { Shelf { stands: Map.new(), grain: GRIDS + 8 } }
+
+/// Adds the atlases that `q` is made from to `out`.
+pub fn Shelf.needs(mut s: Shelf, w: vein.World, q: Square, mut out: Vec<Ask>) {
+    if q.step > w.cell {
+        let half = q.wide() / 2
+        note(Ask { far: true, at: w.tile_at(q.cx * q.wide() + half, q.cz * q.wide() + half) }, mut out)
+        return
+    }
+    let regional = q.within(w.cell)
+    if !s.stands.contains(regional) {
+        if s.stands.len() > KNOWN { s.stands.clear() }
+        s.stands.insert(regional, vein.engine.owners(w, regional.cx, regional.cz, regional.step))
+    }
+    if s.stands.get_view(regional) is .Some(realms) { for r in realms.view_of() { note(Ask { far: false, at: r }, mut out) } }
+}
+
+priv fn note(a: Ask, mut out: Vec<Ask>) { if !out.contains(a) { out.push(a) } }
+
+/// A square finer than a near cell met a realm that its larger square had missed.
+pub fn Shelf.learn(mut s: Shelf, w: vein.World, q: Square, at: vein.Realm) {
+    let regional = q.within(w.cell)
+    let realms = s.stands.remove(regional) ?? []
+    if !realms.contains(at) { realms.push(at) }
+    s.stands.insert(regional, move realms)
+}
+
+/// Takes the atlases the moves need while they fit in `room` bytes: first for holes, then for all that atlases in hand can
+/// still give, then for the rest, best first. An atlas let go too soon would have to be simulated again. `spare` bytes are
+/// left for sheets, unless the first move needs them.
+pub fn Shelf.choose(mut s: Shelf, l: vein.Land, t: Tree, moves: [Move], room: u64, spare: u64) -> Choice {
+    let c = Choice { make: [], keep: [], tight: false }
+    let size: u64 = 0
+    let shown: Vec<Square> = []
+    let need: Vec<Ask> = []
+    for turn in 0..3 {
+        for m in moves {
+            if c.make.len() >= MAKERS { return c }
+            if (m.kind is .Plant) != (turn == 0) || !t.may(m) { continue }
+            shown.clear()
+            need.clear()
+            m.shows(mut shown)
+            for q in shown { s.needs(l.world, q, mut need) }
+            if turn > 0 && need.all { a => has(l, a) } != (turn == 1) { continue }
+            for i in 0..need.len() { if !need[i].far && !has(l, need[i]) { note(home(l.world, need[i]), mut need) } }
+            let more: u64 = 0
+            for a in need { if !c.keep.contains(a) { more += s.size(l, a) } }
+            if size + more > (if size == 0 { room } else { room.saturating_sub(spare) }) {
+                c.tight = true
+                continue
+            }
+            size += more
+            for a in need {
+                if !c.keep.contains(a) {
+                    c.keep.push(a)
+                    if !has(l, a) && (a.far || has(l, home(l.world, a))) { c.make.push(a) }
+                }
+            }
+        }
+    }
+    c
+}
+
+/// Bytes an atlas takes, or will take at most while it is made.
+pub fn Shelf.size(s: Shelf, l: vein.Land, a: Ask) -> u64 {
+    for x in if a.far { l.far } else { l.near } { if x.at == a.at { return weigh(x) } }
+    let wide = if a.far { l.world.tile() / 8 } else { l.world.realm * 3 / 2 }
+    let side = (wide / l.world.cell).to_u64()
+    side * side * s.grain
+}
+
+priv fn has(l: vein.Land, a: Ask) -> bool {
+    for x in if a.far { l.far } else { l.near } { if x.at == a.at { return true } }
+    false
+}
+
+/// The far atlas a realm begins from.
+priv fn home(w: vein.World, near: Ask) -> Ask { Ask { far: true, at: w.tile_at(near.at.x * w.realm, near.at.z * w.realm) } }
+
+/// Bytes of all atlases there are.
+priv fn load(l: vein.Land) -> u64 {
+    let sum: u64 = 0
+    for a in l.far { sum += weigh(a) }
+    for a in l.near { sum += weigh(a) }
+    sum
+}
+
+/// Forgets atlases that are not in `keep`, the first ones made first, until all take at most `most` bytes.
+priv fn shed(mut l: vein.Land, keep: Vec<Ask>, most: u64) {
+    let sum = load(l)
+    let i: u64 = 0
+    while sum > most && i < l.near.len() {
+        if keep.contains(Ask { far: false, at: l.near[i].at }) { i += 1 }
+        else {
+            sum -= weigh(l.near[i])
+            let _ = try l.near.remove(i)
+        }
+    }
+    i = 0
+    while sum > most && i < l.far.len() {
+        if keep.contains(Ask { far: true, at: l.far[i].at }) { i += 1 }
+        else {
+            sum -= weigh(l.far[i])
+            let _ = try l.far.remove(i)
+        }
+    }
+}

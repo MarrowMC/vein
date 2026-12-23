@@ -1,0 +1,56 @@
+namespace vein.horizon
+
+/// A square of 32 x 32 cells, `step` blocks apart. Its corner is at (`cx`, `cz`) times `32 * step`.
+@derive(Copy, Eq, Hash) pub struct Square { pub step: i64, pub cx: i64, pub cz: i64 }
+
+/// Blocks along one side.
+pub fn Square.wide(q: Square) -> i64 { 32 * q.step }
+
+/// The square of a larger step that holds this one.
+pub fn Square.within(q: Square, step: i64) -> Square {
+    let r = step / q.step
+    Square { step, cx: q.cx.div_floor(r), cz: q.cz.div_floor(r) }
+}
+
+/// One of the four squares of half the step, x first.
+pub fn Square.kid(q: Square, i: u64) -> Square {
+    Square { step: q.step / 2, cx: q.cx * 2 + (i % 2).to_i64(), cz: q.cz * 2 + (i / 2).to_i64() }
+}
+
+/// The square of the same step on one of the four sides: west, east, north, south.
+pub fn Square.beside(q: Square, side: u64) -> Square {
+    let by = (side % 2).to_i64() * 2 - 1
+    if side < 2 { Square { cx: q.cx + by, ..q } } else { Square { cz: q.cz + by, ..q } }
+}
+
+/// Blocks from a position to the nearest point of the square, 0 inside it.
+pub fn Square.gap(q: Square, x: i64, z: i64) -> f64 {
+    let dx = beyond(q.cx * q.wide() - x, q.wide())
+    let dz = beyond(q.cz * q.wide() - z, q.wide())
+    (dx * dx + dz * dz).sqrt()
+}
+
+priv fn beyond(from: i64, wide: i64) -> f64 { std.num.max(std.num.max(from, -from - wide), 0).to_f64() }
+
+/// Where someone looks from. `up` is the height above the ground, `look` a compass angle in radians (0 north, east
+/// positive) and `half` half the width of what they see. A `half` of PI or more looks everywhere.
+@derive(Copy, Eq) pub struct Eye { pub x: i64, pub z: i64, pub up: f32 = 2.0, pub look: f32 = 0.0, pub half: f32 = 4.0 }
+
+/// How far away the square looks, counting height.
+pub fn Eye.sharp(e: Eye, q: Square) -> f64 {
+    let gap = q.gap(e.x, e.z)
+    (gap * gap + (e.up * e.up).to_f64()).sqrt()
+}
+
+/// Whether any of the square may be in view, looking level.
+pub fn Eye.sees(e: Eye, q: Square) -> bool {
+    if e.half >= std.f32.PI { return true }
+    let half = q.wide() / 2
+    let dx = (q.cx * q.wide() + half - e.x).to_f32()
+    let dz = (q.cz * q.wide() + half - e.z).to_f32()
+    let d = (dx * dx + dz * dz).sqrt()
+    let reach = half.to_f32() * 1.42
+    if d <= reach { return true }
+    let a = dx.atan2(-dz) - e.look
+    (a - (a / std.f32.TAU + 0.5).floor() * std.f32.TAU).abs() < e.half + (reach / d).asin()
+}

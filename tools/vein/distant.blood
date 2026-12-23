@@ -1,0 +1,55 @@
+namespace vein.tool
+
+/// Something measured, beside the most it may be.
+priv struct Cost { name: str, took: f64, budget: f64, unit: str }
+
+/// Distant land as its user ends up holding it, and what getting there took.
+priv struct Distant { sheets: Map<u64, vein.horizon.Sheet>, top: i64, camera: vein.render.Camera, costs: Vec<Cost>, notes: str }
+
+const TURN: f32 = 0.017453293
+const TAKES: u64 = 64
+
+/// Stands still and looks a thousand times a second until the land is as fine as it gets.
+priv fn distant(w: vein.World, c: vein.render.Camera) -> Distant needs { vein.Pipeline, std.tasks.Tasks } fails { vein.engine.BadSetting } {
+    let far = w.knob("horizon.distance").to_f64()
+    let room = w.knob("horizon.memory").to_f64()
+    let h = vein.horizon.Horizon.open(w.clone(), vein.look.colors(w.catalog))?
+    let link = h.link()
+    let e = vein.horizon.Eye { x: c.x, z: c.z, up: c.up, look: c.look * TURN, half: c.fov * 0.5 * TURN }
+    let change = vein.horizon.Change.new(TAKES)
+    let held: Map<u64, vein.horizon.Sheet> = Map.new()
+    let looks: Vec<u64> = []
+    let from = std.perf.now_ns()
+    let covered: Option<u64> = .None
+    scope {
+        let job = fork { h.work(link) }
+        while !change.settled {
+            let t0 = std.perf.now_ns()
+            vein.horizon.look(link, e, mut change)
+            let t1 = std.perf.now_ns()
+            looks.push(t1 - t0)
+            if change.covered && covered.is_none() { covered = .Some(t1 - from) }
+            let adds = std.mem.replace(mut change.add, Vec.with_capacity(TAKES + 4))
+            for s in move adds { held.insert(s.id, move s) }
+            for id in change.drop { let _ = held.remove(id) }
+            std.tasks.sleep(std.time.millis(1)) catch { _ => {} }
+        }
+        vein.horizon.stop(link)
+        std.tasks.Task.join_ok(move job)
+    }
+    let whole = std.perf.now_ns() - from
+    let t = vein.horizon.tally(link)
+    let _ = Mutex.into_inner(move link)
+    looks.sort()
+    let wider = (far / 65536.0).max(1.0)
+    let costs: Vec<Cost> = [
+        Cost { name: "whole view covered", took: ms(covered ?? whole), budget: 500.0 * wider, unit: "ms" }
+        Cost { name: "sheets to full detail, realms not counted", took: ms(t.sheets_ns), budget: 2000.0 * wider, unit: "ms" }
+        Cost { name: "a look, 99 in 100 of ${looks.len()}", took: ms(looks[looks.len() * 99 / 100]), budget: 0.5, unit: "ms" }
+        Cost { name: "most memory", took: t.peak.to_f64() / 1048576.0, budget: room, unit: "MB" }
+    ]
+    let notes = "full detail with realms after ${ms(whole).to_u64()} ms, slowest look ${ms(looks[looks.len() - 1])} ms, ${held.len()} sheets held of ${t.sheets} made\n"
+    Distant { sheets: move held, top: h.range.top, camera: c.clone(), costs: move costs, notes }
+}
+
+priv fn ms(ns: u64) -> f64 { ns.to_f64() / 1000000.0 }
