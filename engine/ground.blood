@@ -7,7 +7,7 @@ priv fn cover_ground(w: vein.World, mut c: vein.Column) {
     if w.grounds.is_empty() { return }
     let patch = [0.0f32; 1600]
     vein.Noise { stream: w.stream("ground.patch"), period: w.knob("world.patch_size"), octaves: 3 }
-        .fill2(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+        .fill_smooth(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
     let grain = w.stream("ground.grain")
     for i in 0..vein.COLUMN_AREA {
         let x = c.x0 + (i % vein.COLUMN_SIDE).to_i64() * c.step

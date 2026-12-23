@@ -108,7 +108,7 @@ test "a fine grid is the same in one piece and point by point, at any step" {
     }
 }
 
-test "the last cover that fits wins and one with an unknown name is left out and listed" {
+test "the last cover that fits wins, and names nobody declared are listed" {
     let c = Catalog.new(5)
     c.material("turf", .Soil, 0)
     c.material("snow", .Loose, 0)
@@ -119,11 +119,12 @@ test "the last cover that fits wins and one with an unknown name is left out and
     c.covers.push(Cover { top: "snow", under: "snow", biomes: ["field"], temperature: Span { lo: -100.0, hi: 0.0 } })
     c.covers.push(Cover { top: "marble", under: "turf" })
     c.covers.push(Cover { top: "turf", under: "turf", biomes: ["moor"] })
+    c.deposits.push(Deposit { name: "tin", block: "tin_ore", hosts: ["rock", "basalt"], height: any, size: any, share: 0.01 })
     let w = World.new("covers", 5, move c, Map.new())
     assert [w.catalog.materials[g.top.to_u64()].name.clone() for g in w.grounds[0]] == ["snow", "rock", "turf"]
     assert w.grounds[0][0].fits(0.0, -5.0, 0.0, 0.5) && !w.grounds[0][0].fits(0.0, 5.0, 0.0, 0.5)
     assert w.grounds[1].len() == 1 && w.grounds[1][0].top == ROCK
-    assert [m.name.clone() for m in w.missing] == ["marble", "moor", "lost"]
+    assert [m.name.clone() for m in w.missing] == ["marble", "moor", "lost", "tin_ore", "basalt"]
 }
 
 /// The worlds of 64 seeds with the knob `b.much`, and a second one before it when `more` is set.

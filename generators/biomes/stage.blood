@@ -26,7 +26,7 @@ pub layer Stage: vein.Biomes {
     fn column(w: vein.World, _: vein.Atlas, mut c: vein.Column) {
         // A little noise in the climate makes two biomes meet in patches instead of along a line.
         let edge = [0.0f32; 1600]
-        vein.Noise { stream: w.stream("biomes.edge"), period: 160.0, octaves: 3 }.fill2(mut edge, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+        vein.Noise { stream: w.stream("biomes.edge"), period: 160.0, octaves: 3 }.fill_smooth(mut edge, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
         let temperature = [0.0f32; 1600]
         let rain = [0.0f32; 1600]
         for i in 0..vein.COLUMN_AREA {
