@@ -1,0 +1,78 @@
+namespace vein.standard
+
+/// Rivers that carry the water of some 16 square kilometres.
+const TRUNK: f32 = 0.17
+
+/// The mouth of the side valley a point lies in, where its water joins a trunk river.
+priv fn mouth(a: vein.Atlas, from: u64) -> u64 {
+    let at = from
+    while a.down[at].to_u64() != at && a.flow[a.down[at].to_u64()] < TRUNK { at = a.down[at].to_u64() }
+    at
+}
+
+const TILE: u64 = 32
+
+/// How far the land where `far` is 0 stands above the land 512 to 1024 blocks from it, on average over squares of 2048
+/// blocks. `far` counts cells of 64 blocks.
+priv fn stands_out(a: vein.Atlas, move far: Vec<f32>) -> f32 {
+    let last = far.len() - 1
+    for at in 0..far.len() {
+        if at >= a.side { far[at] = far[at].min(far[at - a.side] + 1.0).min(far[at - a.side + 1] + 1.4) }
+        if at > a.side { far[at] = far[at].min(far[at - 1] + 1.0).min(far[at - a.side - 1] + 1.4) }
+    }
+    for n in 0..far.len() {
+        let at = last - n
+        if n >= a.side { far[at] = far[at].min(far[at + a.side] + 1.0).min(far[at + a.side - 1] + 1.4) }
+        if n > a.side { far[at] = far[at].min(far[at + 1] + 1.0).min(far[at + a.side + 1] + 1.4) }
+    }
+    let total: f32 = 0.0
+    let squares: f32 = 0.0
+    for tk in 0..a.side / TILE {
+        for ti in 0..a.side / TILE {
+            let sums = [0.0f32; 4]
+            for n in 0..TILE * TILE {
+                let at = (tk * TILE + n / TILE) * a.side + ti * TILE + n % TILE
+                if a.edge[at] <= 0.0 || a.height[at] <= 0.0 { continue }
+                let slot: u64 = if far[at] == 0.0 { 0 } else if far[at] >= 8.0 && far[at] <= 16.0 { 2 } else { continue }
+                sums[slot] += a.height[at]
+                sums[slot + 1] += 1.0
+            }
+            if sums[1] < 16.0 || sums[3] < 16.0 { continue }
+            total += sums[0] / sums[1] - sums[2] / sums[3]
+            squares += 1.0
+        }
+    }
+    total / squares.max(1.0)
+}
+
+/// How far the divides between large side valleys of a realm stand out, and how far its border does.
+priv fn divides_and_border(a: vein.Atlas) -> (f32, f32) {
+    let mouths = std.Vec.filled<u64>(a.height.len(), 0)
+    for at in 0..mouths.len() { if a.edge[at] > 0.0 { mouths[at] = mouth(a, at) } }
+    let inner = std.Vec.filled<f32>(mouths.len(), 1000.0)
+    let border = inner.clone()
+    for at in 0..mouths.len() {
+        if a.edge[at] <= 0.0 { continue }
+        if a.edge[at] < 64.0 { border[at] = 0.0 }
+        let one = mouths[at]
+        let two = mouths[at + 1]
+        if a.edge[at] > 2048.0 && one != two && a.flow[one].min(a.flow[two]) > TRUNK * 0.25 { inner[at] = 0.0 }
+    }
+    (stands_out(a, move inner), stands_out(a, move border))
+}
+
+test "borders of realms stand out no more than the divides inside them" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let inner: f32 = 0.0
+        let outer: f32 = 0.0
+        for (seed, x, z) in [(3u64, 0i64, 0i64), (3, 0, 1), (1, -2, 1)] {
+            let l = vein.Land.new(vein.engine.open("borders", seed, Map.new())?)
+            let r = vein.Realm { x, z }
+            vein.engine.open_near(mut l, r)
+            let (divides, border) = divides_and_border(l.near_atlas(r)?)
+            inner += divides
+            outer += border
+        }
+        assert outer < inner
+    }
+}

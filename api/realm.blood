@@ -8,7 +8,7 @@ namespace vein
 /// second. Both realms see the same gate.
 @derive(Copy) pub struct Gate { pub from: Realm, pub to: Realm, pub x: f32, pub z: f32, pub level: f32, pub flow: f32 }
 
-const BEND_PERIOD: f32 = 0.7
+const BEND_PERIOD: f32 = 0.45
 const BEND: f32 = 0.1875
 
 /// How far a border can wander from a straight grid, in blocks.
