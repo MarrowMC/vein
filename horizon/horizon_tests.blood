@@ -163,11 +163,14 @@ test "no land is made before the first look says where the eye is" {
         let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
         let h = Horizon.open(move w, move paint)?
         let link = h.link()
+        scope {
+            let job = fork { h.work(link) }
+            std.tasks.Task.cancel(move job)
+        }
+        assert tally(link).made == 0
         let change = Change.new(64)
         scope {
             let job = fork { h.work(link) }
-            std.tasks.sleep(std.time.millis(300)) catch { std.tasks.Cancelled => {} }
-            assert tally(link).made == 0
             while !change.covered { glance(link, Eye { x: 90000, z: -70000 }, mut change) }
             stop(link)
             std.tasks.Task.join_ok(move job)
