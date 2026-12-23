@@ -11,6 +11,7 @@ const SIDE: u32 = 8
 const SPAWN: u32 = 9
 const CHANGE: u32 = 10
 const SAVE: u32 = 11
+const UNFILLED: u32 = 12
 
 /// Where presets are read and saved.
 const PROFILES: str = "profiles"
@@ -30,6 +31,7 @@ pub layer Site: http.Exchange {
         b.add_with_plan(.Get, "/value", VALUE, .Worker {})?
         b.add_with_plan(.Get, "/side", SIDE, .Worker {})?
         b.add_with_plan(.Get, "/spawn", SPAWN, .Worker {})?
+        b.add_with_plan(.Get, "/unfilled", UNFILLED, .Worker {})?
         b.add_with_plan(.Post, "/world", CHANGE, .Worker {})?
         b.add_with_plan(.Post, "/save", SAVE, .Worker {})?
     }
@@ -87,6 +89,7 @@ priv fn reply(desk: std.sync.Shared<std.sync.Mutex<Desk>>, req: http.Request) ->
             high: between(number(q, "high")?, 2, 1024)?
         }
         SPAWN => .Spawn
+        UNFILLED => .Unfilled
         _ => .Facts { x: number(q, "x")?, z: number(q, "z")? }
     }
     http.Response.bytes(200, answer(desk, Query { world: id, turn, ask })?).with_content_type("application/octet-stream")

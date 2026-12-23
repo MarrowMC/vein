@@ -8,6 +8,7 @@ pub enum Ask {
     Value { layer: str, x: i64, z: i64, step: i64 }
     Side { line: vein.setup.Line, wide: u64, high: u64 }
     Spawn
+    Unfilled
 }
 
 /// What a page asks, of which world, and which turn of it the page knows.
@@ -29,6 +30,7 @@ pub fn Ask.run(a: Ask, l: vein.Land, turn: u64, mut missing: Vec<Plot>) -> Optio
         .Value { layer, x, z, step } => single(try value(l, layer, x, z, step), step > l.world.cell, turn, mut missing)
         .Side { line, wide, high } => single(try side(l, line, wide, high), line.step(wide) > l.world.cell, turn, mut missing)
         .Spawn => single(try spawn(l), true, turn, mut missing)
+        .Unfilled => single(try unfilled(l), true, turn, mut missing)
     }
 }
 

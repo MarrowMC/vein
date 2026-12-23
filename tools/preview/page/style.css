@@ -15,6 +15,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 button, input, select { font: inherit; color: var(--ink); }
 button { background: none; border: 1px solid transparent; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
 button:hover { background: #ffffff14; }
+button:disabled { background: none; color: var(--soft); opacity: 0.5; cursor: default; }
 button.plain { border-color: var(--line); }
 button[aria-pressed=true], button.go { background: var(--mark); color: #20190a; }
 select, input:not([type=range]) { background: #0c110b; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; min-width: 0; }

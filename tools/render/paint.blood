@@ -55,10 +55,14 @@ pub fn atlas(l: vein.Land, c: vein.Column) -> view vein.Atlas fails { vein.Unloa
     l.near_atlas(c.home)?
 }
 
-/// A named number at one point of a column, from the column or else its atlas. Unknown names read as 0.
+/// A named number at one point of a column, from the column or else its atlas. Things with names give their number, and
+/// unknown names read as 0.
 pub fn value(a: vein.Atlas, c: vein.Column, name: str, x: u64, z: u64) -> f32 {
     let at = c.at(x, z)
     match name {
+        "relief" => c.top[at].to_f32()
+        "biome" => c.biome[at].to_f32()
+        "rock" => c.bedrock[at].to_f32()
         "height" => c.height[at]
         "depth" => (c.water[at] - c.height[at]).max(0.0)
         "temperature" => c.temperature[at]

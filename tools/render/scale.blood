@@ -31,8 +31,11 @@ pub fn layers(w: vein.World) -> Vec<Layer> {
     let split = peak / (peak + deep)
     let made = w.catalog
     let ground: Vec<Key> = [Key { name: "water", color: 0x3f86c8 }]
-    for m in made.biomes {
-        for c in made.materials { if c.name == m.surface && !ground.any({ k => k.name == c.name }) { ground.push(Key { name: c.name.clone(), color: c.color }) } }
+    for list in w.grounds {
+        for g in list {
+            let m = made.materials[g.top.to_u64()]
+            if !ground.any({ k => k.name == m.name }) { ground.push(Key { name: m.name.clone(), color: m.color }) }
+        }
     }
     let out: Vec<Layer> = [
         Layer { keys: move ground, ..field("relief", "Land", "", 0.0, 0.0, []) }

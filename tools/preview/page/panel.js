@@ -3,18 +3,22 @@ import { world } from './net.js';
 
 /** The views a map has, and the legend of the one it shows. */
 export class MapPanel {
-  constructor(at, map, onpick) { Object.assign(this, { at, map, onpick }); }
+  /** `empty` names the views that nothing works out yet. */
+  constructor(at, map, onpick) { Object.assign(this, { at, map, onpick, empty: [] }); }
 
   build() {
     const all = world.about.layers;
+    if (this.empty.includes(this.map.layer)) this.map.show('relief');
     const now = this.layer = all.find(l => l.name === this.map.layer) ?? { title: this.map.layer, keys: [], stops: [], lo: 0, hi: 1, unit: '' };
     const buttons = list => make('div', { className: 'layers' }, ...list.map(l => {
       const b = make('button', { textContent: l.title, onclick: () => { this.map.show(l.name); this.build(); this.onpick(); } });
       b.setAttribute('aria-pressed', l === now);
+      if (this.empty.includes(l.name)) Object.assign(b, { disabled: true, title: 'Not simulated yet' });
       return b;
     }));
     const more = make('details', { open: !now.main || !!this.at.querySelector('details')?.open }, make('summary', {}, 'More views'), buttons(all.filter(l => !l.main)));
     this.at.replaceChildren(buttons(all.filter(l => l.main)), more, this.legend(now));
+    if (this.empty.length) this.at.append(make('p', { className: 'keys' }, 'Views in grey are not simulated yet.'));
     this.show(null);
   }
 

@@ -44,6 +44,15 @@ test "every knob is in one group, and a slider's middle is the default" {
     }
 }
 
+test "views that no stage fills are told apart from the rest" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let l = vein.Land.new(vein.engine.open("a", 1, Map.new())?)
+        vein.engine.reach(mut l, -2, -2, 4, 4, l.world.cell * 16)
+        let names = unfilled(l)?
+        for name in ["relief", "biome", "height", "temperature"] { assert !names.contains(name) }
+    }
+}
+
 test "a cut and the spawn agree with the land" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let l = vein.Land.new(vein.engine.open("a", 1, Map.new())?)

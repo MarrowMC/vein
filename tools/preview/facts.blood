@@ -1,7 +1,8 @@
 namespace vein.preview
 
 /// What is known about one place, in words the page shows as they are.
-@derive(std.Json) priv struct Fact { name: str, value: str }
+/// `view` names the view that shows the same thing, if there is one.
+@derive(std.Json) priv struct Fact { name: str, value: str, view: str = "" }
 
 priv fn facts(l: vein.Land, x: i64, z: i64) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
     let c = vein.engine.column(l, x.div_floor(32), z.div_floor(32), 1)?
@@ -16,8 +17,10 @@ priv fn facts(l: vein.Land, x: i64, z: i64) -> Vec<u8> needs { vein.Pipeline } f
     list.push(Fact { name: "Temperature", value: "${tenth(c.temperature[at])} °C" })
     list.push(Fact { name: "Rain", value: "${whole(c.rain[at])} mm a year" })
     list.push(Fact { name: "Slope", value: "${whole(c.slope[at].atan() * 57.29578)}°" })
-    list.push(Fact { name: "Rock", value: "${made.materials[c.bedrock[at].to_u64()].name}, hardness ${tenth(c.hardness[at] * 10.0)} of 10" })
-    list.push(Fact { name: "Soil", value: "${tenth(c.soil[at])} blocks, fertility ${tenth(c.fertility[at] * 10.0)} of 10" })
+    list.push(Fact { name: "Rock", value: "${made.materials[c.bedrock[at].to_u64()].name}", view: "rock" })
+    list.push(Fact { name: "Hardness", value: "${tenth(c.hardness[at] * 10.0)} of 10", view: "hardness" })
+    list.push(Fact { name: "Soil", value: "${tenth(c.soil[at])} blocks", view: "soil" })
+    list.push(Fact { name: "Fertility", value: "${tenth(c.fertility[at] * 10.0)} of 10", view: "fertility" })
     list.push(Fact { name: "Plate", value: "number ${rocks.plate}, stress ${tenth(rocks.stress * 10.0)} of 10" })
     if l.nearest_river(x, z)? is .Some(r) {
         list.push(Fact { name: "River", value: "${whole(r.distance)} blocks away, ${whole(r.river.width)} wide, ${whole(r.river.discharge)} blocks³ a second" })

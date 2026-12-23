@@ -87,7 +87,7 @@ async function facts(x, z) {
   }
   if (pinned?.x !== x || pinned.z !== z) return;
   const rows = make('dl');
-  for (const f of list) rows.append(make('dt', {}, f.name), make('dd', {}, f.value));
+  for (const f of list) if (!legend.empty.includes(f.view)) rows.append(make('dt', {}, f.name), make('dd', {}, f.value));
   const go = view === 'map'
     ? make('button', { className: 'plain', textContent: 'Fly here', onclick: () => { map.x = x; map.z = z; show('fly'); } })
     : make('button', { className: 'plain', textContent: 'Show on the map', onclick: () => { map.mark = { x, z }; show('map'); map.x = x; map.z = z; } });
@@ -111,12 +111,18 @@ const findSpawn = latest(async () => {
   map.stale = true;
 });
 
+const findEmpty = latest(async () => {
+  try { legend.empty = await json('/unfilled', {}); } catch { return; }
+  if (view === 'map') legend.build();
+});
+
 /** Everything on the page belongs to an older world now. */
 function anew() {
   fly.terrain.reset(true);
   map.reset();
   if (view === 'map') { legend.build(); side.load(); }
   findSpawn();
+  findEmpty();
   if (pinned) facts(pinned.x, pinned.z);
   stale = true;
 }
@@ -178,6 +184,7 @@ try {
   }
   open(view);
   findSpawn();
+  findEmpty();
   requestAnimationFrame(frame);
   setInterval(footer, 200);
   setInterval(() => { if (stale) { stale = false; writeAddress(); } }, 400);

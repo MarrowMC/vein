@@ -27,3 +27,7 @@ priv fn spawn(l: vein.Land) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unlo
     let s = vein.setup.spawn(l)?
     std.bytes.of_str(std.json.encode(Place { x: s.x, y: s.y, z: s.z }))
 }
+
+priv fn unfilled(l: vein.Land) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
+    std.bytes.of_str(std.json.encode(vein.setup.unfilled(l)?))
+}
