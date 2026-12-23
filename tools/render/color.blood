@@ -1,0 +1,35 @@
+namespace vein.render
+
+pub fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let out: u32 = 0
+    for s in 0..3 {
+        let shift = (s * 8).to_u32()
+        let p = ((a >> shift) & 255).to_f32()
+        let q = ((b >> shift) & 255).to_f32()
+        out |= (p + (q - p) * t).to_u32() << shift
+    }
+    out
+}
+
+pub fn shade(c: u32, light: f32) -> u32 {
+    let out: u32 = 0
+    for s in 0..3 {
+        let shift = (s * 8).to_u32()
+        out |= (((c >> shift) & 255).to_f32() * light).min(255.0).max(0.0).to_u32() << shift
+    }
+    out
+}
+
+/// Dark blue through teal and yellow to white, for 0 to 1. Even steps in value look like even steps in brightness.
+pub fn ramp(t: f32) -> u32 {
+    let stops = [0x0d1b3eu32, 0x155d7au32, 0x2f9e7bu32, 0xb5cf5cu32, 0xfff6d5u32]
+    let at = t.max(0.0).min(1.0) * 3.999
+    let i = at.to_u64()
+    blend(stops[i], stops[i + 1], at - i.to_f32())
+}
+
+pub fn put(mut px: [u8], at: u64, c: u32) {
+    px[at] = ((c >> 16) & 255).to_u8()
+    px[at + 1] = ((c >> 8) & 255).to_u8()
+    px[at + 2] = (c & 255).to_u8()
+}

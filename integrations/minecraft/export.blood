@@ -1,0 +1,4 @@
+namespace vein.minecraft
+
+/// Writes region files and a tall world datapack. Not written yet.
+pub const READY: bool = false

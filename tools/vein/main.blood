@@ -1,0 +1,77 @@
+namespace vein.tool
+
+const HELP: str = """
+vein map    [view=relief] [x=0 z=0] [size=1024] [step=64]   a picture from above, centred on x, z
+vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the world along x
+vein knobs                                                  every setting, with its range
+Common: seed=1 profile=profiles/standard.toml out=out/vein.png, and any knob, such as terrain.peak_height=3000.
+Views: relief, biome, height, water, temperature, rain, hardness, sediment, soil, fertility, slope, or a named layer.
+size is in pixels, step is blocks per pixel: 1, 2, 4, 8, 16, 32 or 64.
+"""
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    try {
+        let o = Options.read(std.os.args())?
+        provide { std.tasks.PoolTasks, vein.standard.Stages } { run(o)? }
+        0
+    } catch {
+        BadOption { text } => complain("cannot read option: $text")
+        vein.engine.BadSetting { key, why } => complain("$key: $why")
+        toml.Error { line, msg, .. } => complain("profile line $line: $msg")
+        std.sys.IoError { .. } => complain("cannot read or write a file")
+        std.Malformed { .. } => complain("the profile is not text")
+        vein.Unloaded { .. } => complain("that realm is not worked out")
+        _ => complain("cannot draw the picture")
+    }
+}
+
+priv fn complain(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+    1
+}
+
+priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein.Pipeline }
+    fails { std.sys.IoError, std.Malformed, toml.Error, vein.engine.BadSetting, vein.Unloaded, image.Error } {
+    let base = vein.engine.read_settings(std.sys.Fs.read_text(o.profile)?)?
+    let w = vein.engine.open("tool", o.seed, vein.engine.merge(move base, o.settings))?
+    match o.verb {
+        "map" => {
+            let half = o.size.to_i64() * o.step / 2
+            let t0 = std.perf.now_ns()
+            let land = vein.Land { world: move w, atlases: [] }
+            vein.engine.reach(mut land, o.x - half - 256, o.z - half - 256, o.x + half + 256, o.z + half + 256)
+            let t1 = std.perf.now_ns()
+            let n = o.size / 32
+            let kind = match o.view_as {
+                "relief" => vein.render.View.Relief
+                "biome" => vein.render.View.Biome
+                _ => vein.render.View.Field { name: o.view_as.clone() }
+            }
+            let wide = 32 * o.step
+            let pic = vein.render.map(land, kind, (o.x - half).div_floor(wide), (o.z - half).div_floor(wide), n, n, o.step)?
+            save(o.out, pic, t0, t1)?
+        }
+        "slice" => {
+            let half = o.size.to_i64() * o.step / 2
+            let t0 = std.perf.now_ns()
+            let low = w.floor
+            let high = w.ceiling
+            let land = vein.Land { world: move w, atlases: [] }
+            vein.engine.reach(mut land, o.x - half - 4096, o.z - 4096, o.x + half + 4096, o.z + 4096)
+            let t1 = std.perf.now_ns()
+            let pic = vein.render.slice(land, (o.x - half).div_floor(32 * o.step), o.size / 32, o.z, o.step, low, high)?
+            save(o.out, pic, t0, t1)?
+        }
+        "knobs" => for k in w.catalog.knobs {
+            std.sys.Stdio.write_out("${k.name} = ${k.default}  (${k.min} to ${k.max})  ${k.help}\n")?
+        }
+        _ => std.sys.Stdio.write_out(HELP)?
+    }
+}
+
+priv fn save(path: str, pic: image.Image, t0: u64, t1: u64) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let t2 = std.perf.now_ns()
+    if (try std.path.parent(path)).ok() is .Some(dir) { std.sys.Fs.make_dir_all(dir)? }
+    std.sys.Fs.write(path, image.png_encode(pic)?)?
+    std.sys.Stdio.write_out("$path: realms ${(t1 - t0) / 1000000} ms, picture ${(t2 - t1) / 1000000} ms\n")?
+}

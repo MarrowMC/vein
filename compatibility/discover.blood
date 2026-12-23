@@ -1,0 +1,4 @@
+namespace vein.compatibility
+
+/// Finds other mods' worldgen, reads TOML packs, reports clashes. Not written yet.
+pub const READY: bool = false

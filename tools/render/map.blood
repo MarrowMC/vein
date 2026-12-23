@@ -1,0 +1,78 @@
+namespace vein.render
+
+/// What a map shows. `Relief` is the land as it looks from above; `Field` is any grid of a column or atlas by name.
+pub enum View { Relief, Biome, Field { name: str } }
+
+/// A top-down picture of `nx` x `nz` squares, one pixel for every `step` blocks.
+pub fn map(l: vein.Land, view_as: View, cx: i64, cz: i64, nx: u64, nz: u64, step: i64) -> image.Image
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let made = vein.engine.columns(l, cx, cz, nx, nz, step)?
+    let range = range_of(made, view_as)
+    let wide = nx * 32
+    let out = std.Vec.filled<u8>(wide * nz * 32 * 4, 255)
+    std.tasks.par_for_chunks_mut(mut out, wide * 32 * 4) { row, mut px =>
+        for i in 0..nx { paint(l, made[row * nx + i], view_as, range, mut px, i * 32, wide) }
+    }
+    image.Image { w: wide.to_u32(), h: (nz * 32).to_u32(), pixels: move out }
+}
+
+priv fn paint(l: vein.Land, c: vein.Column, view_as: View, range: vein.Span, mut px: [u8], left: u64, wide: u64) {
+    for z in 0..32 {
+        for x in 0..32 {
+            let at = c.at(x, z)
+            let color = match view_as {
+                .Relief => relief(l.world, c, at)
+                .Biome => l.world.catalog.biomes[c.biome[at].to_u64()].color
+                .Field { name } => ramp((value(c, name, at) - range.lo) / (range.hi - range.lo).max(0.0001))
+            }
+            put(mut px, (z * wide + left + x) * 4, color)
+        }
+    }
+}
+
+/// Ground colours lit from the north-west, with water that darkens as it deepens.
+priv fn relief(w: vein.World, c: vein.Column, at: u64) -> u32 {
+    let run = 2.0 * c.step.to_f32()
+    let dx = (c.height[at + 1] - c.height[at - 1]) / run
+    let dz = (c.height[at + vein.COLUMN_SIDE] - c.height[at - vein.COLUMN_SIDE]) / run
+    let light = ((1.0 + dx * 0.9 + dz * 0.9) / (1.0 + dx * dx + dz * dz).sqrt()).max(0.15).min(1.6)
+    if c.water[at] > c.height[at] {
+        let deep = ((c.water[at] - c.height[at]) / 400.0).min(1.0)
+        return shade(blend(0x3f86c8, 0x0c2147, deep.sqrt()), 0.85 + light * 0.15)
+    }
+    let ground = w.catalog.biomes[c.biome[at].to_u64()].color
+    let stone = w.catalog.materials[c.bedrock[at].to_u64()].color
+    shade(blend(ground, stone, ((c.slope[at] - 0.7) * 1.6).max(0.0).min(1.0)), light)
+}
+
+/// A named grid of a column; unknown names read as 0.
+pub fn value(c: vein.Column, name: str, at: u64) -> f32 {
+    match name {
+        "height" => c.height[at]
+        "water" => c.water[at].max(-1.0)
+        "temperature" => c.temperature[at]
+        "rain" => c.rain[at]
+        "hardness" => c.hardness[at]
+        "sediment" => c.sediment[at]
+        "soil" => c.soil[at]
+        "fertility" => c.fertility[at]
+        "slope" => c.slope[at].min(3.0)
+        _ => if c.extra.find(name) is .Some(g) { g[at] } else { 0.0 }
+    }
+}
+
+priv fn range_of(made: [vein.Column], view_as: View) -> vein.Span {
+    let .Field { name } = view_as else { return vein.Span { lo: 0.0, hi: 1.0 } }
+    let lo: f32 = 1000000000.0
+    let hi: f32 = -1000000000.0
+    for c in made {
+        for z in 0..32 {
+            for x in 0..32 {
+                let v = value(c, name, c.at(x, z))
+                lo = lo.min(v)
+                hi = hi.max(v)
+            }
+        }
+    }
+    vein.Span { lo, hi }
+}

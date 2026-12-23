@@ -1,0 +1,4 @@
+namespace vein.marrow
+
+/// The Marrow adapter and the /vein commands. Not written yet.
+pub const READY: bool = false

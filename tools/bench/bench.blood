@@ -1,0 +1,4 @@
+namespace vein.bench
+
+/// Speed and same-world checks over the whole pipeline. Not written yet.
+pub const READY: bool = false

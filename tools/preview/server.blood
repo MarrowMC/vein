@@ -1,0 +1,4 @@
+namespace vein.preview
+
+/// The local preview server. Not written yet.
+pub const READY: bool = false

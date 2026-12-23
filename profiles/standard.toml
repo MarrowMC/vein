@@ -1,0 +1,5 @@
+# The world Vein makes when nobody asks for anything else. Every setting is optional: `vein knobs` lists them all.
+
+[terrain]
+peak_height = 1800
+ocean_depth = 1200

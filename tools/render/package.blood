@@ -1,0 +1,8 @@
+Package {
+    name: "vein.render"
+    deps: [
+        Dep { name: "vein" }
+        Dep { name: "vein.engine" }
+        Dep { name: "image", source: .Blood }
+    ]
+}

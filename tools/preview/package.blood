@@ -1,0 +1,1 @@
+Package { name: "vein.preview", deps: [Dep { name: "vein" }, Dep { name: "vein.engine" }, Dep { name: "vein.render" }, Dep { name: "vein.standard" }, Dep { name: "vein.worlds" }] }

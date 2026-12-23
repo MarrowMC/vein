@@ -18,8 +18,12 @@ Read `docs/architecture.md` first. Load the `blood` skill before writing Blood.
 
     . tools/env.sh
     blood test NAME      while working
-    blood check          before you finish
-    blood lint           before you finish
+    tools/run.sh map view=relief size=512 step=16 out=out/a.png     a picture from above
+    tools/run.sh slice size=1024 step=4 out=out/b.png               a cut through the world
+    tools/run.sh knobs                                              every setting
+    tools/gate.sh        before you finish: check, lint, tests, build, same world on 1 thread and many
+
+Look at the pictures you make. A stage that passes its tests and looks dull is not finished.
 
 Use `blood`, never `blood.exe`: the wrapper queues builds so the PC stays usable.
 Each worktree has its own `.blood` store.
