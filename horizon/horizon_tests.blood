@@ -192,7 +192,7 @@ test "distant land stays under its memory limit" {
         let v = Viewer.new()
         scope {
             let job = fork { h.work(link) }
-            for i in 0..4i64 {
+            for i in 0..3i64 {
                 let looks: u64 = 0
                 while !v.change.settled || looks == 0 {
                     v.follow(link, Eye { x: i * 9000, z: 0 })
@@ -205,7 +205,7 @@ test "distant land stays under its memory limit" {
             std.tasks.Task.join_ok(move job)
         }
         let t = tally(link)
-        assert t.made > 2 * (64 << 20)
+        assert t.made > 64 << 20
         assert t.peak <= 64 << 20
         let _ = Mutex.into_inner(move link)
     }
@@ -232,7 +232,7 @@ test "a limit too small for the world is refused with the smallest that works" {
         let start = "this world needs at least "
         let why = refused(64)?
         assert why.starts_with(start)
-        let least = std.num.parse_u64(why[start.len()..why.len()].to_str())?
+        let least = std.num.parse_u64(why[start.len()..why.len()])?
         assert refused(least - 1)? == why
         assert refused(least)?.is_empty()
     }

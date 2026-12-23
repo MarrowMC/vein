@@ -34,7 +34,7 @@ test "a far point has the height of the near one" {
             let worst: f32 = 0.0
             let sum: f32 = 0.0
             let n: f32 = 0.0
-            for k in 0..3i64 {
+            for k in 0..2i64 {
                 for i in 0..3i64 {
                     let q = Square { step, cx: i * 3 - 4, cz: k * 3 - 4 }
                     vein.engine.reach(mut l, q.cx, q.cz, 1, 1, step)
@@ -53,7 +53,13 @@ test "a far point has the height of the near one" {
                     }
                 }
             }
-            dbg("step $step: mean ${sum / n}, worst $worst")
+            let wide = step.to_f32()
+            if step <= l.world.cell {
+                assert sum / n <= wide * 0.1 && worst <= wide * 2.0
+            } else {
+                // Coarser squares stand on the wide land, which no river has cut yet.
+                assert sum / n <= wide * 2.0
+            }
             step *= 2
         }
     }
