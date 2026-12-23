@@ -58,11 +58,13 @@ priv fn sink_middle(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } 
     a.height = move height
 }
 
-/// The lowest land within a few blocks of a coarse grid, which a near atlas knows for every point on its border.
+/// The lowest land within a few blocks of a coarse grid, which a near atlas knows for every point on its border. The
+/// blocks divide a realm evenly, so neighbours share them.
 priv struct Floors { side: u64, cells: u64, low: Vec<f32> }
 
 priv fn valley_floors(a: vein.Atlas, realm: i64) -> Floors {
     let cells = std.num.max(realm / 64 / a.cell, 1).to_u64()
+    while realm.to_u64() % (cells * a.cell.to_u64()) != 0 { cells -= 1 }
     let side = a.side / cells
     let least = std.Vec.filled<f32>(side * side, 100000.0)
     for k in 0..side * cells {
