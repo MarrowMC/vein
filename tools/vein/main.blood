@@ -12,6 +12,7 @@ vein horizon [x=0 z=0] [up=2] [look=0] [distance=65536]     works out distant la
 vein knobs                                                  every setting, with its range
 Common: seed=1 profile=profiles/standard.toml out=out/vein.png, and any knob, such as terrain.peak_height=3000.
 mod=PATH adds the biomes of a Minecraft mod, a jar or its folder; guide=PATH says where they belong. Both may be given again.
+only=BIOME makes the whole world that biome, to look at its ground.
 Views: relief, biome, rock, plate, height, depth, slope, temperature, rain, wind, land, stress, uplift, hardness, sediment,
 flow, soil, fertility, or a layer a mod added.
 size is in pixels, step is blocks per pixel, a power of 2 up to 4096. Above 64 the picture comes from the far atlas.
@@ -26,7 +27,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         for path in o.guides { guide.add(std.sys.Fs.read_text(path)?)? }
         let added = vein.compatibility.read_mods(mut pack, guide)
         for n in pack.notes { std.sys.Stdio.eprintln("${n.what}: ${n.why}") }
-        provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(move added) } { run(o)? }
+        provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(move added), Only(o.only.clone()) } { run(o)? }
         0
     } catch {
         OverBudget { name } => complain("over budget: $name")
