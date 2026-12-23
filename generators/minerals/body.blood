@@ -75,7 +75,7 @@ pub fn Body.draw(b: Body, host: u16, ore: u16, c: vein.Column, mut cube: vein.Cu
     for y in std.num.max(b.y - b.reach[1] - cube.y, 0)..=std.num.min(b.y + b.reach[1] - cube.y, 31) {
         let dy = (cube.y + y - b.y).to_f32()
         let lift = if b.wave > 0.0 { wave(dy * 0.13 + b.phase) * b.wave } else { 0.0 }
-        for n in first / 8..=end / 8 { b.solve(1.0 / steep, dy, lift, sway, cube, n * 8, mut rows) }
+        for n in 0..=(end - first) / 8 { b.solve(1.0 / steep, dy, lift, sway, cube, std.num.min(first + n * 8, 24), mut rows) }
         let buried = all(b.cover + (cube.y + y).to_f32())
         for z in first..=end {
             if rows.square[z] <= 0.0 { continue }
