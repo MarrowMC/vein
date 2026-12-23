@@ -1,0 +1,60 @@
+namespace vein.terrain
+
+/// The noise one row of land is built from, one value for each point.
+pub struct Fields {
+    pub valley: Vec<f32>
+    pub crest: Vec<f32>
+    pub spur: Vec<f32>
+    pub rib: Vec<f32>
+    pub tall: Vec<f32>
+    pub hill: Vec<f32>
+    pub hilly: Vec<f32>
+    pub step: Vec<f32>
+    pub broad: Vec<f32>
+    pub canyon: Vec<f32>
+    pub side: Vec<f32>
+    pub dry: Vec<f32>
+    pub odd: Vec<f32>
+    pub abyss: Vec<f32>
+}
+
+/// Where a row lies.
+@derive(Copy) pub struct Line { pub x: i64, pub z: i64, pub step: i64, pub wide: u64 }
+
+pub fn Line.flat(l: Line, n: vein.Noise) -> Vec<f32> {
+    let out = std.Vec.filled<f32>(l.wide, 0.0)
+    n.fill2(mut out, l.wide, l.x, l.z, l.step)
+    out
+}
+
+priv fn Line.bent(l: Line, n: vein.Noise, dx: [f32], dz: [f32]) -> Vec<f32> {
+    let out = std.Vec.filled<f32>(l.wide, 0.0)
+    n.bend2(mut out, l.wide, dx, dz, l.x, l.z, l.step)
+    out
+}
+
+pub fn Fields.row(w: vein.World, p: Plan, l: Line) -> Fields {
+    let s = p.scale
+    let dx = l.flat(vein.Noise { stream: w.stream("terrain.bend_x"), period: 9000.0 * s, octaves: 5, gain: 0.45 })
+    let dz = l.flat(vein.Noise { stream: w.stream("terrain.bend_z"), period: 9000.0 * s, octaves: 5, gain: 0.45 })
+    for i in 0..l.wide {
+        dx[i] *= 4200.0 * s
+        dz[i] *= 4200.0 * s
+    }
+    Fields {
+        valley: l.bent(vein.Noise { stream: w.stream("terrain.valleys"), period: 15000.0 * s, octaves: 3, gain: 0.3 }, dx, dz)
+        crest: l.bent(vein.Noise { stream: w.stream("terrain.crests"), period: 4800.0 * s }, dx, dz)
+        spur: l.bent(vein.Noise { stream: w.stream("terrain.spurs"), period: 2200.0 * s }, dx, dz)
+        rib: l.bent(vein.Noise { stream: w.stream("terrain.ribs"), period: 1050.0 * s }, dx, dz)
+        tall: l.flat(vein.Noise { stream: w.stream("terrain.tallness"), period: 26000.0 * s, octaves: 2 })
+        hill: l.flat(vein.Noise { stream: w.stream("terrain.hills"), period: 3600.0, octaves: 5, gain: 0.42 })
+        hilly: l.flat(vein.Noise { stream: w.stream("terrain.hilly"), period: 38000.0, octaves: 3 })
+        step: l.bent(vein.Noise { stream: w.stream("terrain.steps"), period: 52000.0 * s, octaves: 7, gain: 0.45 }, dx, dz)
+        broad: l.flat(vein.Noise { stream: w.stream("terrain.broad"), period: 44000.0, octaves: 3 })
+        canyon: l.bent(vein.Noise { stream: w.stream("terrain.canyons"), period: 19000.0 * s, octaves: 5, gain: 0.42 }, dx, dz)
+        side: l.bent(vein.Noise { stream: w.stream("terrain.side_canyons"), period: 6200.0 * s, octaves: 4, gain: 0.42 }, dx, dz)
+        dry: l.flat(vein.Noise { stream: w.stream("terrain.dry"), period: 110000.0, octaves: 4, gain: 0.4 })
+        odd: l.flat(vein.Noise { stream: w.stream("terrain.odd"), period: 90000.0, octaves: 4, gain: 0.4 })
+        abyss: l.bent(vein.Noise { stream: w.stream("terrain.abyss"), period: 7000.0, octaves: 5 }, dx, dz)
+    }
+}

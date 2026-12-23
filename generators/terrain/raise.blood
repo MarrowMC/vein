@@ -1,63 +1,82 @@
 namespace vein.terrain
 
-/// Height in blocks from land, plates and the border of realms, which stands a little higher so that rivers rise there.
-priv fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
-    let peak = w.knob("terrain.peak_height")
-    let deep = w.knob("terrain.ocean_depth")
-    let plateaus = w.knob("terrain.plateaus")
-    let bend = vein.Noise { stream: w.stream("terrain.bend"), period: 9000.0, octaves: 4 }
-    let ridges = vein.Noise { stream: w.stream("terrain.ridges"), period: 7600.0, octaves: 8, shape: .Ridged }
-    let hills = vein.Noise { stream: w.stream("terrain.hills"), period: 5200.0, octaves: 7 }
-    let steps = vein.Noise { stream: w.stream("terrain.steps"), period: 52000.0, octaves: 7 }
-    let height = std.mem.take(mut a.height)
-    std.tasks.par_for_chunks_mut(mut height, a.side) { k, mut row =>
-        let n = a.side
-        let dx = std.Vec.filled<f32>(n, 0.0)
-        let dz = std.Vec.filled<f32>(n, 0.0)
-        let hill = std.Vec.filled<f32>(n, 0.0)
-        let step = std.Vec.filled<f32>(n, 0.0)
-        bend.fill2(mut dx, n, a.x0, a.z(k), a.cell)
-        bend.fill2(mut dz, n, a.x0 + 500000, a.z(k) - 500000, a.cell)
-        for i in 0..n {
-            dx[i] *= 2600.0
-            dz[i] *= 2600.0
-        }
-        ridges.bend2(mut row, n, dx, dz, a.x0, a.z(k), a.cell)
-        hills.fill2(mut hill, n, a.x0, a.z(k), a.cell)
-        steps.fill2(mut step, n, a.x0, a.z(k), a.cell)
-        for i in 0..n {
-            let at = k * n + i
-            let land = a.land[at]
-            row[i] = if land > 0.0 {
-                let rise = (land * 3.0).min(1.0)
-                let shield = ease(0.0, 9000.0, 9000.0 - a.edge[at].abs())
-                let roll = (hill[i] * 0.8 + 0.4).max(0.0)
-                let low = 6.0 + land * 90.0 + rise * (roll * roll * 150.0 + shield * 45.0)
-                let bench = terrace(step[i] * 2.4 - 0.75 + plateaus * 0.4, 0.3) * 520.0 * rise
-                let belt = a.stress[at].max(0.0)
-                let crest = (row[i] * 1.05).max(0.0)
-                let range = belt * (0.12 + crest * crest) * peak * ease(0.0, 0.35, land)
-                let rift = (0.0 - a.stress[at]).max(0.0) * 260.0 * rise
-                (low + bench + range - rift).max(1.0 - rift * 0.6)
-            } else {
-                0.0 - deep * sea_floor(0.0 - land) + (hill[i] * 60.0 + a.stress[at] * 380.0) * ease(0.1, 0.6, 0.0 - land)
+/// The shape of a point: its height, how tall the rock towers on it stand, and how strongly its slopes break into bands.
+@derive(Copy) pub struct Ground { pub height: f32, pub towers: f32, pub bands: f32 }
+
+/// What earlier stages say about a point.
+@derive(Copy) pub struct Place { pub land: f32, pub push: f32, pub uplift: f32, pub age: f32, pub vent: f32, pub edge: f32 }
+
+/// Height in blocks from land, plates and volcanoes, then spurs and gullies down every slope.
+pub fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
+    let p = Plan.read(w)
+    let side = a.side
+    let n = side * side
+    let ages = layer_of(a, "tectonics.age")
+    let vents = layer_of(a, "tectonics.volcano")
+    let titans = find_titans(w, p, a)
+    let all = std.Vec.filled<Ground>(n, Ground { height: 0.0, towers: 0.0, bands: 0.0 })
+    std.tasks.par_for_chunks_mut(mut all, side) { k, mut row =>
+        let f = Fields.row(w, p, Line { x: a.x0, z: a.z(k), step: a.cell, wide: side })
+        for i in 0..side {
+            let at = k * side + i
+            let here = Place {
+                land: a.land[at]
+                push: a.stress[at]
+                uplift: a.uplift[at]
+                age: ages[at]
+                vent: vents[at]
+                edge: a.edge[at]
             }
+            row[i] = shape(p, here, f, i)
         }
+        raise_titans(p, titans, a, mut row, k)
+    }
+    let base = std.Vec.filled<f32>(n, 0.0)
+    let towers = std.Vec.filled<f32>(n, 0.0)
+    let bands = std.Vec.filled<f32>(n, 0.0)
+    for i in 0..n {
+        base[i] = all[i].height
+        towers[i] = all[i].towers
+        bands[i] = all[i].bands
+    }
+    let cuts = gullies(w, p, a.cell * 2, 2048)
+    let height = std.mem.take(mut a.height)
+    std.tasks.par_for_chunks_mut(mut height, side) { k, mut row =>
+        let gx = std.Vec.filled<f32>(side, 0.0)
+        let gz = std.Vec.filled<f32>(side, 0.0)
+        for i in 0..side { row[i] = base[k * side + i] }
+        lean(base, side, k, a.cell, mut gx, mut gz)
+        for g in cuts { cut_row(g, mut row, mut gx, mut gz, a.x0, a.z(k), a.cell) }
+        for v in mut row { v = keep_inside(p, v) }
     }
     a.height = move height
+    a.extra.put("terrain.towers", move towers)
+    a.extra.put("terrain.bands", move bands)
 }
 
-/// A shelf, a steep slope and a flat abyss, 0 to 1 for sea 0 to 1 from the coast.
-priv fn sea_floor(d: f32) -> f32 { d * 0.12 + ease(0.28, 0.8, d) * 0.88 }
-
-/// Flat benches with steep risers, `size` apart, from 0 up.
-priv fn terrace(v: f32, size: f32) -> f32 {
-    let at = v.max(0.0) / size
-    let whole = at.floor()
-    whole * size + ease(0.62, 1.0, at - whole) * size
+/// How steeply row `k` of a grid climbs along x and z.
+pub fn lean(grid: [f32], side: u64, k: u64, step: i64, mut gx: [f32], mut gz: [f32]) {
+    let up = if k > 0 { k - 1 } else { 0 }
+    let down = std.num.min(k + 1, grid.len() / side - 1)
+    let run_z = 1.0 / ((down - up).to_f32() * step.to_f32())
+    for i in 0..side {
+        let l = if i > 0 { i - 1 } else { 0 }
+        let r = std.num.min(i + 1, side - 1)
+        gx[i] = (grid[k * side + r] - grid[k * side + l]) / ((r - l).to_f32() * step.to_f32())
+        gz[i] = (grid[down * side + i] - grid[up * side + i]) * run_z
+    }
 }
 
-priv fn ease(from: f32, to: f32, v: f32) -> f32 {
-    let t = ((v - from) / (to - from)).max(0.0).min(1.0)
-    t * t * (3.0 - 2.0 * t)
+/// Bends the last tenth under the ceiling and over the floor, so no summit is cut flat.
+priv fn keep_inside(p: Plan, h: f32) -> f32 {
+    let top = p.ceiling - 24.0
+    let soft = top * 0.12
+    let low = p.floor + 24.0
+    if h > top - soft { return top - soft * soft / (h - top + 2.0 * soft) }
+    h.max(low)
+}
+
+priv fn layer_of(a: vein.Atlas, name: str) -> Vec<f32> {
+    if a.extra.find(name) is .Some(g) { return g.slice(0, g.len()) }
+    std.Vec.filled<f32>(a.side * a.side, 0.0)
 }

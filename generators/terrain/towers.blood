@@ -1,0 +1,60 @@
+namespace vein.terrain
+
+const GAP: i64 = 150
+
+/// Free-standing rock: pillars where `tall` is above 0, rounder karst hills where it is below. `tall` is in blocks.
+pub fn raise_towers(w: vein.World, mut c: vein.Column, tall: [f32]) {
+    let sharp = (2.0 - c.step.to_f32() / 32.0).max(0.0).min(1.0)
+    let side = vein.COLUMN_SIDE
+    let top = [0.0f32; 1600]
+    if sharp > 0.0 {
+        let s = w.stream("terrain.towers")
+        let edge = [0.0f32; 1600]
+        let rough = vein.Noise { stream: w.stream("terrain.tower_shape"), period: 90.0, octaves: 4, gain: 0.55 }
+        rough.fill2(mut edge, side, c.x0, c.z0, c.step)
+        let wide = side.to_i64() * c.step
+        for k in (c.z0 - GAP).div_floor(GAP)..=(c.z0 + wide + GAP).div_floor(GAP) {
+            for i in (c.x0 - GAP).div_floor(GAP)..=(c.x0 + wide + GAP).div_floor(GAP) {
+                let bits = s.at2(i, k)
+                if (bits & 7) < 6 {
+                    let more = vein.mix(bits)
+                    let third = vein.mix(more)
+                    let size = vein.unit(third)
+                    let x = i * GAP + (vein.unit(bits) * GAP.to_f32()).to_i64()
+                    let z = k * GAP + (vein.unit(more) * GAP.to_f32()).to_i64()
+                    raise_tower(c, tall, edge, mut top, x, z, 17.0 + 42.0 * size * size, vein.between(vein.mix(third), 0.35, 1.0))
+                }
+            }
+        }
+    }
+    for i in 0..top.len() { c.height[i] += mix(tall[i].abs() * 0.13, top[i], sharp) }
+}
+
+/// A wall around a nearly flat top, or a dome, standing in a skirt of its own rubble.
+priv fn raise_tower(c: vein.Column, tall: [f32], edge: [f32], mut top: [f32], x: i64, z: i64, radius: f32, share: f32) {
+    let side = vein.COLUMN_SIDE
+    let far = (radius * 2.3).to_i64()
+    if x + far < c.x0 || z + far < c.z0 { return }
+    let i0 = std.num.max((x - far - c.x0).div_floor(c.step), 0).to_u64()
+    let k0 = std.num.max((z - far - c.z0).div_floor(c.step), 0).to_u64()
+    let i1 = std.num.min(((x + far - c.x0) / c.step + 1).to_u64(), side)
+    let k1 = std.num.min(((z + far - c.z0) / c.step + 1).to_u64(), side)
+    for k in k0..k1 {
+        let dz = (c.z0 + k.to_i64() * c.step - z).to_f32()
+        for i in i0..i1 {
+            let at = k * side + i
+            let t = tall[at]
+            if t.abs() > 2.0 {
+                let dx = (c.x0 + i.to_i64() * c.step - x).to_f32()
+                let d = (dx * dx + dz * dz).sqrt() / radius + edge[at] * 0.5
+                let rubble = 0.17 * unit((2.0 - d) / 1.1) * unit((2.0 - d) / 1.1)
+                let shaft = if t > 0.0 {
+                    ease(1.06, 0.82, d) * (1.0 - 0.09 * unit(d)) + 0.05 * edge[at]
+                } else {
+                    (1.0 - d * d * 0.75).max(0.0).sqrt() * ease(1.08, 0.9, d)
+                }
+                top[at] = top[at].max(t.abs() * share * shaft.max(rubble))
+            }
+        }
+    }
+}

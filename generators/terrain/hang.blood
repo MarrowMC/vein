@@ -1,0 +1,91 @@
+namespace vein.terrain
+
+const REACH: f32 = 96.0
+const HEAD: u64 = 48
+
+/// Marks how far, in density, rock may bulge or be undercut. It grows with the slope and is 0 on every crest and in every
+/// hollow, so the ground always climbs on past each bulge and nothing is left floating.
+pub fn mark_hang(w: vein.World, mut c: vein.Column) {
+    let much = w.knob("terrain.overhangs") * unit(2.0 - c.step.to_f32() / 2.0)
+    let side = vein.COLUMN_SIDE
+    let hang = std.Vec.filled<f32>(vein.COLUMN_AREA, 0.0)
+    let most: f32 = 0.0
+    if much > 0.0 {
+        let steep = [0.0f32; 1600]
+        let inv = 0.5 / c.step.to_f32()
+        for k in 1..side - 1 {
+            for i in 1..side - 1 {
+                let at = k * side + i
+                let dx = (c.height[at + 1] - c.height[at - 1]) * inv
+                let dz = (c.height[at + side] - c.height[at - side]) * inv
+                steep[at] = (dx * dx + dz * dz).sqrt()
+            }
+        }
+        for k in 2..side - 2 {
+            for i in 2..side - 2 {
+                let at = k * side + i
+                let s = steep[at].min(steep[at - 1]).min(steep[at + 1]).min(steep[at - side]).min(steep[at + side])
+                hang[at] = (8.0 * s * much * ease(0.8, 1.7, s)).min(REACH)
+                most = most.max(hang[at])
+            }
+        }
+    }
+    c.above = c.above.max(most)
+    c.below = c.below.max(most)
+    c.extra.put("terrain.hang", move hang)
+}
+
+/// Bulges, hollows and beds of harder rock in every steep face. Nothing is hollowed out under water.
+pub fn carve_faces(w: vein.World, c: vein.Column, mut cube: vein.Cube) {
+    let .Some(hang) = c.extra.find("terrain.hang") else { return }
+    if c.above <= 0.0 || !near_face(c, hang.view_of(), cube) { return }
+    let lumps = [0.0f32; 1872]
+    let s = vein.Noise { stream: w.stream("terrain.lumps"), period: 52.0, octaves: 2, gain: 0.4 }
+    s.fill3(mut lumps, 16, 9, cube.x, cube.y, cube.z, cube.step * 4)
+    let beds = [0.0f32; 64]
+    let b = vein.Noise { stream: w.stream("terrain.hard_beds"), period: 19.0, octaves: 2, gain: 0.6 }
+    b.fill2(mut beds, 64, cube.y - 8 * cube.step, 0, cube.step)
+    for z in 0..vein.CUBE_SIDE {
+        for x in 0..vein.CUBE_SIDE {
+            let at = c.at(x, z)
+            let a = hang[at]
+            if a > 0.0 {
+                let top = c.height[at]
+                let base = cube.y.to_f32() + 0.5
+                let run = cube.step.to_f32()
+                let y0 = ((top - a - base) / run).ceil().max(0.0).min(HEAD.to_f32()).to_u64()
+                let y1 = ((top + a - base) / run).ceil().max(0.0).min(HEAD.to_f32()).to_u64()
+                for y in y0..y1 {
+                    let level = base + y.to_f32() * run
+                    let push = a * (0.8 * lump(lumps, x, y, z) + 0.55 * beds[y + 8])
+                    let i = (y * vein.CUBE_SIDE + z) * vein.CUBE_SIDE + x
+                    cube.density[i] += if level < c.water[at] + 1.0 { push.max(0.0) } else { push }
+                }
+            }
+        }
+    }
+}
+
+priv fn near_face(c: vein.Column, hang: [f32], cube: vein.Cube) -> bool {
+    let low = cube.y.to_f32()
+    let high = low + (HEAD.to_i64() * cube.step).to_f32()
+    for z in 0..vein.CUBE_SIDE {
+        for x in 0..vein.CUBE_SIDE {
+            let at = c.at(x, z)
+            if hang[at] > 0.0 && c.height[at] + hang[at] > low && c.height[at] - hang[at] < high { return true }
+        }
+    }
+    false
+}
+
+/// A value between the points of a grid that holds every fourth block.
+@inline
+priv fn lump(g: [f32], x: u64, y: u64, z: u64) -> f32 {
+    let i = (y / 4 * 9 + z / 4) * 16 + x / 4
+    let tx = (x % 4).to_f32() * 0.25
+    let ty = (y % 4).to_f32() * 0.25
+    let tz = (z % 4).to_f32() * 0.25
+    let low = mix(mix(g[i], g[i + 1], tx), mix(g[i + 16], g[i + 17], tx), tz)
+    let high = mix(mix(g[i + 144], g[i + 145], tx), mix(g[i + 160], g[i + 161], tx), tz)
+    mix(low, high, ty)
+}

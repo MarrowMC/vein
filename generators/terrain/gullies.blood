@@ -1,0 +1,129 @@
+// Kernel: stripes of gullies and spurs that run downhill, eight points at a time.
+// Reference: generators/terrain/gullies_tests.blood#slow_cut
+// Test: generators/terrain/gullies_tests.blood#eight at a time matches one at a time
+namespace vein.terrain
+
+/// One size of gully. Every cell of a square lattice lays stripes along the slope from a point of its own; where cells
+/// meet, the stripes fork and join. Finer sizes follow the sides of coarser ones, so gullies branch.
+@derive(Copy) priv struct Gully { key: u32, cell: f64, wave: f32, strength: f32 }
+
+const STRIPES: f32 = 1.5
+const WIDEST: f32 = 2048.0
+const FINEST: f32 = 8.0
+
+/// The sizes that show on a grid of this step and did not yet show at step `done`. 0 means none were cut yet.
+pub fn gullies(w: vein.World, p: Plan, step: i64, done: i64) -> Vec<Gully> {
+    let s = w.stream("terrain.gullies")
+    let out: Vec<Gully> = []
+    let wave = WIDEST * p.scale
+    let n: u64 = 0
+    while wave >= FINEST {
+        let seen = shows(wave, step) - if done > 0 { shows(wave, done) } else { 0.0 }
+        if seen > 0.0 && p.rough > 0.0 {
+            out.push(Gully {
+                key: (s.fork(n).key >> 32).to_u32()
+                cell: (wave * STRIPES).to_f64()
+                wave
+                strength: 0.115 * p.rough * seen
+            })
+        }
+        wave *= 0.5
+        n += 1
+    }
+    out
+}
+
+priv fn shows(wave: f32, step: i64) -> f32 { ((wave / step.to_f32() - 2.0) / 2.0).max(0.0).min(1.0) }
+
+/// Cuts one row of points. `gx` and `gz` are its slope along x and z, and take on the slope of the new gullies.
+pub fn cut_row(g: Gully, mut row: [f32], mut gx: [f32], mut gz: [f32], x: i64, z: i64, step: i64) {
+    let bx = base_of(x, g.cell)
+    let bz = base_of(z, g.cell)
+    let stride = (step.to_f64() / g.cell).to_f32()
+    let ramp = std.simd.f32x8.load_slice([0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], 0) * f8(stride)
+    let cz = u8x((bz.cell & 0xffffffff).to_u32())
+    let nz = std.simd.u32x8.wrapping_add(cz, u8x(1))
+    let one = f8(1.0)
+    let pz = f8(bz.part)
+    let wz = fade8(pz)
+    let size = f8(g.strength * g.wave)
+    let turn = f8(6.2831853 / g.wave)
+    let i: u64 = 0
+    while i + 8 <= row.len() {
+        let sx = std.simd.f32x8.load_slice(gx, i)
+        let sz = std.simd.f32x8.load_slice(gz, i)
+        let steep = std.simd.f32x8.sqrt(sx * sx + sz * sz)
+        let tall = size * steep / (one + steep * f8(0.35))
+        if std.simd.f32x8.reduce_max(tall) > 0.02 {
+            let inv = one / (steep + f8(0.000001))
+            let tx = (f8(0.0) - sz) * inv
+            let tz = sx * inv
+            let px = ramp + f8(bx.part + i.to_f32() * stride)
+            let cell = floor8(px)
+            let fx = px - std.simd.i32x8.to_f32(cell)
+            let cx = lattice(cell, bx.cell)
+            let nx = std.simd.u32x8.wrapping_add(cx, u8x(1))
+            let wx = fade8(fx)
+            let a = stripe(hash8(cx, cz, g.key), fx, pz, tx, tz, (one - wx) * (one - wz))
+            let b = stripe(hash8(nx, cz, g.key), fx - one, pz, tx, tz, wx * (one - wz))
+            let c = stripe(hash8(cx, nz, g.key), fx, pz - one, tx, tz, (one - wx) * wz)
+            let d = stripe(hash8(nx, nz, g.key), fx - one, pz - one, tx, tz, wx * wz)
+            let up = a.up + b.up + c.up + d.up
+            let side = a.side + b.side + c.side + d.side
+            let even = one / (std.simd.f32x8.sqrt(up * up + side * side) + f8(0.2))
+            let crest = std.simd.f32x8.sqrt(std.simd.f32x8.max((one - up * even) * f8(0.5), f8(0.0016)))
+            let fall = f8(0.0) - tall * side * even * turn * f8(0.5) / crest
+            std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(row, i) + tall * (f8(1.273) - crest * f8(2.0)), mut row, i)
+            std.simd.f32x8.store_slice(sx + fall * tx, mut gx, i)
+            std.simd.f32x8.store_slice(sz + fall * tz, mut gz, i)
+        }
+        i += 8
+    }
+}
+
+/// How high the stripes of one cell stand at a point, and how fast they fall to the side.
+@derive(Copy) priv struct Stripe { up: simd<f32, 8>, side: simd<f32, 8> }
+
+priv fn stripe(h: simd<u32, 8>, dx: simd<f32, 8>, dz: simd<f32, 8>, tx: simd<f32, 8>, tz: simd<f32, 8>, w: simd<f32, 8>) -> Stripe {
+    let jx = std.simd.u32x8.to_f32(h & u8x(0xffff)) * f8(0.0000091552734375) - f8(0.3)
+    let jz = std.simd.u32x8.to_f32(h >> u8x(16)) * f8(0.0000091552734375) - f8(0.3)
+    let phase = ((dx - jx) * tx + (dz - jz) * tz) * f8(STRIPES)
+    let r = phase - std.simd.i32x8.to_f32(floor8(phase + f8(0.5)))
+    let a = std.simd.f32x8.abs(r) * f8(2.0)
+    let up = f8(1.0) - a * a * (f8(6.0) - a * f8(4.0))
+    let side = r * f8(7.64) * (f8(1.0) - a)
+    Stripe { up: up * w, side: side * w }
+}
+
+@derive(Copy) priv struct Base { cell: i64, part: f32 }
+
+priv fn base_of(x: i64, period: f64) -> Base {
+    let at = x.to_f64() / period
+    let cell = at.floor()
+    Base { cell: cell.to_i64(), part: (at - cell).to_f32() }
+}
+
+priv fn f8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+priv fn u8x(x: u32) -> simd<u32, 8> { std.simd.u32x8.splat(x) }
+
+priv fn floor8(v: simd<f32, 8>) -> simd<i32, 8> {
+    let t = std.simd.f32x8.to_i32(v)
+    let above = std.simd.i32x8.to_f32(t) > v
+    std.simd.i32x8.select(above, std.simd.i32x8.wrapping_sub(t, std.simd.i32x8.splat(1)), t)
+}
+
+@overflow(wrap)
+priv fn lattice(cell: simd<i32, 8>, base: i64) -> simd<u32, 8> {
+    let shifted = std.simd.i32x8.to_f32(std.simd.i32x8.wrapping_add(cell, std.simd.i32x8.splat(4194304)))
+    std.simd.f32x8.to_u32(shifted) - u8x(4194304) + u8x((base & 0xffffffff).to_u32())
+}
+
+@overflow(wrap)
+priv fn hash8(x: simd<u32, 8>, z: simd<u32, 8>, key: u32) -> simd<u32, 8> {
+    let h = (x * u8x(0x9e3779b1)) ^ (z * u8x(0x85ebca77)) ^ u8x(key)
+    h = (h ^ (h >> u8x(15))) * u8x(0x2c1b3c6d)
+    h = (h ^ (h >> u8x(12))) * u8x(0x297a2d39)
+    h ^ (h >> u8x(15))
+}
+
+priv fn fade8(t: simd<f32, 8>) -> simd<f32, 8> { t * t * t * (t * (t * f8(6.0) - f8(15.0)) + f8(10.0)) }

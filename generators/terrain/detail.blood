@@ -1,0 +1,54 @@
+namespace vein.terrain
+
+/// Everything too small for the atlas: finer gullies, rock bands and free-standing towers.
+pub fn detail(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
+    let p = Plan.read(w)
+    let side = vein.COLUMN_SIDE
+    let gx = [0.0f32; 1600]
+    let gz = [0.0f32; 1600]
+    for k in 0..side { lean(c.height, side, k, c.step, mut gx[k * side..k * side + side], mut gz[k * side..k * side + side]) }
+    let steep = [0.0f32; 1600]
+    for i in 0..steep.len() { steep[i] = (gx[i] * gx[i] + gz[i] * gz[i]).sqrt() }
+    for g in gullies(w, p, c.step, a.cell) {
+        for k in 0..side {
+            let at = k * side
+            cut_row(g, mut c.height[at..at + side], mut gx[at..at + side], mut gz[at..at + side], c.x0, c.z0 + k.to_i64() * c.step, c.step)
+        }
+    }
+    let bands = spread(a, "terrain.bands", c)
+    band(w, p, mut c, bands, steep)
+    let tall = spread(a, "terrain.towers", c)
+    let most: f32 = 0.0
+    for t in tall { most = most.max(t.abs()) }
+    if most > 4.0 { raise_towers(w, mut c, tall) }
+    mark_hang(w, mut c)
+}
+
+priv fn spread(a: vein.Atlas, name: str, c: vein.Column) -> [f32; 1600] {
+    let out = [0.0f32; 1600]
+    if a.extra.find(name) is .Some(g) { a.refine(g.view_of(), mut out, vein.COLUMN_SIDE, c.x0, c.z0, c.step) }
+    out
+}
+
+const BEDS: f32 = 62.0
+
+/// Breaks steep ground into beds of rock: a sheer face where the bed is hard, a ledge of scree where it is soft.
+priv fn band(w: vein.World, p: Plan, mut c: vein.Column, bands: [f32], steep: [f32]) {
+    let sharp = unit(2.0 - c.step.to_f32() / 16.0) * p.cliffs.min(1.0)
+    if sharp <= 0.0 { return }
+    let s = w.stream("terrain.beds")
+    let sway = [0.0f32; 1600]
+    let tilt = vein.Noise { stream: w.stream("terrain.bed_tilt"), period: 1400.0, octaves: 6, gain: 0.42 }
+    tilt.fill2(mut sway, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    for i in 0..c.height.len() {
+        let much = sharp * bands[i] * ease(0.35, 0.95, steep[i])
+        if much > 0.0 {
+            let at = (c.height[i] + sway[i] * 70.0) / BEDS
+            let bed = at.floor()
+            let f = at - bed
+            let ledge = vein.between(s.at2(bed.to_i64(), 0), 0.3, 0.82)
+            let rest = if f < ledge { 0.22 * f / ledge } else { 0.22 + 0.78 * ease(ledge, ledge + (1.0 - ledge) * 0.55, f) }
+            c.height[i] += (rest - f) * BEDS * much
+        }
+    }
+}

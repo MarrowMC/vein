@@ -1,44 +1,41 @@
 namespace vein.tectonics
 
-/// Drifting plates: ranges where they collide, rifts where they part.
+/// Drifting plates: ranges where they collide, rifts where they part, volcanoes along both.
 pub layer Stage: vein.Tectonics needs { std.tasks.Tasks } {
     fn declare(mut c: vein.Catalog) {
         c.knob("tectonics.plate_size", 110000.0, 4000.0, 1000000.0, "Usual width of a plate in blocks. Ranges and rifts follow plate edges.")
-        c.knob("tectonics.belt_width", 16000.0, 500.0, 100000.0, "How far from a plate edge its mountains or rift reach, in blocks.")
+        c.knob("tectonics.belt_width", 20000.0, 500.0, 200000.0, "How far from a plate edge its mountains or rift reach, in blocks.")
+        c.knob("tectonics.force", 1.0, 0.0, 4.0, "How hard plates push together and pull apart.")
+        c.knob("tectonics.uplift", 520.0, 0.0, 10000.0, "How far a collision lifts the whole land around it, in blocks.")
+        c.knob("tectonics.volcanoes", 1.0, 0.0, 4.0, "How many volcanoes stand along plate edges and over hot spots.")
+        c.knob("tectonics.volcano_width", 11000.0, 500.0, 200000.0, "Usual width of a volcano at its foot, in blocks.")
     }
     fn far(w: vein.World, mut a: vein.Atlas) { drift(w, mut a) }
     fn atlas(w: vein.World, mut a: vein.Atlas) { drift(w, mut a) }
 }
 
+/// Everything about one point: its plate, the push on it, and how old and worn its mountains are.
+@derive(Copy) pub struct Spot { pub plate: u16, pub push: f32, pub age: f32, pub vent: f32 }
+
 priv fn drift(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
-    let size = w.knob("tectonics.plate_size")
-    let width = w.knob("tectonics.belt_width") / size
-    let s = w.stream("tectonics.plates")
-    let bend_x = vein.Noise { stream: w.stream("tectonics.bend_x"), period: size * 0.5, octaves: 7, gain: 0.55 }
-    let bend_z = vein.Noise { stream: w.stream("tectonics.bend_z"), period: size * 0.5, octaves: 7, gain: 0.55 }
-    let old = vein.Noise { stream: w.stream("tectonics.old_ranges"), period: size * 0.8, octaves: 4, shape: .Ridged }
-    let all = std.Vec.filled<Meeting>(a.side * a.side, Meeting { plate: 0, push: 0.0, near: 0.0 })
+    let m = Motion.new(w)
+    let vents = find_vents(w, m, a)
+    let lift = w.knob("tectonics.uplift")
+    let all = std.Vec.filled<Spot>(a.side * a.side, Spot { plate: 0, push: 0.0, age: 0.0, vent: 0.0 })
     std.tasks.par_for_chunks_mut(mut all, a.side) { k, mut row =>
-        let dx = std.Vec.filled<f32>(a.side, 0.0)
-        let dz = std.Vec.filled<f32>(a.side, 0.0)
-        let range = std.Vec.filled<f32>(a.side, 0.0)
-        bend_x.fill2(mut dx, a.side, a.x0, a.z(k), a.cell)
-        bend_z.fill2(mut dz, a.side, a.x0, a.z(k), a.cell)
-        for i in 0..a.side {
-            dx[i] *= size * 0.6
-            dz[i] *= size * 0.6
-        }
-        old.bend2(mut range, a.side, dx, dz, a.x0, a.z(k), a.cell)
-        let around = Around.new(s)
-        let v = a.z(k).to_f64()
-        for i in 0..a.side {
-            let m = around.meet(s, (a.x(i).to_f64() + dx[i].to_f64()) / size.to_f64(), (v + dz[i].to_f64()) / size.to_f64(), width)
-            let worn = ((range[i] - 0.76) * 3.0).max(0.0).min(0.5)
-            row[i] = Meeting { plate: m.plate, push: m.push + worn * (1.0 - m.near), near: m.near }
-        }
+        m.fill(mut row, a.x0, a.z(k), a.cell)
+        raise_vents(w, vents, mut row, a.x0, a.z(k), a.cell)
     }
+    let age = std.Vec.filled<f32>(all.len(), 0.0)
+    let volcano = std.Vec.filled<f32>(all.len(), 0.0)
     for i in 0..all.len() {
-        a.plate[i] = all[i].plate
-        a.stress[i] = all[i].push
+        let s = all[i]
+        a.plate[i] = s.plate
+        a.stress[i] = s.push
+        a.uplift[i] = lift * s.push.max(0.0).min(1.0) * (1.0 - s.age * 0.5)
+        age[i] = s.age
+        volcano[i] = s.vent
     }
+    a.extra.put("tectonics.age", move age)
+    a.extra.put("tectonics.volcano", move volcano)
 }

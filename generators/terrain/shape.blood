@@ -1,0 +1,121 @@
+namespace vein.terrain
+
+/// The land at one point before spurs and gullies cut it. Calm country is the ground everything else stands on.
+pub fn shape(p: Plan, g: Place, f: Fields, i: u64) -> Ground {
+    let out = if g.land > 0.0 { dry_land(p, g, f, i) } else { sea_floor(p, g, f, i) }
+    if g.vent > 0.0 { out.height = volcano(p, out.height, g.vent, f.tall[i], f.odd[i]) }
+    out
+}
+
+priv fn dry_land(p: Plan, g: Place, f: Fields, i: u64) -> Ground {
+    let inland = ease(0.0, 0.25, g.land)
+    let rift = ease(0.12, 0.5, -g.push) * inland
+    let belt = ease(0.10, 0.42, g.push)
+    let dry = ease(0.06, 0.2, f.dry[i]) * inland * (1.0 - belt) * (1.0 - ease(0.0, 0.2, rift)) * p.canyons.min(1.0)
+    let calm = (1.0 - belt) * (1.0 - dry)
+
+    let shield = ease(0.0, 9000.0, 9000.0 - g.edge)
+    let roll = (f.hill[i] + 0.3).max(0.0)
+    let h = 3.0 + g.land * 45.0 + shield * 40.0 * inland + f.hill[i] * 5.0 * inland
+    h += roll * roll * 320.0 * ease(0.02, 0.25, f.hilly[i]) * calm * inland * p.hills + g.uplift * inland
+    let bands: f32 = 0.0
+
+    // Plateaus in two tiers, each with a sheer rim.
+    let edge = 0.42 - 0.5 * p.plateaus
+    let open = inland * (1.0 - belt) * (1.0 - ease(0.0, 0.15, rift))
+    let first = ease(edge, edge + 0.014, f.step[i]) * open
+    let second = ease(edge + 0.13, edge + 0.144, f.step[i]) * open
+    h += first * (430.0 + 420.0 * f.broad[i]) + second * 380.0
+    bands = bands.max(ease(edge - 0.06, edge, f.step[i]) * open * 0.8)
+
+    // High dry country with canyons cut down almost to the sea.
+    if dry > 0.0 {
+        h += dry * p.canyons.max(1.0) * 900.0
+        let floor = 26.0 + 60.0 * g.land
+        let main = canyon_wall(f.canyon[i].abs() / 0.2)
+        let near = 1.0 - ease(0.2, 0.75, f.canyon[i].abs())
+        let side = mix(1.0, 0.12 + 0.88 * canyon_wall(f.side[i].abs() / 0.17), near)
+        h = floor + (h - floor) * mix(1.0, main.min(side), dry)
+        bands = bands.max(dry)
+    }
+
+    // Plates that part: raised shoulders, then a wall down to a flat floor.
+    if rift > 0.0 {
+        let floor = mix(-420.0, 90.0, unit(f.broad[i] * 1.6 + 0.5)) * p.rifts + f.hill[i] * 12.0
+        h += 620.0 * ease(0.05, 0.42, rift) * p.rifts.min(1.5)
+        h = mix(h, floor.min(h), ease(0.5, 0.64, rift))
+        bands = bands.max(ease(0.2, 0.5, rift) * 0.7)
+    }
+
+    let odd = calm * (1.0 - first) * (1.0 - ease(0.0, 0.1, rift))
+    let towers: f32 = 0.0
+    if f.odd[i] > 0.1 {
+        let much = ease(0.12, 0.2, f.odd[i]) * odd * ease(0.02, 0.2, inland)
+        towers = 330.0 * p.pillars * much
+        h = mix(h, 20.0 + f.hill[i] * 22.0 + g.land * 40.0, much * 0.85 * p.pillars.min(1.0))
+    } else if f.odd[i] < -0.1 {
+        let much = ease(0.12, 0.2, -f.odd[i]) * odd
+        towers = 210.0 * p.karst * much
+        h = mix(h, 3.0 + f.hill[i] * 14.0, much * 0.9 * p.karst.min(1.0))
+    }
+
+    if belt > 0.0 {
+        let arm = ease(-0.12, 0.1, f.broad[i]) * p.fjords.min(1.0)
+        let reach = mix(ease(0.0, 0.3, g.land), ease(-0.01, 0.05, g.land), arm)
+        let drowned = arm * (1.0 - ease(0.06, 0.4, g.land)) * belt
+        h = mix(h, -230.0 * p.fjords, drowned)
+        h += mountains(p, belt * reach, g.age, f, i) * (1.0 - g.vent.max(0.0) * 0.6)
+        bands = bands.max(belt * 0.3 * ease(0.0, 0.25, f.hilly[i]))
+    }
+    Ground { height: h, towers, bands }
+}
+
+/// Massifs with flat valley floors between them, walls that rise straight from the floor, high hanging bowls,
+/// and sharp ridges that meet in horns.
+pub fn mountains(p: Plan, belt: f32, age: f32, f: Fields, i: u64) -> f32 {
+    let off = f.valley[i].abs()
+    let foot: f32 = 0.035
+    let wall = ease(foot, foot + 0.075 + age * 0.12, off)
+    if wall <= 0.0 { return 0.0 }
+    let a = 1.0 - (f.crest[i].abs() * 2.1).min(1.0)
+    let b = 1.0 - (f.spur[i].abs() * 2.1).min(1.0)
+    let c = 1.0 - (f.rib[i].abs() * 2.1).min(1.0)
+    let ridge = a.pow(1.3) * (0.5 + b * (0.32 + 0.22 * c)) + b * b * 0.1
+    let high = ease(foot, 0.22, off)
+    let sheer = mix(0.2, 0.55, ease(0.0, 0.25, f.hilly[i]))
+    let tall = (0.78 + f.tall[i] * 0.9).max(0.35).min(1.1) * (1.0 - age * 0.55)
+    p.peak * tall * belt * (wall * sheer + high * ridge * (1.0 - sheer * 0.8))
+}
+
+/// From the river at 0 to the rim at 1: an inner gorge, a broad bench, then the great wall.
+priv fn canyon_wall(t: f32) -> f32 {
+    0.24 * ease(0.1, 0.24, t) + 0.1 * ease(0.24, 0.5, t) + 0.36 * ease(0.5, 0.66, t) + 0.05 * ease(0.66, 0.84, t) + 0.25 * ease(0.84, 1.0, t)
+}
+
+/// `t` is 1 in the middle and 0 at the foot. Some end in a small crater, some in a caldera kilometres wide.
+pub fn volcano(p: Plan, ground: f32, t: f32, tall: f32, odd: f32) -> f32 {
+    let rim = mix(0.62, 0.9, unit(odd * 1.4 + 0.5))
+    let top = p.peak * p.volcanoes * mix(0.38, 0.95, unit(tall * 1.5 + 0.5)) * mix(0.62, 1.0, (rim - 0.62) / 0.28)
+    let cone = top * (t / rim).min(1.0).pow(1.75)
+    if t < rim { return ground.max(ground * (1.0 - t) + cone) }
+    let wide = 1.0 - rim
+    let drop = ease(rim + wide * 0.04, rim + wide * 0.3, t)
+    let heart = ease(rim + wide * 0.72, 1.0, t) * wide * 0.5
+    ground.max(ground * (1.0 - t) + top * (1.0 - drop * (0.2 + wide * 0.8) + heart))
+}
+
+/// A shelf, a steep slope, a flat abyss, ridges where plates part and trenches where they meet.
+priv fn sea_floor(p: Plan, g: Place, f: Fields, i: u64) -> Ground {
+    let off = -g.land
+    let open = ease(0.3, 0.62, off)
+    let h = 3.0 - p.deep * (0.07 * unit(off / 0.3) + 0.8 * open) - 6.0 * unit(off * 40.0)
+    h += (f.abyss[i] * 170.0 + (f.abyss[i] - 0.3).max(0.0) * 900.0) * open * (p.deep / 1750.0).min(1.0)
+    h += p.deep * open * 0.34 * ease(0.1, 0.7, -g.push) * (1.0 - 0.4 * ease(0.8, 1.0, -g.push))
+    h -= p.deep * 0.42 * ease(0.22, 0.5, g.push) * ease(0.25, 0.5, off)
+    let coast = 1.0 - ease(0.02, 0.12, off)
+    let belt = ease(0.10, 0.42, g.push) * ease(-0.12, 0.1, f.broad[i]) * coast * p.fjords.min(1.0)
+    h = mix(h, -230.0 * p.fjords, belt)
+    if belt > 0.0 { h += mountains(p, belt * ease(-0.01, 0.05, g.land), g.age, f, i) }
+    let stacks = ease(0.12, 0.2, -f.odd[i]) * (1.0 - ease(0.1, 0.2, off)) * p.karst
+    Ground { height: h, towers: 190.0 * stacks, bands: 0.0 }
+}
