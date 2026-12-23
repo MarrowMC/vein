@@ -1,0 +1,171 @@
+namespace vein.render
+
+/// The land around an eye: squares of fine points near it and coarser ones farther off, found through a tree.
+/// Positions are measured from (`x0`, `z0`), so they stay exact however far out in the world the eye is.
+pub struct Scene {
+    x0: i64
+    z0: i64
+    /// Blocks across one root square, and roots along one side of the whole.
+    root: i64
+    side: i64
+    /// Four numbers a node: its children, or below 0 for "no child". Roots come first.
+    kids: Vec<i32>
+    tile: Vec<i32>
+    tiles: Vec<Tile>
+    top: f32
+    /// Of every material, by its number.
+    colors: Vec<u32>
+    kinds: Vec<vein.MaterialKind>
+}
+
+/// Which directions matter, as compass angles in radians.
+@derive(Copy) pub struct Wedge { look: f32, half: f32 }
+
+@derive(Copy, Eq, Hash) pub struct Leaf { step: i64, cx: i64, cz: i64 }
+
+/// The square of regional size it lies in, so realms are asked for once and not for every leaf.
+priv fn Leaf.regional(f: Leaf) -> Leaf {
+    if f.step >= 64 { return f }
+    Leaf { step: 64, cx: f.cx.div_floor(64 / f.step), cz: f.cz.div_floor(64 / f.step) }
+}
+
+/// Land outside the picture still casts shadows into it, up to this many blocks away.
+const SHADOW_REACH: f32 = 2500.0
+
+/// Lays out the tree of squares round (`x`, `z`) out to `far` blocks. A square gets points `d / detail` blocks apart
+/// at distance `d`. `up` is how high the eye is above the ground.
+priv fn plan(x: i64, z: i64, up: f32, far: f32, detail: f32, wedge: Wedge) -> (Scene, Vec<Leaf>) {
+    let step: i64 = 64
+    while step.to_f32() * detail < far && step < 4096 { step *= 2 }
+    let root = 32 * step
+    let reach = (far / root.to_f32()).ceil().to_i64() + 1
+    let side = reach * 2 + 1
+    let s = Scene {
+        x0: (x.div_floor(root) - reach) * root
+        z0: (z.div_floor(root) - reach) * root
+        root
+        side
+        kids: []
+        tile: []
+        tiles: []
+        top: vein.DRY
+        colors: []
+        kinds: []
+    }
+    let leaves: Vec<Leaf> = []
+    for _ in 0..side * side { s.node() }
+    let eye = Eye { x: (x - s.x0).to_f32(), z: (z - s.z0).to_f32(), up, far, detail, wedge }
+    for k in 0..side {
+        for i in 0..side { s.grow((k * side + i).to_u64(), i, k, step, eye, mut leaves) }
+    }
+    (move s, move leaves)
+}
+
+@derive(Copy) pub struct Eye { x: f32, z: f32, up: f32, far: f32, detail: f32, wedge: Wedge }
+
+pub fn Scene.node(mut s: Scene) -> i32 {
+    for _ in 0..4 { s.kids.push(-1) }
+    s.tile.push(-1)
+    (s.tile.len() - 1).to_i32()
+}
+
+pub fn Scene.grow(mut s: Scene, at: u64, i: i64, k: i64, step: i64, eye: Eye, mut leaves: Vec<Leaf>) {
+    let wide = (32 * step).to_f32()
+    let mx = (i.to_f32() + 0.5) * wide - eye.x
+    let mz = (k.to_f32() + 0.5) * wide - eye.z
+    let gx = (mx.abs() - wide * 0.5).max(0.0)
+    let gz = (mz.abs() - wide * 0.5).max(0.0)
+    let gap = (gx * gx + gz * gz).sqrt()
+    let seen = eye.wedge.holds(mx, mz, wide * 0.75, gap)
+    if gap > eye.far || !seen && gap > SHADOW_REACH { return }
+    let sharp = (gap * gap + eye.up * eye.up).sqrt() * if seen { 1.0 } else { 4.0 }
+    if step > 1 && sharp < step.to_f32() * 0.5 * eye.detail {
+        for q in 0..4 {
+            let child = s.node()
+            s.kids[at * 4 + q] = child
+            s.grow(child.to_u64(), i * 2 + (q % 2).to_i64(), k * 2 + (q / 2).to_i64(), step / 2, eye, mut leaves)
+        }
+        return
+    }
+    s.tile[at] = leaves.len().to_i32()
+    let wide_now = 32 * step
+    leaves.push(Leaf { step, cx: s.x0.div_floor(wide_now) + i, cz: s.z0.div_floor(wide_now) + k })
+}
+
+pub fn Wedge.holds(w: Wedge, dx: f32, dz: f32, reach: f32, gap: f32) -> bool {
+    if gap < 1.0 || w.half >= std.f32.PI { return true }
+    let d = (dx * dx + dz * dz).sqrt()
+    let spare = (reach / d).min(1.0).asin()
+    turn(dx.atan2(0.0 - dz) - w.look).abs() < w.half + spare
+}
+
+/// An angle brought into -PI to PI.
+priv fn turn(a: f32) -> f32 { a - (a / std.f32.TAU + 0.5).floor() * std.f32.TAU }
+
+/// Works out the realms, then every square, on all threads.
+priv fn build(mut l: vein.Land, x: i64, z: i64, up: f32, far: f32, detail: f32, wedge: Wedge) -> Scene
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let (s, leaves) = plan(x, z, up, far, detail, wedge)
+    for m in l.world.catalog.materials {
+        s.colors.push(m.color)
+        s.kinds.push(m.kind)
+    }
+    let last: Option<Leaf> = .None
+    for f in leaves {
+        let r = f.regional()
+        if last is .Some(p) && p == r { continue }
+        vein.engine.reach(mut l, r.cx, r.cz, 1, 1, r.step)
+        last = .Some(r)
+    }
+    let blocky = [f for f in leaves if f.step <= BLOCK_STEP]
+    let grown = growth(l, blocky)?
+    let made = std.tasks.par_map_dynamic(leaves, 2) { f => try tile(l, f, grown, s.x0, s.z0) }
+    for r in move made {
+        match move r {
+            .Ok(t) => {
+                s.top = s.top.max(t.top)
+                s.tiles.push(move t)
+            }
+            .Err(e) => fail e
+        }
+    }
+    s
+}
+
+/// What stands on every square of blocks and on those beside it, since a tree reaches over the edge.
+priv fn growth(l: vein.Land, blocky: Vec<Leaf>) -> Map<Leaf, Vec<vein.Feature>>
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let out: Map<Leaf, Vec<vein.Feature>> = Map.new()
+    if l.world.catalog.plants.is_empty() && l.world.catalog.structures.is_empty() { return out }
+    let known: Set<Leaf> = Set.new()
+    for f in blocky { for q in 0..9i64 { known.insert(f.beside(q)) } }
+    let all = known.items_view().to_vec()
+    let made = std.tasks.par_map_dynamic(all, 4) { f => try features(l, f) }
+    let i: u64 = 0
+    for r in move made {
+        match move r {
+            .Ok(v) => out.insert(all[i], move v)
+            .Err(e) => fail e
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn features(l: vein.Land, f: Leaf) -> Vec<vein.Feature> needs { vein.Pipeline } fails { vein.Unloaded } {
+    vein.engine.column(l, f.cx, f.cz, f.step)?.features.clone()
+}
+
+/// One of the nine squares around a leaf, itself included.
+priv fn Leaf.beside(f: Leaf, q: i64) -> Leaf { Leaf { step: f.step, cx: f.cx + q % 3 - 1, cz: f.cz + q / 3 - 1 } }
+
+priv fn tile(l: vein.Land, f: Leaf, grown: Map<Leaf, Vec<vein.Feature>>, x0: i64, z0: i64) -> Tile
+    needs { vein.Pipeline } fails { vein.Unloaded } {
+    let c = vein.engine.column(l, f.cx, f.cz, f.step)?
+    let x = (f.cx * 32 * f.step - x0).to_f32()
+    let z = (f.cz * 32 * f.step - z0).to_f32()
+    if f.step > BLOCK_STEP { return flat_tile(l.world, c, x, z) }
+    let near: Vec<vein.Feature> = []
+    for q in 0..9i64 { if grown.get_view(f.beside(q)) is .Some(v) { near.append_copy(v) } }
+    block_tile(l, c, near, x, z)?
+}

@@ -2,6 +2,9 @@ namespace vein.tool
 
 const HELP: str = """
 vein map    [view=relief] [x=0 z=0] [size=1024] [step=64]   a picture from above, centred on x, z
+vein view   [x=0 z=0] [up=2] [look=0] [tilt=0] [fov=70] [far=30000] [size=1280]   what an eye sees there
+            look is a compass bearing: 0 north, 90 east. view=auto finds a low place facing a tall wall near x, z.
+            Also sun=BEARING sun_height=32 haze=1 detail=800 smooth=2.
 vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the world along x
 vein speed  [x=0 z=0]                                       how long each scale takes there, against its budget
 vein knobs                                                  every setting, with its range
@@ -56,6 +59,15 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             let pic = vein.render.map(land, kind, cx, cz, n, n, o.step)?
             save(o.out, pic, t0, t1)?
         }
+        "view" => {
+            let t0 = std.perf.now_ns()
+            let land = vein.Land.new(move w)
+            let eye = vein.render.Camera { x: o.x, z: o.z, ..o.camera }
+            let sight = vein.render.prepare(mut land, eye, 9.0 / 16.0)?
+            let t1 = std.perf.now_ns()
+            std.sys.Stdio.write_out("ground at ${sight.ground}, ${sight.squares} squares, ${land.near.len()} realms\n")?
+            save(o.out, vein.render.draw(sight, o.size, o.size * 9 / 16, eye.smooth), t0, t1)?
+        }
         "slice" => {
             let wide = 32 * o.step
             let cx = (o.x - o.size.to_i64() * o.step / 2).div_floor(wide)
@@ -86,5 +98,5 @@ priv fn save(path: str, pic: image.Image, t0: u64, t1: u64) needs { std.sys.Stdi
     let t2 = std.perf.now_ns()
     if (try std.path.parent(path)).ok() is .Some(dir) { std.sys.Fs.make_dir_all(dir)? }
     std.sys.Fs.write(path, image.png_encode(pic)?)?
-    std.sys.Stdio.write_out("$path: realms ${(t1 - t0) / 1000000} ms, picture ${(t2 - t1) / 1000000} ms\n")?
+    std.sys.Stdio.write_out("$path: land ${(t1 - t0) / 1000000} ms, picture ${(t2 - t1) / 1000000} ms\n")?
 }
