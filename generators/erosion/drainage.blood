@@ -50,58 +50,74 @@ priv fn around(side: u64) -> [i64; 8] {
 @inline
 priv fn beside(c: u64, offset: i64) -> u64 { (c.to_i64() + offset).to_u64() }
 
-/// Floods the land from its outlets upward, so each hollow drains over its lowest rim.
-priv fn flood(mut d: Drainage, h: [f32]) {
+/// Finds a way out for every point, from the outlets upward and always over the lowest ground at hand. Water leaves a
+/// hollow along its floor and through its lowest rim, where erosion will open a gorge.
+priv fn find_ways(mut d: Drainage, h: [f32]) {
     let ways = around(d.side)
-    let n = h.len()
-    let first = std.Vec.filled<u32>(BUCKETS, NONE)
-    let last = std.Vec.filled<u32>(BUCKETS, NONE)
-    let next = std.Vec.filled<u32>(n, NONE)
     let top: f32 = 1.0
     let open: u64 = 0
-    for i in 0..n {
-        d.level[i] = if d.kind[i] == BASE { h[i].max(0.0) } else { h[i] }
+    for i in 0..h.len() {
+        d.level[i] = h[i].max(0.0)
         if d.kind[i] == LAND {
             top = top.max(h[i])
             open += 1
         }
     }
-    let scale = (BUCKETS - 1).to_f32() / top
-    d.order = Vec.with_capacity<u32>(open)
-    for c in 0..n {
-        if d.kind[c] != BASE { continue }
-        for way in ways {
-            let m = beside(c, way)
-            if d.kind[m] == LAND { enqueue(mut d, mut first, mut last, mut next, m, c, h[m].max(d.level[c]), scale) }
-        }
+    let queue = Queue {
+        first: std.Vec.filled<u32>(BUCKETS, NONE)
+        next: std.Vec.filled<u32>(h.len(), NONE)
+        used: std.Vec.filled<u64>(BUCKETS / 64, 0)
+        groups: std.Vec.filled<u64>(BUCKETS / 4096, 0)
+        scale: (BUCKETS - 1).to_f32() / top
     }
-    for bucket in 0..BUCKETS {
-        while first[bucket] != NONE {
-            let c = first[bucket].to_u64()
-            first[bucket] = next[c]
-            d.kind[c] = DONE
-            steepest(mut d, c, ways)
-            d.order.push(c.to_u32())
-            for way in ways {
-                let m = beside(c, way)
-                if d.kind[m] == LAND { enqueue(mut d, mut first, mut last, mut next, m, c, h[m].max(d.level[c]), scale) }
-            }
-        }
+    d.order = Vec.with_capacity<u32>(open)
+    for c in 0..h.len() { if d.kind[c] == BASE { reach_out(mut d, mut queue, c, ways) } }
+    while take_lowest(mut queue) is .Some(c) {
+        d.kind[c] = DONE
+        steepest(mut d, c, ways)
+        d.order.push(c.to_u32())
+        reach_out(mut d, mut queue, c, ways)
     }
     for c in d.order { d.kind[c.to_u64()] = LAND }
 }
 
-priv fn enqueue(mut d: Drainage, mut first: [u32], mut last: [u32], mut next: [u32], at: u64, from: u64, level: f32, scale: f32) {
-    d.kind[at] = QUEUED
-    d.level[at] = level
-    d.down[at] = from.to_u32()
-    next[at] = NONE
-    let b = std.num.min((level.max(0.0) * scale).to_u64(), BUCKETS - 1)
-    if first[b] == NONE { first[b] = at.to_u32() } else { next[last[b].to_u64()] = at.to_u32() }
-    last[b] = at.to_u32()
+/// Points waiting in buckets by height, with a bit for each bucket in use and one for each group of 64 of those.
+priv struct Queue { first: Vec<u32>, next: Vec<u32>, used: Vec<u64>, groups: Vec<u64>, scale: f32 }
+
+@inline
+priv fn reach_out(mut d: Drainage, mut q: Queue, c: u64, ways: [i64; 8]) {
+    for way in ways {
+        let m = beside(c, way)
+        if d.kind[m] != LAND { continue }
+        d.kind[m] = QUEUED
+        d.down[m] = c.to_u32()
+        let b = std.num.min((d.level[m] * q.scale).to_u64(), BUCKETS - 1)
+        q.next[m] = q.first[b]
+        q.first[b] = m.to_u32()
+        q.used[b / 64] |= 1u64 << (b % 64).to_u32()
+        q.groups[b / 4096] |= 1u64 << (b / 64 % 64).to_u32()
+    }
 }
 
-/// Turns a flooded point down its steepest way out, if one is steeper than the way the flood came.
+@inline
+priv fn take_lowest(mut q: Queue) -> Option<u64> {
+    let g: u64 = 0
+    while q.groups[g] == 0 {
+        g += 1
+        if g == q.groups.len() { return .None }
+    }
+    let word = g * 64 + q.groups[g].trailing_zeros()
+    let b = word * 64 + q.used[word].trailing_zeros()
+    let c = q.first[b].to_u64()
+    q.first[b] = q.next[c]
+    if q.first[b] == NONE {
+        q.used[word] &= q.used[word] - 1
+        if q.used[word] == 0 { q.groups[g] &= q.groups[g] - 1 }
+    }
+    .Some(c)
+}
+
+/// Turns a point down its steepest way out, if one is steeper than the way it was found.
 priv fn steepest(mut d: Drainage, c: u64, ways: [i64; 8]) {
     let best: f32 = 0.0
     for n in 0..8 {

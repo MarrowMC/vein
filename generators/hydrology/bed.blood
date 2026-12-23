@@ -1,0 +1,84 @@
+namespace vein.hydrology
+
+const AREA: u64 = 1600
+const FAR: f32 = 1000000.0
+
+/// The piece each point of a column answers to: blocks from its water's edge (below 0 in the water), its level there,
+/// half its width and its depth.
+priv struct Nearest { gap: [f32; 1600], level: [f32; 1600], half: [f32; 1600], depth: [f32; 1600], any: bool }
+
+/// Cuts beds and gorges into the ground of a column and fills them.
+priv fn carve_rivers(a: vein.Atlas, mut c: vein.Column) {
+    let near = Nearest { gap: [FAR; 1600], level: [0.0f32; 1600], half: [0.0f32; 1600], depth: [0.0f32; 1600], any: false }
+    find_nearest(a, c, mut near)
+    if !near.any { return }
+    for i in 0..AREA {
+        let gap = near.gap[i]
+        if gap >= FAR { continue }
+        let level = near.level[i]
+        if gap < 0.0 {
+            let in_from_edge = (0.0 - gap / near.half[i]).min(1.0)
+            let bed = level - near.depth[i] * (in_from_edge * (2.0 - in_from_edge)).max(0.35)
+            c.height[i] = c.height[i].min(bed)
+            c.water[i] = level
+        } else {
+            let past = (gap - near.half[i] * 1.5).max(0.0)
+            let roof = level + 0.8 + gap.min(6.0) * 0.12 + past * 0.5 + past * past * 0.012
+            let bank = level + 0.6 - (gap - 3.0).max(0.0) * 0.4
+            c.height[i] = c.height[i].min(roof).max(bank)
+            if c.water[i] > c.height[i] && c.water[i] > level + 1.0 { c.water[i] = vein.DRY }
+        }
+    }
+}
+
+priv fn find_nearest(a: vein.Atlas, c: vein.Column, mut near: Nearest) {
+    let Option.Some(ends) = a.extra.find(INDEX) else { return }
+    let wide = ((vein.COLUMN_SIDE - 1).to_i64()) * c.step
+    let pad = a.cell * 2
+    let low = a.index(c.x0 - pad, c.z0 - pad)
+    let high = a.index(c.x0 + wide + pad, c.z0 + wide + pad)
+    for k in low / a.side..high / a.side + 1 {
+        let first = k * a.side + low % a.side
+        let from = if first == 0 { 0 } else { ends[first - 1].to_u64() }
+        for j in from..ends[k * a.side + high % a.side].to_u64() { mark(a.rivers[j], c, mut near) }
+    }
+}
+
+/// How far from its water a river shapes the ground.
+priv fn reach_of(half: f32) -> f32 { 24.0 + half * 2.0 }
+
+/// Lets one piece claim the points it is nearest to.
+priv fn mark(r: vein.River, c: vein.Column, mut near: Nearest) {
+    let step = c.step.to_f32()
+    let half = (r.width * 0.5).max((step * 0.6).min(r.width * 1.5))
+    let reach = half + reach_of(half)
+    let ax = r.ax - c.x0.to_f32()
+    let az = r.az - c.z0.to_f32()
+    let bx = r.bx - r.ax
+    let bz = r.bz - r.az
+    let last = (vein.COLUMN_SIDE - 1).to_f32()
+    let i0 = ((ax.min(ax + bx) - reach) / step).ceil().max(0.0)
+    let i1 = ((ax.max(ax + bx) + reach) / step).floor().min(last)
+    let k0 = ((az.min(az + bz) - reach) / step).ceil().max(0.0)
+    let k1 = ((az.max(az + bz) + reach) / step).floor().min(last)
+    if i0 > i1 || k0 > k1 { return }
+    near.any = true
+    let per = 1.0 / (bx * bx + bz * bz).max(0.0001)
+    for k in k0.to_u64()..k1.to_u64() + 1 {
+        let pz = k.to_f32() * step - az
+        for i in i0.to_u64()..i1.to_u64() + 1 {
+            let px = i.to_f32() * step - ax
+            let t = ((px * bx + pz * bz) * per).max(0.0).min(1.0)
+            let dx = px - bx * t
+            let dz = pz - bz * t
+            let gap = (dx * dx + dz * dz).sqrt() - half
+            let at = k * vein.COLUMN_SIDE + i
+            if gap < near.gap[at] && gap < reach - half {
+                near.gap[at] = gap
+                near.level[at] = r.level_a + (r.level_b - r.level_a) * t
+                near.half[at] = half
+                near.depth[at] = r.depth
+            }
+        }
+    }
+}

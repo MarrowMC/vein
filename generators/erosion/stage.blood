@@ -30,13 +30,13 @@ priv fn wear_down(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let cap = std.Vec.filled<f32>(n, HIGH)
     let brought = g.wet.clone()
     for gate in a.gates { if gate.to == a.at { brought[doorstep(a, gate)] += gate.flow } }
-    flood(mut d, h)
+    find_ways(mut d, h)
     let rounds = w.knob("erosion.rounds").to_u64()
     for round in 0..rounds {
         if round > 0 { reroute(mut d) }
         gather(mut d, brought)
         power(d, g, mut work.power)
-        cap_below_gates(a, d, g, mut cap)
+        keep_below_border(mut d, g, mut cap, mut work.roof)
         carve(mut d, g, cap, mut h, mut work)
     }
     for i in 0..n {

@@ -42,7 +42,7 @@ priv fn sink_middle(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } 
             let h = row[i]
             if h <= 0.0 { continue }
             let t = (a.edge[k * a.side + i].abs() / wide).min(1.0)
-            let sunk = (h * 0.45).min(depth) * t * (2.0 - t)
+            let sunk = (h * 0.45).min(depth) * t * t * (3.0 - 2.0 * t)
             row[i] = (h - sunk + ruffle[i] * rough * (4.0 + h * 0.03) * (h * 0.1).min(1.0)).max(0.5)
         }
     }

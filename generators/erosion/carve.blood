@@ -77,26 +77,25 @@ priv fn power(d: Drainage, g: Ground, mut out: Vec<f32>) needs { std.tasks.Tasks
     }
 }
 
-/// The highest ground allowed below each gate that brings water in, falling evenly from there to where the water ends.
-priv fn cap_below_gates(a: vein.Atlas, d: Drainage, g: Ground, mut cap: [f32]) {
-    for i in 0..cap.len() { cap[i] = HIGH }
-    for gate in a.gates {
-        if gate.to != a.at { continue }
-        let start = doorstep(a, gate)
-        let steps: f32 = 0.0
-        let c = start
-        while d.kind[c] == LAND {
-            c = d.down[c].to_u64()
-            steps += 1.0
-        }
-        let low = g.target[c].max(0.0)
-        let fall = (g.target[start] - low).max(0.0) / steps.max(1.0)
-        let level = g.target[start]
-        c = start
-        while d.kind[c] == LAND {
-            cap[c] = cap[c].min(level)
-            level -= fall
-            c = d.down[c].to_u64()
-        }
+/// The highest ground allowed on the way out from the border, which nothing may lift: an even fall from there to where
+/// the water ends. Without it, water from a low border would have to run uphill.
+priv fn keep_below_border(mut d: Drainage, g: Ground, mut cap: [f32], mut steps: [f32]) {
+    for i in 0..cap.len() {
+        cap[i] = if g.free[i] < 1.0 { g.target[i] } else { HIGH }
+        steps[i] = 0.0
+        if d.kind[i] == BASE { d.level[i] = g.target[i].max(0.0) }
+    }
+    for i in 0..d.order.len() {
+        let c = d.order[i].to_u64()
+        let to = d.down[c].to_u64()
+        steps[c] = steps[to] + 1.0
+        d.level[c] = d.level[to]
+    }
+    let i = d.order.len()
+    while i > 0 {
+        i -= 1
+        let c = d.order[i].to_u64()
+        let to = d.down[c].to_u64()
+        cap[to] = cap[to].min(cap[c] - (cap[c] - d.level[c]) / steps[c])
     }
 }
