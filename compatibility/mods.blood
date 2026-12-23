@@ -2,7 +2,7 @@ namespace vein.compatibility
 
 /// What a pack adds to a world: its biomes, the ground they need and the blocks that ground is made of.
 pub fn read_mods(mut p: Pack, g: Guide) -> vein.Catalog {
-    let c = vein.Catalog { knobs: [], materials: [], biomes: [], covers: [], deposits: [], plants: [], creatures: [], structures: [] }
+    let c = vein.Catalog.new()
     add_biomes(mut c, mut p, g)
     c
 }
