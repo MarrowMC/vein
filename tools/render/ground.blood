@@ -20,8 +20,7 @@ pub fn ground(w: vein.World, c: vein.Column) -> Vec<u32> {
 priv fn cover(w: vein.World, c: vein.Column, patch: [f32], at: u64) -> u32 {
     let rough = patch[at]
     let b = w.catalog.biomes[c.biome[at].to_u64()]
-    let top = w.material(b.surface)
-    let made = w.catalog.materials[top.to_u64()]
+    let made = w.catalog.materials[w.surface[c.biome[at].to_u64()].to_u64()]
     let soil = if made.kind is .Soil {
         blend(grass(c.temperature[at], c.rain[at] * (1.0 + rough * 0.35)), b.color, 0.35)
     } else {

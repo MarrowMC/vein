@@ -69,9 +69,11 @@ priv fn block_tile(l: vein.Land, c: vein.Column, near: [vein.Feature], x: f32, z
     let to = std.num.min(vein.engine.top_of(c, near), l.world.ceiling - 1).div_floor(tall)
     let count = std.num.max(to - from + 1, 1).to_u64()
     let blocks = std.Vec.filled<u16>(count * vein.CUBE_VOLUME, vein.AIR)
+    let room = vein.Cube.new(c.cx, from, c.cz, c.step)
     for i in 0..count {
-        let made = vein.engine.cube(l, c, near, from + i.to_i64())?
-        if made is .Some(b) { for k in 0..vein.CUBE_VOLUME { blocks[i * vein.CUBE_VOLUME + k] = b.blocks[k] } }
+        if vein.engine.cube(l, c, near, from + i.to_i64(), mut room)? {
+            for k in 0..vein.CUBE_VOLUME { blocks[i * vein.CUBE_VOLUME + k] = room.blocks[k] }
+        }
     }
     let low = (from * tall).to_f32()
     let step = c.step.to_f32()
