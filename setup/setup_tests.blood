@@ -73,7 +73,8 @@ test "a cut and the spawn agree with the land" {
 test "a world is shown with its start well inside a block of more land than the start alone would give" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let l = vein.Land.new(vein.engine.open("a", 99, Map.new())?)
-        let (step, size) = (l.world.cell * 2, 16384)
+        let step = l.world.cell * 2
+        let size: i64 = 16384
         vein.engine.reach(mut l, -8, -8, 16, 16, step)
         let s = spawn(l)?
         let p = prospect(l, s, size)?

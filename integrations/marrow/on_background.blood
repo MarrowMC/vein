@@ -65,9 +65,9 @@ priv fn wants(desk: std.sync.Shared<std.sync.Mutex<Screen>>, order: Order) -> bo
     !marrow.Background.stopping() && std.sync.Shared.with_mutex(desk) { mut s => s.order() == .Some(order) }
 }
 
-/// Reads the land under the pointer. False when there is nothing new to read.
+/// Reads the land that the map tells about. False when there is nothing new to read.
 priv fn answer(desk: std.sync.Shared<std.sync.Mutex<Screen>>, l: vein.Land) -> bool needs { vein.Pipeline } {
-    let (at, step, name): (Option<Place>, i64, str) = std.sync.Shared.with_mutex(desk) { mut s => (if s.hover == s.read { .None } else { s.hover }, s.step, s.layer.clone()) }
+    let (at, step, name): (Option<Place>, i64, str) = std.sync.Shared.with_mutex(desk) { mut s => (if s.asked() == s.read { .None } else { s.asked() }, s.step, s.layer.clone()) }
     let .Some(p) = at else { return false }
     let text = try { vein.setup.read(l, vein.look.layer(l.world, name), p.x, p.z, step)?.text } catch { vein.Unloaded { .. } => "" }
     std.sync.Shared.with_mutex(desk) { mut s =>

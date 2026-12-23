@@ -46,6 +46,8 @@ struct Screen {
     /// The seed as it is written, and whether somebody is writing it.
     words: str = ""
     typing: bool = false
+    /// The tick of the last letter.
+    typed: u32 = 0
     own: Option<u64> = .None
     me: Place = Place { x: 0, z: 0 }
     start: Option<Place> = .None
@@ -91,6 +93,7 @@ struct Screen {
 fn Screen.show(mut s: Screen, me: Place) {
     s.open = true
     s.ticks = 0
+    s.typed = 0
     s.seed = .None
     s.own = .None
     s.start = .None
@@ -135,6 +138,9 @@ fn Screen.reseed(mut s: Screen, seed: u64) {
 
 /// The place with the mark: the player in the world they are in, the start of any other, once it is found.
 fn Screen.mark(s: Screen) -> Option<Place> { if s.at_home() { .Some(s.me) } else { s.start } }
+
+/// The place whose land the map tells about: the one under the pointer, or else the mark.
+fn Screen.asked(s: Screen) -> Option<Place> { if s.hover.is_some() { s.hover } else { s.mark() } }
 
 fn Screen.at_home(s: Screen) -> bool { s.own.is_some() && s.seed == s.own }
 

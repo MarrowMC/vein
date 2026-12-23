@@ -55,6 +55,7 @@ test "the key opens the screen on the player and closes it again" {
         quiet()
         press(sim)
         marrow.sim_set_gui_screen(sim, true, 7)
+        on_server_tick()
         play(sim)
         assert peek() { mut s => s.open && s.me == Place { x: 5000, z: -7001 } }
         assert says(sim, "Around you") && says(sim, "Mountains")
@@ -123,9 +124,11 @@ test "the thread builds the block, then the map, and a dial or another seed star
             assert peek() { mut s => s.start.is_some() && s.next.skin.any({ c => c != 0 }) }
             peek() { mut s =>
                 s.flat = true
-                s.hover = .Some(Place { x: 5120, z: -7040 })
+                s.hover = .None
             }
-            assert soon() { mut s => s.ask.is_some() && s.reading != "" }
+            assert soon() { mut s => s.ask.is_some() && s.reading != "" && s.read == s.mark() }
+            peek() { mut s => s.hover = .Some(Place { x: 5120, z: -7040 }) }
+            assert soon() { mut s => s.reading != "" && s.read == s.hover }
             assert peek() { mut s => s.layers.len() > 5 && s.groups.len() > 2 && s.problem == "" }
             peek() { mut s => s.hide() }
             std.tasks.Task.join_ok(move t)
@@ -285,9 +288,9 @@ test "all settings can be searched, and a typed seed is looked at" {
         peek() { mut s => s.groups = all.clone() }
         play(sim)
         std.sync.Shared.with_mutex(sim) { mut s => s.input_values.insert("vein.seed", "glacier") }
-        on_hud_2d()
-        peek() { mut s => s.typing = true }
-        on_hud_2d()
+        play(sim)
+        assert peek() { mut s => s.at_home() && s.words == "glacier" }
+        for _ in 0..PAUSE { play(sim) }
         assert peek() { mut s => s.seed == .Some(vein.minecraft.seed_of("glacier")) && s.words == "glacier" }
         marrow.sim_click(sim, "vein.advanced")
         on_hud_2d()
@@ -332,6 +335,7 @@ test "a block stays until all of the next one is on the graphics card, and a ref
         on_init()
         press(sim)
         marrow.sim_set_gui_screen(sim, true, 7)
+        on_server_tick()
         peek() { mut s => s.next = slab(32) }
         for _ in 0..3 { play(sim) }
         let old = shown(sim)

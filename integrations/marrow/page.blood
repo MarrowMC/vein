@@ -35,6 +35,7 @@ fn Screen.invite(mut s: Screen) needs { marrow.Core, marrow.UiV2 } {
 /// Gives the page what was chosen once the screen is left, so that its own Create button makes the same world.
 fn Screen.tick_page(mut s: Screen) needs { marrow.Core, marrow.Input, marrow.WorldWrite } {
     if !s.open { return }
+    s.ticks += 1
     if !s.page { return s.hide() }
     if !s.create && !s.leaving && !marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) { return }
     let kept = marrow.WorldWrite.new_world(.Settings, s.kept())

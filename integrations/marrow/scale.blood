@@ -1,6 +1,7 @@
 namespace vein.marrow
 
 const SLICES: u64 = 24
+const LINE: f32 = 11.0
 
 /// The room that the numbers or names of a view take beside the block, out of `wide`.
 fn Screen.beside(s: Screen, wide: f32) -> f32 needs { marrow.UiV2 } {
@@ -14,9 +15,10 @@ fn Screen.beside(s: Screen, wide: f32) -> f32 needs { marrow.UiV2 } {
 fn Screen.scale(s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
     let .Some(shot) = s.shot else { return }
     if s.layer != shot.layer || s.layer == "relief" { return }
-    if s.flat { glass(marrow.rect(r.x - 4.0, r.y - 8.0, r.w + 4.0, r.h + 26.0)) }
     for v in s.layers {
         if v.name != s.layer { continue }
+        let tall = if v.keys.is_empty() { r.h + 10.0 } else { rows(shot, r).to_f32() * LINE - 3.0 }
+        if s.flat { glass(marrow.rect(r.x - 4.0, r.y - 8.0, r.w + 4.0, tall + 16.0)) }
         if !v.keys.is_empty() { names(shot, r) } else if v.name == "height" && !s.flat { bar(v, vein.setup.ends(shot.low, shot.high), r) } else { bar(v, (v.scale.lo, v.scale.hi), r) }
     }
 }
@@ -53,10 +55,11 @@ priv fn tick(v: f32) -> f32 {
     unit * (if most < 1.5 { 1.0 } else if most < 3.5 { 2.0 } else if most < 7.5 { 5.0 } else { 10.0 })
 }
 
+priv fn rows(shot: Shot, r: marrow.Rect) -> u64 { std.num.min((r.h / LINE).to_u64(), shot.found.len()) }
+
 priv fn names(shot: Shot, r: marrow.Rect) needs { marrow.UiV2 } {
-    let rows = std.num.min((r.h / 11.0).to_u64(), shot.found.len())
-    for i in 0..rows {
-        let y = r.y + i.to_f32() * 11.0
+    for i in 0..rows(shot, r) {
+        let y = r.y + i.to_f32() * LINE
         let x = r.x + r.w - 12.0
         flat(marrow.rect(x, y, 8.0, 8.0), solid(shot.found[i].color))
         outline(marrow.rect(x, y, 8.0, 8.0), 0x00000060)

@@ -17,6 +17,8 @@ priv fn mains() -> [Main; 6] {
 /// Pixels of the picture of a preset.
 const SAMPLE_WIDE: u64 = 148
 const SAMPLE_HIGH: u64 = 92
+/// Client ticks without a new letter after which a seed counts as written.
+const PAUSE: u32 = 8
 
 /// The seed, the presets and the settings.
 fn Screen.panel(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.UiV2 } {
@@ -51,12 +53,15 @@ fn Screen.panel(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.UiV2 } 
     }
 }
 
-/// The seed in a field to type in. Words are seeds too.
+/// The seed in a field to type in. Words are seeds too. The land follows as soon as the typing rests.
 priv fn Screen.seed_field(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
     let e = field("vein.seed", s.words, "Type a number or a word", r, marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS)
-    let ready = e.submitted || (s.typing && !e.focused)
+    if e.changed {
+        s.words = e.value.clone()
+        s.typed = s.ticks
+    }
+    let ready = e.submitted || (s.typing && !e.focused) || s.ticks >= s.typed + PAUSE
     s.typing = e.focused
-    if e.changed { s.words = e.value.clone() }
     let seed = vein.minecraft.seed_of(s.words)
     if ready && s.words != "" && s.seed != .Some(seed) {
         let words = s.words.clone()

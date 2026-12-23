@@ -64,11 +64,10 @@ fn plate(r: marrow.Rect, on: bool, m: marrow.Interaction) needs { marrow.UiV2 } 
     outline(r, if on { ACCENT } else if m.hovered { 0xFFFFFF55 } else { EDGE })
 }
 
-/// A line to type in: a dark hollow with a border that lights up under the pointer.
+/// A line to type in, with a border that lights up under the pointer and covers the game's own.
 fn field(id: str, text: str, empty: str, r: marrow.Rect, flags: u8) -> marrow.InputResult needs { marrow.UiV2 } {
-    flat(r, 0x00000080)
-    let e = marrow.UiV2.text_edit(id, text, empty, 40, marrow.rect(r.x + 4.0, r.y + 4.0, r.w - 8.0, r.h - 4.0), marrow.EDIT_FLAG_BORDERLESS | flags)
-    outline(r, if e.focused { ACCENT } else if marrow.UiV2.hit_test(r) { 0xFFFFFF80 } else { 0xFFFFFF48 })
+    let e = marrow.UiV2.text_edit(id, text, empty, 40, r, flags)
+    outline(r, if e.focused { ACCENT } else if marrow.UiV2.hit_test(r) { 0x9BA1AAFF } else { 0x5B616BFF })
     e
 }
 

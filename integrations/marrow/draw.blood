@@ -33,13 +33,14 @@ fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.UiV2, marrow.GpuV2, ma
 /// The name of the land and what is known of it.
 priv fn Screen.heading(mut s: Screen, stage: marrow.Rect) needs { marrow.UiV2 } {
     if s.flat { glass(marrow.rect(stage.x, stage.y, 214.0, 25.0)) }
-    let home = if s.moved { "${s.x.to_i64()}, ${s.z.to_i64()}" } else if s.at_home() { "Around you" } else { "The start" }
+    let away: Option<Place> = if s.flat { s.hover } else if s.moved { .Some(Place { x: s.x.to_i64(), z: s.z.to_i64() }) } else { .None }
+    let home = if away is .Some(p) { "${p.x}, ${p.z}" } else if s.at_home() { "Around you" } else { "The start" }
     label("vein.title", home, stage.x + 4.0, stage.y + 4.0, WHITE)
     let note = if s.problem != "" {
         s.problem.clone()
     } else if s.seed.is_none() {
         if s.ticks < PATIENCE { "" } else { "This server keeps its seed to itself." }
-    } else if s.flat && s.hover.is_some() {
+    } else if s.flat && s.asked().is_some() {
         s.reading.clone()
     } else if s.shot is .Some(shot) {
         let sea = if shot.low < 0.0 { ", deepest ${vein.setup.short(0.0 - shot.low)}" } else { "" }

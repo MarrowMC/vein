@@ -15,6 +15,6 @@ test "a seed is read as the game reads it" {
 }
 
 test "a seed that is written down is read as the same one" {
-    for seed in [0, 1, std.u64.MAX, 9223372036854775807, 9223372036854775808, 18446744072847006340] { assert seed_of(seed_text(seed)) == seed }
+    for seed in [0u64, 1, std.u64.MAX, 9223372036854775807, 9223372036854775808, 18446744072847006340] { assert seed_of(seed_text(seed)) == seed }
     assert seed_text(18446744073709551611) == "-5"
 }
