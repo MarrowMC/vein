@@ -30,5 +30,6 @@ priv fn table_of(key: str) -> view str {
 
 /// A number is that seed, and any other text always gives the same one.
 pub fn seed_of(text: str) -> u64 {
-    std.num.parse_u64(text.trim()) catch { _ => vein.Stream.named(0, text.trim()).at2(0, 0) }
+    let word = vein.Stream.named(0, text.trim()).at2(0, 0)
+    std.num.parse_u64(text.trim()) catch { std.Malformed => word, std.Overflow => word }
 }
