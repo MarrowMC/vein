@@ -83,6 +83,8 @@ priv fn find_ways(mut d: Drainage, h: [f32]) {
         d.order.push(c.to_u32())
         reach_out(mut d, mut queue, c, ways)
     }
+    // Land that no way out reaches keeps its water.
+    for c in 0..h.len() { if d.kind[c] == LAND { d.kind[c] = BASE } }
     for c in d.order { d.kind[c.to_u64()] = LAND }
 }
 

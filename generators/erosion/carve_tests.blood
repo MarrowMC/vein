@@ -5,7 +5,7 @@ const SIDE: u64 = 32
 /// A square island rising to the middle, with its shore as the only way out.
 priv fn island() -> (Ground, Vec<Spot>) {
     let n = SIDE * SIDE
-    let shelf = Spot { target: -5.0, free: 1.0, bite: 1.0, steep: 1.0, tilt: 0.0, roof: 0.0, plain: 0.0, power: 5.0 }
+    let shelf = Spot { target: -5.0, free: 1.0, steep: 1.0, tilt: 0.0, roof: 0.0, plain: 0.0, cut: 0.0, wide: 0.0 }
     let spots = std.Vec.filled<Spot>(n, shelf)
     for k in 2..SIDE - 2 {
         for i in 2..SIDE - 2 {
@@ -13,7 +13,13 @@ priv fn island() -> (Ground, Vec<Spot>) {
             spots[k * SIDE + i].target = (shore * 40).to_f32()
         }
     }
-    let g = Ground { side: SIDE, cell: 64.0, bands: std.Vec.filled<f32>(BANDS, 1.0), wet: std.Vec.filled<f32>(n, USUAL_FLOW) }
+    let g = Ground {
+        side: SIDE
+        cell: 64.0
+        bite: std.Vec.filled<f32>(n, 1.0)
+        wet: std.Vec.filled<f32>(n, USUAL_FLOW)
+        bands: std.Vec.filled<f32>(BANDS, 1.0)
+    }
     (move g, move spots)
 }
 
@@ -36,12 +42,14 @@ priv fn drain(spots: [Spot]) -> Drainage {
 priv fn targets(spots: [Spot]) -> Vec<f32> { [p.target for p in spots] }
 
 @budget(max_heap_allocs: 0)
-priv fn wear_unaided(mut d: Drainage, g: Ground, mut spots: [Spot], mut cap: [f32], mut steps: [f32], mut h: [f32]) {
+priv fn drain_unaided(mut d: Drainage, g: Ground, spots: [Spot], mut cap: [f32], mut steps: [f32]) {
     order_uphill(mut d)
     gather(mut d, g.wet)
     keep_below_border(mut d, spots, mut cap, mut steps)
-    carve(mut d, g, mut spots, cap, mut h)
 }
+
+@budget(max_heap_allocs: 0)
+priv fn carve_unaided(mut d: Drainage, g: Ground, mut spots: [Spot], mut h: [f32]) { carve(mut d, g, mut spots, mut h) }
 
 test "every point of worn land falls to the next and all rain reaches the sea" {
     let (g, spots) = island()
@@ -50,7 +58,9 @@ test "every point of worn land falls to the next and all rain reaches the sea" {
     let h = targets(spots)
     let cap = std.Vec.filled<f32>(h.len(), 0.0)
     let steps = std.Vec.filled<f32>(h.len(), 0.0)
-    wear_unaided(mut d, g, mut spots, mut cap, mut steps, mut h)
+    drain_unaided(mut d, g, spots, mut cap, mut steps)
+    provide { std.tasks.PoolTasks } { set_to_work(d, g, cap, mut spots) }
+    carve_unaided(mut d, g, mut spots, mut h)
     let reached: f32 = 0.0
     for i in 0..h.len() {
         if d.kind[i] == LAND {

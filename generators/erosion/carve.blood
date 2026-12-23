@@ -9,16 +9,12 @@ const SLOPES_ONLY: f32 = 1.6
 
 /// Ground heights where rivers cut as fast as the land rises back toward its target, solved in one walk upstream. No
 /// slope is left steeper than its rock can stand, and wide rivers keep a flat valley floor.
-priv fn carve(mut d: Drainage, g: Ground, mut spots: [Spot], cap: [f32], mut h: [f32]) {
+priv fn carve(mut d: Drainage, g: Ground, mut spots: [Spot], mut h: [f32]) {
     let ways = around(g.side)
-    for i in 0..h.len() {
-        spots[i].roof = if d.kind[i] == LAND { HIGH } else { SOLVED }
-        spots[i].plain = 0.0
-    }
     for c in 0..h.len() {
         if d.kind[c] == BASE {
             h[c] = spots[c].target
-            let flat = if h[c] > 0.0 { valley(d.flow[c], 0.0) } else { 0.0 }
+            let flat = if h[c] > 0.0 { spots[c].wide } else { 0.0 }
             spots[c].plain = flat
             lean(g, mut spots, c, h[c].max(0.0), flat, ways)
         }
@@ -30,15 +26,15 @@ priv fn carve(mut d: Drainage, g: Ground, mut spots: [Spot], cap: [f32], mut h: 
         let below = h[to].max(0.0)
         let p = spots[c]
         let want = p.target
-        let f = p.bite * p.power / apart
-        let creep = CREEP * (0.25 + (d.bits[c] >> 48).to_f32() / 24000.0)
+        let f = p.cut / apart
+        let creep = CREEP * (0.25 + ((c * 2654435769) >> 12 & 1023).to_f32() / 375.0)
         let v = if want > below { (want + f * below) / (1.0 + f) } else { below }
-        v = v.min(p.roof).min(cap[c]).max(below + creep)
+        v = v.min(p.roof).max(below + creep)
         v = want + (v - want) * p.free
         h[c] = v
         d.level[c] = v.max(d.level[to] + creep)
-        let run = apart * g.cell
-        let flat = p.plain.max(valley(d.flow[c], (v - below) / run))
+        let steep = (v - below) / (apart * g.cell) * 60.0
+        let flat = p.plain.max(p.wide / (1.0 + steep * steep))
         spots[c].plain = flat
         spots[c].roof = SOLVED
         lean(g, mut spots, c, v, flat, ways)
@@ -62,20 +58,18 @@ priv fn lean(g: Ground, mut spots: [Spot], c: u64, v: f32, flat: f32, ways: [i64
     }
 }
 
-/// Blocks of flat floor to each side of a river: a few times its width on gentle ground, none in a steep valley.
-@inline
-priv fn valley(flow: f32, slope: f32) -> f32 {
-    let steep = slope * 60.0
-    river_width(flow) * 4.0 / (1.0 + steep * steep)
-}
-
-/// How hard the water through each point works: its flow against the usual, to a power below one.
-priv fn power(d: Drainage, mut spots: Vec<Spot>) needs { std.tasks.Tasks } {
+/// Readies each point for `carve`: how hard the water through it works, its flow against the usual to a power below
+/// one, and a roof no higher than `cap`.
+priv fn set_to_work(d: Drainage, g: Ground, cap: [f32], mut spots: Vec<Spot>) needs { std.tasks.Tasks } {
     let per = 1.0 / USUAL_FLOW
     std.tasks.par_for_chunks_mut(mut spots, d.side) { k, mut row =>
         for i in 0..row.len() {
             let at = k * d.side + i
-            if d.kind[at] == LAND { row[i].power = ((d.flow[at] * per).pow(0.6) - SLOPES_ONLY).max(0.0) }
+            let land = d.kind[at] == LAND
+            row[i].cut = if land { g.bite[at] * ((d.flow[at] * per).pow(0.6) - SLOPES_ONLY).max(0.0) } else { 0.0 }
+            row[i].wide = river_width(d.flow[at]) * 4.0
+            row[i].roof = if land { cap[at] } else { SOLVED }
+            row[i].plain = 0.0
         }
     }
 }

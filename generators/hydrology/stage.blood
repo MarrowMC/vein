@@ -15,5 +15,8 @@ pub layer Stage: vein.Hydrology needs { std.tasks.Tasks } {
         keep_sorted(mut a, pieces)
     }
 
-    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) { if !a.far { carve_rivers(a, least_stream(w), mut c) } }
+    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
+        if a.far { return }
+        carve_rivers(a, least_stream(w), vein.Noise { stream: w.stream("hydrology.banks"), period: 28.0, octaves: 3 }, mut c)
+    }
 }

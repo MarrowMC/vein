@@ -25,20 +25,11 @@ priv fn wear_down(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let n = a.height.len()
     let bits = random_bits(w.stream("erosion.ways"), a)
     let h = first_ways(w, a, bits)
-    let d = new_drainage(a.side, outlets(a, spots), move bits)
-    let cap = std.Vec.filled<f32>(n, HIGH)
-    let steps = std.Vec.filled<f32>(n, 0.0)
-    let brought = g.wet.clone()
-    for gate in a.gates { if gate.to == a.at { brought[doorstep(a, gate)] += gate.flow } }
-    find_ways(mut d, h)
+    let kind = outlets(a, spots)
     let rounds = w.knob("erosion.rounds").to_u64()
-    for round in 0..rounds {
-        if round > 0 { reroute(mut d) }
-        gather(mut d, brought)
-        power(d, mut spots)
-        keep_below_border(mut d, spots, mut cap, mut steps)
-        carve(mut d, g, mut spots, cap, mut h)
-    }
+    h = long_ways(g, spots, kind, bits, h, rounds)
+    let d = new_drainage(a.side, move kind, move bits)
+    wear(mut d, g, mut spots, mut h, (rounds + 2) / 3)
     for i in 0..n {
         if d.kind[i] == OUTSIDE {
             h[i] = spots[i].target
@@ -55,6 +46,20 @@ priv fn wear_down(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     a.down = move d.down
 }
 
+/// Lets rivers find their ways over `h` and cut, then find better ways over the ground they made, round after round.
+priv fn wear(mut d: Drainage, g: Ground, mut spots: Vec<Spot>, mut h: Vec<f32>, rounds: u64) needs { std.tasks.Tasks } {
+    let cap = std.Vec.filled<f32>(h.len(), HIGH)
+    let steps = std.Vec.filled<f32>(h.len(), 0.0)
+    find_ways(mut d, h)
+    for round in 0..rounds {
+        if round > 0 { reroute(mut d) }
+        gather(mut d, g.wet)
+        keep_below_border(mut d, spots, mut cap, mut steps)
+        set_to_work(d, g, cap, mut spots)
+        carve(mut d, g, mut spots, mut h)
+    }
+}
+
 /// Rounds off slopes and ridges by one point's reach, and leaves beds and the border as they are.
 priv fn soften(mut height: Vec<f32>, s: u64, spots: [Spot]) needs { std.tasks.Tasks } {
     let from = height.clone()
@@ -66,7 +71,7 @@ priv fn soften(mut height: Vec<f32>, s: u64, spots: [Spot]) needs { std.tasks.Ta
             let ring = from[c - 1] + from[c + 1] + from[c - s] + from[c + s]
             let corners = from[c - s - 1] + from[c - s + 1] + from[c + s - 1] + from[c + s + 1]
             let p = spots[c]
-            row[i] += (ring * 0.125 + corners * 0.0625 - from[c] * 0.75) * p.free / (1.0 + p.power)
+            row[i] += (ring * 0.125 + corners * 0.0625 - from[c] * 0.75) * p.free / (1.0 + p.cut)
         }
     }
 }

@@ -23,7 +23,9 @@ priv fn column_on(a: vein.Atlas) -> vein.Column {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn carve_unaided(a: vein.Atlas, mut c: vein.Column) { carve_rivers(a, 0.01, mut c) }
+priv fn carve_unaided(a: vein.Atlas, mut c: vein.Column) {
+    carve_rivers(a, 0.01, vein.Noise { stream: vein.Stream.named(1, "banks"), period: 28.0, octaves: 3 }, mut c)
+}
 
 test "a bed holds level water below its banks" {
     let a = plain_with_stream()
