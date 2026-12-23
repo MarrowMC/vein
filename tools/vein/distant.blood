@@ -32,7 +32,7 @@ priv fn distant(w: vein.World, c: vein.render.Camera) -> Distant needs { vein.Pi
             let adds = std.mem.replace(mut change.add, Vec.with_capacity(TAKES + 4))
             for s in move adds { held.insert(s.id, move s) }
             for id in change.drop { let _ = held.remove(id) }
-            std.tasks.sleep(std.time.millis(1)) catch { _ => {} }
+            std.tasks.sleep(std.time.millis(1)) catch { std.tasks.Cancelled => break }
         }
         vein.horizon.stop(link)
         std.tasks.Task.join_ok(move job)

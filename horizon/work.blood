@@ -57,12 +57,16 @@ pub fn Horizon.work(h: Horizon, link: Mutex<Board>) needs { vein.Pipeline, std.t
             m.idle = false
         } else if !did && !m.stale {
             link.with { mut b => b.calm = true }
-            nap()
+            if !nap() { return }
         }
     }
 }
 
-priv fn nap() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(1)) catch { _ => {} } }
+/// Rests for a moment. False once the work is called off.
+priv fn nap() -> bool needs { std.tasks.Tasks } {
+    std.tasks.sleep(std.time.millis(1)) catch { std.tasks.Cancelled => return false }
+    true
+}
 
 /// Works out atlases while sheets go on being made from those there are.
 priv fn Maker.round(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, asks: [Ask]) -> Vec<vein.Atlas> needs { vein.Pipeline, std.tasks.Tasks } {
@@ -73,7 +77,7 @@ priv fn Maker.round(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, 
     let done = Atomic.new(false)
     scope {
         let job = fork { simulate(l, asks, done) }
-        while !done.load(.Acquire) { if !m.tick(h, link, l, coming) { nap() } }
+        while !done.load(.Acquire) { if !m.tick(h, link, l, coming) && !nap() { break } }
         std.tasks.Task.join_ok(move job)
     }
 }

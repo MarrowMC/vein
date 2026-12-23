@@ -15,14 +15,17 @@ priv fn small(more: Map<str, f32>) -> vein.World needs { vein.Pipeline } fails {
     vein.engine.open("small", 11, s)?
 }
 
+@budget(max_heap_allocs: 0)
+priv fn glance(link: Mutex<Board>, e: Eye, mut change: Change) { look(link, e, mut change) }
+
 /// Someone who does what `look` tells them, and checks that every step leaves the land whole.
 priv struct Viewer { shown: Map<u64, Square>, sheets: Map<Square, Sheet>, change: Change }
 
 priv fn Viewer.new() -> Viewer { Viewer { shown: Map.new(), sheets: Map.new(), change: Change.new(64) } }
 
 priv fn Viewer.follow(mut v: Viewer, link: Mutex<Board>, e: Eye) {
-    look(link, e, mut v.change)
-    let adds = std.mem.replace(mut v.change.add, [])
+    glance(link, e, mut v.change)
+    let adds = std.mem.replace(mut v.change.add, Vec.with_capacity(68))
     for s in move adds {
         assert !v.shown.contains(s.id)
         v.shown.insert(s.id, s.at)
@@ -130,7 +133,6 @@ test "the sheets handed over keep the land whole while the eye moves" {
                     looks += 1
                     whole(v.shown.values_view(), h.range, stops[i], v.change.covered)
                     if i == 2 && looks > 40 { break }
-                    std.tasks.sleep(std.time.millis(1)) catch { _ => {} }
                 }
             }
             stop(link)
@@ -154,32 +156,6 @@ test "the sheets handed over keep the land whole while the eye moves" {
     }
 }
 
-@budget(max_heap_allocs: 0)
-priv fn glance(link: Mutex<Board>, e: Eye, mut change: Change) { look(link, e, mut change) }
-
-test "looking never uses the heap" {
-    provide { std.tasks.PoolTasks, vein.standard.Stages } {
-        let w = small(Map.new())?
-        let colors = vein.look.colors(w.catalog)
-        let h = Horizon.open(move w, move colors)?
-        let link = h.link()
-        let change = Change.new(32)
-        let taken: u64 = 0
-        scope {
-            let job = fork { h.work(link) }
-            while !change.settled {
-                glance(link, Eye { x: 40, z: 40 }, mut change)
-                taken += change.add.len()
-                std.tasks.sleep(std.time.millis(1)) catch { _ => {} }
-            }
-            stop(link)
-            std.tasks.Task.join_ok(move job)
-        }
-        assert taken > 200
-        let _ = Mutex.into_inner(move link)
-    }
-}
-
 test "distant land stays under its memory limit" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let more: Map<str, f32> = Map.new()
@@ -194,9 +170,10 @@ test "distant land stays under its memory limit" {
             for i in 0..3i64 {
                 let looks: u64 = 0
                 while !v.change.settled || looks == 0 {
-                    v.follow(link, Eye { x: i * 9000, z: 0 })
+                    let e = Eye { x: i * 9000, z: 0 }
+                    v.follow(link, e)
                     looks += 1
-                    std.tasks.sleep(std.time.millis(1)) catch { _ => {} }
+                    whole(v.shown.values_view(), h.range, e, v.change.covered)
                 }
                 assert v.change.covered
             }
