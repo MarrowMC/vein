@@ -21,6 +21,8 @@ pub struct Board {
     /// Step of the coarsest squares.
     priv top: i64
     priv eye: Eye
+    /// Somebody has looked, so the eye is known.
+    priv seen: bool
     /// Where the eye was when holes were last looked for, and whether there were any.
     priv scanned: Eye
     priv holes: bool
@@ -90,7 +92,7 @@ pub fn Horizon.open(move w: vein.World, move paint: Paint) -> Horizon fails { ve
 pub fn Horizon.link(h: Horizon) -> Mutex<Board> {
     let nobody = Eye { x: 0, z: 0 }
     Mutex.new(Board {
-        top: h.range.top, eye: nobody, scanned: nobody, holes: true, calm: false, stop: false, held: 0
+        top: h.range.top, eye: nobody, seen: false, scanned: nobody, holes: true, calm: false, stop: false, held: 0
         adds: std.VecDeque.new(), drops: std.VecDeque.new(), steps: std.VecDeque.new(), plants: 0
         tally: Tally { peak: 0, made: 0, sheets: 0, sheets_ns: 0 }
     })
@@ -106,6 +108,7 @@ pub fn look(link: Mutex<Board>, e: Eye, mut change: Change) {
 
 priv fn Board.hand(mut b: Board, e: Eye, mut change: Change) {
     b.eye = e
+    b.seen = true
     loop {
         let .Some(s) = b.steps.front() else { break }
         let step = Step { adds: s.adds, drops: s.drops }

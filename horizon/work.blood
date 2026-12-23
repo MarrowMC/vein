@@ -33,13 +33,14 @@ priv fn least_atlases(w: vein.World) -> u64 {
     std.num.max(far + near, (far.to_f64() * kept * kept).to_u64() + near * 4)
 }
 
-/// Makes the land that `look` hands over, until `stop`.
+/// Makes the land that `look` hands over, from the first look until `stop`.
 pub fn Horizon.work(h: Horizon, link: Mutex<Board>) needs { vein.Pipeline, std.tasks.Tasks } {
     let land = vein.Land.new(h.world.clone())
     let m = Maker {
         shelf: Shelf.new(), tree: Tree.new(h.range.top), eye: Eye { x: 0, z: 0 }
         moves: [], stale: true, full: false, idle: false, next: 1
     }
+    while !link.with({ mut b => b.seen || b.stop }) { if !nap() { return } }
     while !link.with({ mut b => b.stop }) {
         let did = m.tick(h, link, land, 0)
         let asks = m.choose(h, link, mut land)

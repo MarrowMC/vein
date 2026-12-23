@@ -1,36 +1,40 @@
 namespace vein.horizon
 
-test "a sheet far out is as exact as one at the origin" {
-    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+/// Neighbours around `x` agree where they meet, and with near land.
+priv fn exact(x: i64) needs { std.tasks.Tasks } fails { vein.engine.BadSetting, vein.Unloaded } {
+    provide { vein.standard.Stages } {
         let l = vein.Land.new(small(Map.new())?)
         let brush = Brush.new(l.world, Paint.Look { colors: vein.look.colors(l.world.catalog) })
-        for x in [0i64, 1048576, -30000000] {
-            for step in [1i64, 16, 64] {
-                let q = Square { step, cx: x.div_floor(32 * step), cz: 3 }
-                vein.engine.reach(mut l, q.cx, q.cz, 2, 1, step)
-                let a = make(l, brush, q)?
-                let b = make(l, brush, q.beside(1))?
-                assert a.whole(0) == q.cx * 32 * step && a.whole(8) == 3 * 32 * step
-                let c = vein.engine.column(l, q.cx, q.cz, step)?
-                for k in 0..SIDE {
-                    for i in 0..3 {
-                        assert a.height(32 + i, k) == b.height(i, k)
-                        assert a.water(32 + i, k) == b.water(i, k)
-                    }
-                    let near = c.height[(k + 3) * vein.COLUMN_SIDE + 3 + k]
-                    assert (a.height(k, k) - near).abs() <= 0.032
+        for step in [1i64, 16, 64] {
+            let q = Square { step, cx: x.div_floor(32 * step), cz: 3 }
+            vein.engine.reach(mut l, q.cx, q.cz, 2, 1, step)
+            let a = make(l, brush, q)?
+            let b = make(l, brush, q.beside(1))?
+            assert a.whole(0) == q.cx * 32 * step && a.whole(8) == 3 * 32 * step
+            let c = vein.engine.column(l, q.cx, q.cz, step)?
+            for k in 0..SIDE {
+                for i in 0..3 {
+                    assert a.height(32 + i, k) == b.height(i, k)
+                    assert a.water(32 + i, k) == b.water(i, k)
                 }
+                let near = c.height[(k + 3) * vein.COLUMN_SIDE + 3 + k]
+                assert (a.height(k, k) - near).abs() <= 0.032
             }
         }
     }
 }
 
-test "a far point has the height of the near one" {
-    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+test "a sheet at the origin is exact" { provide { std.tasks.PoolTasks } { exact(0)? } }
+test "a sheet a million blocks out is as exact" { provide { std.tasks.PoolTasks } { exact(1048576)? } }
+test "a sheet at the far end of the world is as exact" { provide { std.tasks.PoolTasks } { exact(-30000000)? } }
+
+/// Points of squares with steps from `first` to `last` have the height of near land.
+priv fn alike(first: i64, last: i64) needs { std.tasks.Tasks } fails { vein.engine.BadSetting, vein.Unloaded } {
+    provide { vein.standard.Stages } {
         let l = vein.Land.new(small(Map.new())?)
         let brush = Brush.new(l.world, Paint.Look { colors: vein.look.colors(l.world.catalog) })
-        let step: i64 = 2
-        while step <= 64 {
+        let step = first
+        while step <= last {
             let worst: f32 = 0.0
             let sum: f32 = 0.0
             let n: f32 = 0.0
@@ -64,6 +68,9 @@ test "a far point has the height of the near one" {
         }
     }
 }
+
+test "a far point has the height of the near one" { provide { std.tasks.PoolTasks } { alike(2, 16)? } }
+test "a point on the wide land is near the height it will have" { provide { std.tasks.PoolTasks } { alike(32, 64)? } }
 
 test "LAND stands for the land of this build" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
