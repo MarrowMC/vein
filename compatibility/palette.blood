@@ -1,0 +1,41 @@
+namespace vein.compatibility
+
+/// Block states to choose from, with how common each is.
+pub struct Palette { pub states: Vec<str> = [], pub weights: Vec<f32> = [] }
+
+/// Adds a state.
+pub fn Palette.add(mut a: Palette, state: str, weight: f32) {
+    a.states.push(state.clone())
+    a.weights.push(weight)
+}
+
+/// Reads one of the ways a mod says which block to place. Empty when it is a way nobody knows.
+priv fn palette_of(mut p: Pack, c: std.json.Cursor) -> Palette needs { Growth } fails { std.json.Bad } {
+    let out = Palette {}
+    let kind = c.str_or("type", "")?
+    match kind {
+        "minecraft:simple_state_provider" => out.add(state_name(c.field("state")?)?, 1.0)
+        "minecraft:weighted_state_provider" => { for e in choices(c.field("entries")?)? { out.add(state_name(e.what)?, e.weight) } }
+        "minecraft:noise_provider" => add_all(mut out, c.field("states")?)?
+        "minecraft:dual_noise_provider" => add_all(mut out, c.field("states")?)?
+        "minecraft:noise_threshold_provider" => {
+            add_all(mut out, c.field("low_states")?)?
+            add_all(mut out, c.field("high_states")?)?
+        }
+        "minecraft:rule_based_state_provider" => { if c.opt_field("fallback")? is .Some(f) { return palette_of(mut p, f)? } }
+        "minecraft:randomized_int_state_provider" => {
+            let all = palette_of(mut p, c.field("source")?)?
+            let value = (usual(c.field("values")?)? + 0.5).to_i64()
+            for i in 0..all.states.len() { out.add(with_trait(all.states[i], c.field("property")?.as_str()?, "$value"), all.weights[i]) }
+        }
+        "lithostitched:random_block" => { for name in strings(c.field("blocks")?)? { out.add(named(name, []), 1.0) } }
+        _ => { for s in Growth.states(kind, c)? { out.add(s, 1.0) } }
+    }
+    if out.states.is_empty() { p.note(kind, "a way to choose blocks that Vein does not know") }
+    out
+}
+
+priv fn add_all(mut out: Palette, c: std.json.Cursor) fails { std.json.Bad } {
+    let all = c
+    while all.next_elem()? is .Some(s) { out.add(state_name(s)?, 1.0) }
+}

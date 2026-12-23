@@ -1,0 +1,177 @@
+namespace vein.compatibility
+
+/// One kind of plant that a feature leads to, with its settings and where it grows.
+priv struct Sprout { name: str, kind: str, settings: Vec<u8>, at: Spread }
+
+/// Looks drawn for each tree of a mod.
+const TREE_LOOKS: u64 = 8
+
+/// Adds what the features of the pack's biomes grow. A feature several biomes name becomes one plant.
+priv fn add_plants(mut c: vein.Catalog, mut p: Pack) needs { Growth } {
+    let homes: Map<str, Vec<str>> = Map.new()
+    let own: u64 = 0
+    for b in c.biomes {
+        let .Some(file) = file_of(p, "worldgen/biome", b.name) else { continue }
+        for f in (features_of(std.json.Cursor.new(file)) catch { std.json.Bad { .. } => [] }) {
+            if file_of(p, "worldgen/placed_feature", f).is_none() {
+                own += 1
+                continue
+            }
+            let all = homes.remove(f) ?? []
+            all.push(b.name.clone())
+            homes.insert(f.clone(), move all)
+        }
+    }
+    if own > 0 { p.note("features of the game itself", "$own mentions in biomes are left out, as Vein grows its own ores, grass and flowers") }
+    for f in sorted(homes.keys_view()) {
+        let found: Vec<Sprout> = []
+        p.sprouts_of(f, false, f, Spread {}, mut found, 0) catch { std.json.Bad { .. } => p.note(f, "a feature Vein cannot read") }
+        for s in found {
+            if !s.at.never.is_empty() {
+                p.note(s.name, s.at.never)
+                continue
+            }
+            grow(mut c, mut p, s, homes.lookup(f) ?? []) catch { std.json.Bad { .. } => p.note(s.name, "a plant Vein cannot read") }
+        }
+    }
+}
+
+priv fn sorted(names: [str]) -> Vec<str> {
+    let out = names.to_vec()
+    out.sort()
+    out
+}
+
+priv fn features_of(c: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let .Some(steps) = c.opt_field("features")? else { return out }
+    while steps.next_elem()? is .Some(step) { for f in strings(step)? { if !out.contains(f) { out.push(f.clone()) } } }
+    out
+}
+
+/// Follows the id of a feature, `made` when it names the thing itself and not where it goes.
+priv fn Pack.sprouts_of(mut p: Pack, id: str, made: bool, name: str, at: Spread, mut out: Vec<Sprout>, depth: u64) fails { std.json.Bad } {
+    if depth > 16 { return }
+    let file = if made { .None } else { file_of(p, "worldgen/placed_feature", id) }
+    if file.is_none() { file = file_of(p, "worldgen/configured_feature", id) }
+    let .Some(text) = file else {
+        p.note(id, "no such feature in the mod")
+        return
+    }
+    p.sprouts_in(std.json.Cursor.new(text), if made { id } else { name }, at, mut out, depth + 1)?
+}
+
+/// Goes through a feature written out: one with a place, a choice between several, or a plant.
+priv fn Pack.sprouts_in(mut p: Pack, c: std.json.Cursor, name: str, from: Spread, mut out: Vec<Sprout>, depth: u64) fails { std.json.Bad } {
+    if c.kind()? is .Str { return p.sprouts_of(c.as_str()?, false, name, from, mut out, depth)? }
+    if c.opt_field("placement")? is .Some(rules) {
+        let at = from.clone()
+        at.through(mut p, rules)?
+        let what = c.field("feature")?
+        if what.kind()? is .Str { return p.sprouts_of(what.as_str()?, true, name, at, mut out, depth)? }
+        return p.sprouts_in(what, name, at, mut out, depth)?
+    }
+    let settings = c.field("config")?
+    let kind = c.str_or("type", "")?
+    match kind {
+        "lithostitched:placed" => p.sprouts_in(settings, name, from, mut out, depth)?
+        "lithostitched:weighted_selector" => p.sprouts_among(settings.field("features")?, name, from, mut out, depth)?
+        "minecraft:simple_random_selector" => p.sprouts_among(settings.field("features")?, name, from, mut out, depth)?
+        "minecraft:random_selector" => {
+            let left: f32 = 1.0
+            let all = settings.field("features")?
+            while all.next_elem()? is .Some(one) {
+                let chance = one.f64_or("chance", 0.0)?.to_f32()
+                p.sprouts_in(one.field("feature")?, name, from.part(left * chance), mut out, depth)?
+                left *= 1.0 - chance
+            }
+            p.sprouts_in(settings.field("default")?, name, from.part(left), mut out, depth)?
+        }
+        "minecraft:no_op" => {}
+        _ => {
+            let n = out.len()
+            out.push(Sprout { name: if n == 0 { name.clone() } else { "$name+$n" }, kind, settings: settings.raw()?.to_vec(), at: from.clone() })
+        }
+    }
+}
+
+priv fn Pack.sprouts_among(mut p: Pack, list: std.json.Cursor, name: str, from: Spread, mut out: Vec<Sprout>, depth: u64) fails { std.json.Bad } {
+    let all = choices(list)?
+    let sum: f32 = 0.0
+    for a in all { sum += a.weight }
+    for a in all { p.sprouts_in(a.what, name, from.part(a.weight / sum), mut out, depth)? }
+}
+
+priv fn Spread.part(at: Spread, share: f32) -> Spread {
+    let out = at.clone()
+    out.groups *= share
+    out
+}
+
+/// Turns one kind of plant into an entry of the catalog.
+priv fn grow(mut c: vein.Catalog, mut p: Pack, s: Sprout, biomes: [str]) needs { Growth } fails { std.json.Bad } {
+    let settings = std.json.Cursor.new(s.settings)
+    if s.kind == "minecraft:simple_block" {
+        let states = palette_of(mut p, settings.field("to_place")?)?
+        add_small(mut c, mut p, s, s.name, states, s.at.thickness(), biomes)
+        return
+    }
+    let stream = c.stream("compatibility.plants").fork(c.stream(s.name).key)
+    let looks: Vec<vein.Look> = []
+    let reach: i64 = 0
+    let litter = Palette {}
+    let tries: f32 = 0.0
+    for i in 0..TREE_LOOKS {
+        let dice = Dice { stream: stream.fork(i) }
+        let d = Drawing { dice: Dice { stream: dice.stream } }
+        if s.kind == "minecraft:tree" {
+            let .Some(tree) = grow_tree(mut p, settings, dice)? else { return }
+            d = move tree
+        } else if !Growth.draw(.Whole, s.kind, settings, mut d)? {
+            p.note(s.kind, "a kind of feature Vein does not make yet")
+            return
+        }
+        let .Some(shape) = d.finish(mut c, mut p) else { continue }
+        looks.push(vein.Look { shape })
+        reach += c.shapes[shape.to_u64()].reach
+        if i == 0 {
+            for l in d.litter { litter.add(l, 1.0) }
+            tries = d.litter_tries
+        }
+    }
+    if looks.is_empty() { return }
+    // Crowns may touch and overlap a little, as they do where the mod itself plants them.
+    let room = (reach.to_f32() / looks.len().to_f32() * 1.2).max(1.0).min(32.0)
+    let cover = s.at.groups * s.at.tries * s.at.hit * 4.0
+    let plant = vein.Plant { name: s.name.clone(), looks: move looks, biomes: biomes.to_vec(), ground: s.at.ground.clone(), cover, room }
+    plant.over_water = s.at.over_water
+    c.plants.push(move plant)
+    if !litter.states.is_empty() {
+        let stand = cover.min(1024.0 / (room * room))
+        add_small(mut c, mut p, s, "${s.name}+litter", litter, Thickness { cover: 1024.0 * filled(stand * tries / 1024.0), share: 1.0 }, biomes)
+    }
+}
+
+/// Adds stalks of one block, or two where the block is the lower half of something.
+priv fn add_small(mut c: vein.Catalog, mut p: Pack, s: Sprout, name: str, states: Palette, thick: Thickness, biomes: [str]) {
+    let looks: Vec<vein.Look> = []
+    for i in 0..states.states.len() {
+        let low = states.states[i]
+        if low.contains("waterlogged=true") {
+            p.note(name, "it grows in water, which Vein does not read from mods yet")
+            continue
+        }
+        let stack = [low.clone()].to_vec()
+        if low.contains("half=lower") { stack.push(with_trait(low, "half", "upper")) }
+        let parts: Vec<vein.Part> = []
+        for y in 0..stack.len() {
+            add_material(mut c, mut p, stack[y])
+            parts.push(vein.Part { x: 0, y: y.to_i16(), z: 0, material: c.find_material(stack[y]) ?? vein.AIR })
+        }
+        looks.push(vein.Look { shape: c.shape(move parts, false), weight: states.weights[i] })
+    }
+    if looks.is_empty() { return }
+    let plant = vein.Plant { name: name.clone(), looks: move looks, biomes: biomes.to_vec(), ground: s.at.ground.clone(), cover: thick.cover, share: thick.share }
+    plant.over_water = s.at.over_water
+    c.plants.push(move plant)
+}

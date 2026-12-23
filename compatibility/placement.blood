@@ -1,0 +1,105 @@
+namespace vein.compatibility
+
+/// Where and how often the files of a mod put something, in one 16 by 16 square of land.
+priv struct Spread {
+    /// How many groups, how many tries in each, and how far those lie from its middle. One group of one is a single plant.
+    groups: f32 = 1.0
+    tries: f32 = 1.0
+    radius: f32 = 0.0
+    /// The part of the tries at the height of the ground.
+    hit: f32 = 1.0
+    /// The count last read, which belongs to a group if a spread follows it.
+    last: f32 = 1.0
+    over_water: vein.Span = vein.Span { lo: 0.6, hi: 100000.0 }
+    ground: Vec<str> = []
+    /// Why Vein has no place for it, if so.
+    never: str = ""
+}
+
+/// Blocks in the 16 by 16 square mods count by.
+const SQUARE: f32 = 256.0
+/// The part of the square around a group that its tries fill, as they gather in the middle.
+const GATHERED: f32 = 0.6
+
+/// Applies a list of placement rules. A kind nobody knows is reported and taken to change nothing.
+priv fn Spread.through(mut at: Spread, mut p: Pack, rules: std.json.Cursor) fails { std.json.Bad } {
+    let all = rules
+    while all.next_elem()? is .Some(r) {
+        let kind = r.str_or("type", "")?
+        match kind {
+            "minecraft:count" => at.times(usual(r.field("count")?)?)
+            "minecraft:count_on_every_layer" => at.times(usual(r.field("count")?)?)
+            "lithostitched:noise_slope" => at.times(r.f64_or("offset", 1.0)?.to_f32().max(0.0))
+            "minecraft:noise_based_count" => at.times((r.f64_or("noise_to_count_ratio", 1.0)? * (r.f64_or("noise_offset", 0.0)? + 0.2)).to_f32().max(0.0))
+            "minecraft:noise_threshold_count" => at.times(((r.f64_or("above_noise", 1.0)? + r.f64_or("below_noise", 1.0)?) * 0.5).to_f32())
+            "minecraft:rarity_filter" => at.groups /= r.f64_or("chance", 1.0)?.to_f32().max(1.0)
+            "minecraft:random_offset" => at.scatter(r)?
+            "minecraft:surface_water_depth_filter" => {
+                let deep = r.f64_or("max_water_depth", 0.0)?.to_f32()
+                if deep > 0.0 { at.over_water.lo = 0.0 - deep }
+            }
+            "minecraft:block_predicate_filter" => at.only_on(r.field("predicate")?)?
+            "minecraft:height_range" => at.never = "it grows at any depth, and Vein only plants the surface yet"
+            "minecraft:environment_scan" => at.never = "it grows in caves, and Vein only plants the surface yet"
+            "minecraft:surface_relative_threshold_filter" => at.never = "it grows at a depth below the surface"
+            "minecraft:in_square" => {}
+            "minecraft:heightmap" => {}
+            "minecraft:biome" => {}
+            _ => p.note(kind, "a placement rule Vein does not know, taken as no rule")
+        }
+    }
+}
+
+priv fn Spread.times(mut at: Spread, n: f32) {
+    at.groups *= n
+    at.last = n
+}
+
+priv fn Spread.scatter(mut at: Spread, r: std.json.Cursor) fails { std.json.Bad } {
+    let d = Dice { stream: vein.Stream { key: 2 } }
+    let level: f32 = 0.0
+    let far: f32 = 0.0
+    for _ in 0..256 {
+        if r.opt_field("y_spread")? is .Some(v) { if d.sample(v)? == 0 { level += 1.0 } } else { level += 1.0 }
+        if r.opt_field("xz_spread")? is .Some(v) { far = far.max(d.sample(v)?.abs().to_f32()) }
+    }
+    if far <= 0.0 { return }
+    at.groups /= at.last.max(0.001)
+    at.tries *= at.last
+    at.last = 1.0
+    at.radius = far
+    at.hit *= (level / 256.0).max(0.05)
+}
+
+/// Takes from a condition what it says about the block below and about water.
+priv fn Spread.only_on(mut at: Spread, c: std.json.Cursor) fails { std.json.Bad } {
+    match c.str_or("type", "")? {
+        "minecraft:all_of" => {
+            let all = c.field("predicates")?
+            while all.next_elem()? is .Some(one) { at.only_on(one)? }
+        }
+        "minecraft:matching_blocks" => {
+            let names = strings(c.field("blocks")?)?
+            if names.contains("minecraft:water") { at.never = "it grows in water, which Vein does not read from mods yet" }
+            if c.opt_field("offset")? is .Some(o) { if o.index(1)?.as_i64()? == -1 { for n in names { at.ground.push(named(n, [])) } } }
+        }
+        "minecraft:matching_fluids" => at.never = "it grows in water, which Vein does not read from mods yet"
+        _ => {}
+    }
+}
+
+/// How thick something grows where it does, in 32 by 32 blocks, and on which part of the land.
+priv struct Thickness { cover: f32, share: f32 }
+
+/// Tries that hit the same block give one plant, so many tries fill the ground without ever passing it.
+priv fn Spread.thickness(at: Spread) -> Thickness {
+    let all = filled(at.groups * at.tries * at.hit / SQUARE)
+    if at.radius <= 0.0 { return Thickness { cover: 1024.0 * all, share: 1.0 } }
+    let side = at.radius * 2.0 + 1.0
+    let area = side * side * GATHERED
+    let share = filled(at.groups * area / SQUARE)
+    if share > 0.85 { return Thickness { cover: 1024.0 * all, share: 1.0 } }
+    Thickness { cover: 1024.0 * filled(at.tries * at.hit / area), share }
+}
+
+priv fn filled(tries: f32) -> f32 { 1.0 - (0.0 - tries).exp() }

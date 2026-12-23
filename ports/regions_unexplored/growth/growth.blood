@@ -1,0 +1,53 @@
+namespace vein.regions_unexplored
+
+/// Draws the plants that Regions Unexplored makes with code of its own. After the mod's code, see THIRD_PARTY_NOTICES.md.
+pub layer Growth: vein.compatibility.Growth needs { vein.compatibility.Growth } {
+    fn draw(piece: vein.compatibility.Piece, kind: str, c: std.json.Cursor, mut d: vein.compatibility.Drawing) -> bool fails { std.json.Bad } {
+        match piece {
+            .Trunk => { if kind == "regions_unexplored:redwood" { return redwood_trunk(c, mut d)? } }
+            .Crown => {
+                if kind == "regions_unexplored:redwood" { return redwood_crown(mut d) }
+                if kind == "regions_unexplored:maple" { return maple_crown(mut d) }
+            }
+            .Extra => {
+                if kind == "regions_unexplored:random_branch" { return random_branches(c, mut d)? }
+                if kind == "regions_unexplored:group_branch" { return ring_of_branches(c, mut d)? }
+                if kind == "regions_unexplored:place_on_ground" { return litter(c, mut d)? }
+            }
+            .Whole => { if kind == "regions_unexplored:fallen_tree" { return fallen_tree(c, mut d)? } }
+        }
+        vein.compatibility.Growth.draw(piece, kind, c, mut d)?
+    }
+    fn states(kind: str, c: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+        if kind == "regions_unexplored:randomized_ground_cover" { return cover_states(c.field("block")?.as_str()?) }
+        vein.compatibility.Growth.states(kind, c)?
+    }
+}
+
+/// The four ways and the names the game has for them.
+priv struct Way { x: i64, z: i64, facing: str, axis: str }
+
+priv fn ways() -> Vec<Way> {
+    [
+        Way { x: 0, z: -1, facing: "north", axis: "z" }
+        Way { x: 1, z: 0, facing: "east", axis: "x" }
+        Way { x: 0, z: 1, facing: "south", axis: "z" }
+        Way { x: -1, z: 0, facing: "west", axis: "x" }
+    ]
+}
+
+/// One to four leaves on the ground. Each amount faces its own way, which saves the world twelve more states.
+priv fn cover_states(block: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in ways() { out.push("$block[facing=${w.facing},segment_amount=${out.len() + 1}]") }
+    out
+}
+
+priv fn litter(c: std.json.Cursor, mut d: vein.compatibility.Drawing) -> bool fails { std.json.Bad } {
+    let blocks = c.field("block_state_provider")?
+    if blocks.str_or("type", "")? != "regions_unexplored:randomized_ground_cover" { return false }
+    d.litter = cover_states(blocks.field("block")?.as_str()?)
+    // One try in three is at the height of the ground.
+    d.litter_tries = c.f64_or("tries", 128.0)?.to_f32() / 3.0
+    true
+}

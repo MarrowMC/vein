@@ -1,0 +1,116 @@
+namespace vein.regions_unexplored
+
+/// A tall middle with lower columns leaning on it, and rings of four branches that get longer further down.
+priv fn redwood_trunk(c: std.json.Cursor, mut d: vein.compatibility.Drawing) -> bool fails { std.json.Bad } {
+    let heights: Vec<std.json.Cursor> = []
+    let all = c.field("base_trunk_heights")?
+    while all.next_elem()? is .Some(h) { heights.push(h) }
+    column(mut d, 0, 0, d.tall)
+    for w in ways() {
+        // Around the foot: beside it, on its corners, then two blocks out and next to those.
+        for spot in [(1i64, 0i64, 0u64), (1i64, 1i64, 1u64), (2i64, 0i64, 2u64), (2i64, 1i64, 3u64), (1i64, 2i64, 3u64)] {
+            if spot.2 < heights.len() {
+                let tall = d.dice.sample(heights[spot.2])?
+                column(mut d, w.x * spot.0 - w.z * spot.1, w.z * spot.0 + w.x * spot.1, tall)
+            }
+        }
+    }
+    d.ends.push(vein.compatibility.End { x: 0, y: d.tall, z: 0 })
+    let y = d.tall
+    let down = c.i64_or("branch_offset", 3)?
+    let long: i64 = 1
+    let rings = c.field("branch_counts")?
+    while rings.next_elem()? is .Some(count) {
+        for _ in 0..d.dice.sample(count)? {
+            y -= down
+            let low = if d.dice.below(2) == 0 { "x" } else { "z" }
+            for w in ways() {
+                let at = if w.axis == low { y - 1 } else { y }
+                for i in 1..=long { d.log(w.x * i, at, w.z * i, w.axis) }
+                d.ends.push(vein.compatibility.End { x: w.x * long, y: at, z: w.z * long })
+                if long > 2 { d.ends.push(vein.compatibility.End { x: w.x - w.z, y, z: w.z + w.x }) }
+            }
+        }
+        long += 1
+    }
+    true
+}
+
+priv fn column(mut d: vein.compatibility.Drawing, x: i64, z: i64, tall: i64) { for y in 0..tall { d.log(x, y, z, "y") } }
+
+priv fn redwood_crown(mut d: vein.compatibility.Drawing) -> bool {
+    let ends = d.ends.clone()
+    for e in ends {
+        d.diamond(e, -1, 1)
+        d.diamond(e, 0, 2)
+        d.square(e, 1, 1, 0.33)
+        d.diamond(e, 2, 1)
+        d.leaf(e.x, e.y + 3, e.z)
+        d.leaf(e.x, e.y + 4, e.z)
+    }
+    true
+}
+
+priv fn maple_crown(mut d: vein.compatibility.Drawing) -> bool {
+    let ends = d.ends.clone()
+    for e in ends {
+        d.leaf(e.x, e.y + 1, e.z)
+        d.square(e, 0, 1, 0.4)
+        d.square(e, -1, 1, 0.4)
+        d.square(e, -2, 1, 1.0)
+        for w in ways() { if d.dice.next() > 0.5 { d.leaf(e.x + w.x * 2, e.y - 2, e.z + w.z * 2) } }
+        d.square(e, -3, 2, 0.5)
+        d.square(e, -4, 2, 0.5)
+        d.diamond(e, -5, 1)
+    }
+    true
+}
+
+/// Short branches here and there where the wood below has open air beside it.
+priv fn random_branches(c: std.json.Cursor, mut d: vein.compatibility.Drawing) -> bool fails { std.json.Bad } {
+    let chance = c.f64_or("probability", 0.0)?.to_f32()
+    let open = c.i64_or("required_empty_blocks", 0)?
+    let block = c.field("branch_block")?.as_str()?
+    let leafy = c.opt_field("leaves_provider")?.is_some()
+    let around = ways()
+    let spots = d.wood_spots()
+    let top: i64 = 0
+    for s in spots { top = top.max(s.y) }
+    for s in spots {
+        let w = around[d.dice.below(4).to_u64()]
+        if s.y + 2 >= top || d.dice.next() > chance { continue }
+        let x = s.x + w.x
+        let z = s.z + w.z
+        // The ground is as much in the way as wood is.
+        if s.y < open || !((0..=open).all { i => d.is_free(x, s.y - i, z) }) { continue }
+        branch(mut d, block, w, x, s.y, z, leafy)
+    }
+    true
+}
+
+/// Four branches around the trunk, a little below its top.
+priv fn ring_of_branches(c: std.json.Cursor, mut d: vein.compatibility.Drawing) -> bool fails { std.json.Bad } {
+    let block = c.field("branch_block")?.as_str()?
+    let leafy = c.opt_field("leaves_provider")?.is_some()
+    let y = d.tall - 1 - c.i64_or("top_offset", 1)?
+    if d.dice.next() > c.f64_or("probability", 1.0)?.to_f32() { return true }
+    for w in ways() { branch(mut d, block, w, w.x, y, w.z, leafy) }
+    true
+}
+
+priv fn branch(mut d: vein.compatibility.Drawing, block: str, w: Way, x: i64, y: i64, z: i64, leafy: bool) {
+    d.put(x, y, z, "$block[facing=${w.facing}]")
+    if !leafy { return }
+    d.leaf(x, y + 1, z)
+    for o in ways() { d.leaf(x + o.x, y, z + o.z) }
+}
+
+/// A stump and its trunk lying a little way off.
+priv fn fallen_tree(c: std.json.Cursor, mut d: vein.compatibility.Drawing) -> bool fails { std.json.Bad } {
+    let state = c.field("trunk_provider")?.field("state")?.field("Name")?.as_str()?
+    d.put(0, 0, 0, "$state[axis=y]")
+    let w = ways()[d.dice.below(4).to_u64()]
+    let from = 2 + d.dice.below(2)
+    for i in 0..d.dice.sample(c.field("log_length")?)? - 2 { d.put(w.x * (from + i), 0, w.z * (from + i), "$state[axis=${w.axis}]") }
+    true
+}

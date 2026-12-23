@@ -25,7 +25,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         for path in o.mods { pack.add(path)? }
         let guide = vein.compatibility.Guide.read("")?
         for path in o.guides { guide.add(std.sys.Fs.read_text(path)?)? }
-        let added = vein.compatibility.read_mods(mut pack, guide)
+        let added = provide { vein.compatibility.PlainGrowth, vein.regions_unexplored.Growth } { vein.compatibility.read_mods(mut pack, guide, o.seed) }
         for n in pack.notes { std.sys.Stdio.eprintln("${n.what}: ${n.why}") }
         provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(move added), Only(o.only.clone()) } { run(o)? }
         0

@@ -1,0 +1,119 @@
+namespace vein.compatibility
+
+/// The ways a mod can draw plants with code of its own.
+@derive(Copy, Eq) pub enum Piece { Trunk, Crown, Extra, Whole }
+
+/// Draws what the files of a mod only name. A port of a mod with trees of its own provides a layer over this.
+pub shareable service Growth {
+    /// Draws one piece of a plant from its settings. False when this kind is not its own.
+    fn draw(_: Piece, _: str, _: std.json.Cursor, mut _: Drawing) -> bool fails { std.json.Bad } { false }
+    /// The block states a mod's own way of choosing blocks can give. None when the kind is not its own.
+    fn states(_: str, _: std.json.Cursor) -> Vec<str> fails { std.json.Bad } { [] }
+}
+
+/// No ways beyond those of the game.
+pub layer PlainGrowth: Growth { .. }
+
+@derive(Copy, Eq, Hash) priv struct Spot { x: i64, y: i64, z: i64 }
+
+/// Where a trunk or a limb ends and leaves start. `y` is the first block above the wood. `wide` adds to their radius.
+@derive(Copy) pub struct End { pub x: i64, pub y: i64, pub z: i64, pub wide: i64 = 0 }
+
+/// One plant being drawn, from `x` 0, `y` 0, `z` 0 up.
+pub struct Drawing {
+    pub dice: Dice
+    /// The height its trunk placer asks for.
+    pub tall: i64 = 0
+    pub ends: Vec<End> = []
+    /// What it strews on the ground around it, and how many times it tries.
+    pub litter: Vec<str> = []
+    pub litter_tries: f32 = 0.0
+    pub wood: Palette = Palette {}
+    pub leaves: Palette = Palette {}
+    priv cells: Map<Spot, u16> = Map.new()
+    priv names: Vec<str> = []
+}
+
+/// Puts a block, whatever is there.
+pub fn Drawing.put(mut d: Drawing, x: i64, y: i64, z: i64, state: str) {
+    if x.abs() > vein.SHAPE_REACH || z.abs() > vein.SHAPE_REACH { return }
+    let n = d.names.len()
+    for i in 0..n { if d.names[i] == state { n = i } }
+    if n == d.names.len() { d.names.push(state.clone()) }
+    d.cells.insert(Spot { x, y, z }, n.to_u16())
+}
+
+/// Whether nothing is drawn there.
+pub fn Drawing.is_free(d: Drawing, x: i64, y: i64, z: i64) -> bool { !d.cells.contains(Spot { x, y, z }) }
+
+/// Wood along `axis`: `x`, `y` or `z`.
+pub fn Drawing.log(mut d: Drawing, x: i64, y: i64, z: i64, axis: str) {
+    if d.wood.states.is_empty() { return }
+    let state = d.wood.states[d.dice.pick(d.wood.weights)].clone()
+    d.put(x, y, z, if axis == "y" { state } else { with_trait(state, "axis", axis) })
+}
+
+/// A leaf, where nothing is yet.
+pub fn Drawing.leaf(mut d: Drawing, x: i64, y: i64, z: i64) {
+    if d.leaves.states.is_empty() || !d.is_free(x, y, z) { return }
+    let state = d.leaves.states[d.dice.pick(d.leaves.weights)].clone()
+    d.put(x, y, z, state)
+}
+
+/// A square of leaves whose corners each appear with the chance `corner`.
+pub fn Drawing.square(mut d: Drawing, at: End, y: i64, r: i64, corner: f32) {
+    for z in 0 - r..=r { for x in 0 - r..=r {
+        if r > 0 && x.abs() == r && z.abs() == r && d.dice.next() >= corner { continue }
+        d.leaf(at.x + x, at.y + y, at.z + z)
+    } }
+}
+
+/// Leaves up to `r` steps away, counted along both sides.
+pub fn Drawing.diamond(mut d: Drawing, at: End, y: i64, r: i64) {
+    for z in 0 - r..=r { for x in 0 - r..=r { if x.abs() + z.abs() <= r { d.leaf(at.x + x, at.y + y, at.z + z) } } }
+}
+
+/// Leaves in a circle around the middle of the block.
+pub fn Drawing.disc(mut d: Drawing, at: End, y: i64, r: f32) {
+    let far = r.ceil().to_i64()
+    for z in 0 - far..=far { for x in 0 - far..=far {
+        let dx = x.abs().to_f32() + 0.5
+        let dz = z.abs().to_f32() + 0.5
+        if dx * dx + dz * dz <= r * r { d.leaf(at.x + x, at.y + y, at.z + z) }
+    } }
+}
+
+/// Wood in a line, both ends included.
+pub fn Drawing.limb(mut d: Drawing, from: End, to: End) {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let dz = to.z - from.z
+    let steps = dx.abs().max(dy.abs()).max(dz.abs())
+    let axis = if dx == 0 && dz == 0 { "y" } else if dx.abs() >= dz.abs() { "x" } else { "z" }
+    for i in 0..=steps {
+        let t = i.to_f32() / steps.max(1).to_f32()
+        d.log(from.x + (dx.to_f32() * t + 0.5).floor().to_i64(), from.y + (dy.to_f32() * t + 0.5).floor().to_i64(), from.z + (dz.to_f32() * t + 0.5).floor().to_i64(), axis)
+    }
+}
+
+/// Every block of wood, to hang things on.
+pub fn Drawing.wood_spots(d: Drawing) -> Vec<End> {
+    let woods = d.wood.states.map { s => block_of(s) }
+    let is_wood = d.names.map { n => woods.contains(block_of(n)) }
+    let out: Vec<End> = []
+    d.cells.for_each() { s, n => if is_wood[n.to_u64()] { out.push(End { x: s.x, y: s.y, z: s.z }) } }
+    out
+}
+
+/// Makes it a shape of the catalog. Blocks that point somewhere keep it from being turned.
+priv fn Drawing.finish(d: Drawing, mut c: vein.Catalog, mut p: Pack) -> Option<u16> {
+    if d.cells.is_empty() { return .None }
+    let ids: Vec<u16> = []
+    for n in d.names {
+        add_material(mut c, mut p, n)
+        ids.push(c.find_material(n) ?? vein.AIR)
+    }
+    let parts: Vec<vein.Part> = []
+    d.cells.for_each() { s, n => parts.push(vein.Part { x: s.x.to_i8(), y: s.y.to_i16(), z: s.z.to_i8(), material: ids[n.to_u64()] }) }
+    .Some(c.shape(move parts, !(d.names.any { n => n.contains("axis=x") || n.contains("axis=z") || n.contains("facing=") })))
+}
