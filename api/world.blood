@@ -17,6 +17,8 @@ pub struct World {
     pub flora: Vec<Flora>
     /// The materials each plant stands on, by its number.
     pub footing: Vec<Vec<u16>>
+    /// The biomes as they compete for land, those of one source together.
+    pub contenders: Vec<Contender>
     /// Names that covers, plants, deposits and biomes use and nobody declared. Tell the owner about them.
     pub missing: Vec<Missing>
     priv settings: Map<str, f32>
@@ -43,6 +45,7 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
             if catalog.find_material(h).is_none() { missing.push(Missing { name: h.clone(), by: "deposit ${d.name}" }) }
         }
     }
+    let contenders = line_up(catalog, values)
     World {
         id: id.clone()
         seed
@@ -54,6 +57,7 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
         grounds: move grounds
         flora: move flora
         footing: move footing
+        contenders: move contenders
         missing: move missing
         settings: move values
     }

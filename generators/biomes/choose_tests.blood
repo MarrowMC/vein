@@ -1,32 +1,112 @@
 namespace vein.biomes
 
-test "eight points at a time pick the biome a plain search picks" {
+priv fn land(name: str, weight: f32, warm: f32) -> vein.Biome {
+    vein.Biome {
+        name: name.clone(), color: 0, temperature: vein.Span { lo: 0.0, hi: warm }, rain: vein.Span { lo: 0.0, hi: 2000.0 }
+        weight, surface: "rock", filler: "rock"
+    }
+}
+
+/// How many of 16384 cells at one climate go to each biome, and who got each cell.
+priv fn drawn(biomes: Vec<vein.Biome>, warmth: f32, settings: Map<str, f32>) -> Vec<u16> {
+    let c = vein.Catalog.new()
+    for b in biomes { c.biomes.push(b.clone()) }
+    c.share_land()
+    let w = vein.World.new("t", 1, move c, settings)
+    let cells = std.Vec.filled<u32>(16384, 0)
+    for i in 0..cells.len() { cells[i] = (vein.mix(i) & 0xffffffff).to_u32() }
+    let out = std.Vec.filled<u16>(16384, 0)
+    let t = std.Vec.filled<f32>(16384, warmth)
+    let other = std.Vec.filled<f32>(16384, 100.0)
+    choose(w.contenders, cells, t, other, other, mut out)
+    out
+}
+
+priv fn part(of: Vec<u16>, n: u16) -> f32 {
+    let count: u64 = 0
+    for v in of { if v == n { count += 1 } }
+    count.to_f32() / of.len().to_f32()
+}
+
+test "biomes that fit equally share the land by weight" {
+    let got = drawn([land("a", 1.0, 20.0), land("b", 3.0, 20.0), land("cold", 9.0, 2.0)], 18.0, Map.new())
+    assert (part(got, 0) - 0.25).abs() < 0.02
+    assert (part(got, 1) - 0.75).abs() < 0.02
+    assert part(got, 2) == 0.0
+}
+
+test "a mod with many biomes gets no more land than one with a few" {
+    let all: Vec<vein.Biome> = [land("one", 1.0, 20.0)]
+    for i in 0..30 { all.push(land("big:$i", 1.0, 20.0)) }
+    assert (part(drawn(all, 10.0, Map.new()), 0) - 0.5).abs() < 0.02
+    let more: Map<str, f32> = Map.new()
+    more.insert("biomes.share.vein", 3.0)
+    assert (part(drawn(all, 10.0, more), 0) - 0.75).abs() < 0.02
+}
+
+test "a new biome takes land only for itself" {
+    let before = drawn([land("a", 1.0, 20.0), land("b", 1.0, 20.0)], 10.0, Map.new())
+    let after = drawn([land("a", 1.0, 20.0), land("b", 1.0, 20.0), land("c", 1.0, 20.0)], 10.0, Map.new())
+    for i in 0..before.len() { assert after[i] == before[i] || after[i] == 2 }
+    assert (part(after, 2) - 0.3333).abs() < 0.02
+}
+
+test "a biome fades out past its own range" {
+    let both: Vec<vein.Biome> = [land("a", 1.0, 20.0), land("b", 1.0, 16.0)]
+    let near = part(drawn(both, 17.0, Map.new()), 1)
+    let far = part(drawn(both, 21.0, Map.new()), 1)
+    assert near > 0.2 && near < 0.45
+    assert far < 0.05
+}
+
+test "a place where nothing fits does not depend on its neighbours" {
+    let c = vein.Catalog.new()
+    for b in [land("a", 1.0, 20.0), land("b", 1.0, 60.0)] { c.biomes.push(b.clone()) }
+    let w = vein.World.new("t", 1, move c, Map.new())
+    let cells = [7u32; 8]
+    let warm = [-50.0f32; 8]
+    let other = [100.0f32; 8]
+    let alone = [9u16; 8]
+    choose(w.contenders, cells, warm, other, other, mut alone)
+    for i in 1..8 { warm[i] = 40.0 }
+    let beside = [9u16; 8]
+    choose(w.contenders, cells, warm, other, other, mut beside)
+    assert alone[0] == 0 && beside[0] == 0 && beside[1] == 1
+}
+
+priv fn world() -> vein.World {
     let c = vein.Catalog.new()
     provide { Stage } { vein.Biomes.declare(mut c) }
-    let warm = std.Vec.filled<f32>(4096, 0.0)
-    let wet = warm.clone()
-    let high = warm.clone()
-    for i in 0..4096 {
-        warm[i] = (i * 37 % 701).to_f32() * 0.1 - 25.0
-        wet[i] = (i * 53 % 997).to_f32() * 4.0
-        high[i] = (i * 71 % 1201).to_f32() * 3.0 - 600.0
-    }
-    let out = std.Vec.filled<u16>(4096, 0)
-    choose(c.biomes, warm, wet, high, mut out)
+    for i in 0..60 { c.biomes.push(land("big:$i", 1.0, 20.0)) }
+    vein.World.new("t", 1, move c, Map.new())
+}
+
+test "near and far land agree on the biome of a place" {
+    let w = world()
+    let warm = [12.0f32; 1600]
+    let wet = [700.0f32; 1600]
+    let high = [80.0f32; 1600]
+    let far = [0u16; 1600]
+    let near = [0u16; 8]
     let seen: Set<u16> = Set.new()
-    for i in 0..4096 {
-        let best: u64 = 0
-        let score: f32 = -1.0
-        for n in 0..c.biomes.len() {
-            let b = c.biomes[n]
-            let fit = b.temperature.fit(warm[i], 12.0) * b.rain.fit(wet[i], 500.0) * b.height.fit(high[i], 4.0) * b.weight
-            if fit > score {
-                score = fit
-                best = n
-            }
+    for step in [16i64, 64, 1024] {
+        settle(w, warm, wet, high, 40, -70000, 41000, step, mut far)
+        for i in 0..1600 {
+            settle(w, warm[0..8], wet[0..8], high[0..8], 8, -70000 + (i % 40).to_i64() * step, 41000 + (i / 40).to_i64() * step, 1, mut near)
+            assert near[0] == far[i]
+            seen.insert(near[0])
         }
-        assert out[i].to_u64() == best
-        seen.insert(out[i])
     }
-    assert seen.len() > 3
+    assert seen.len() > 30
+}
+
+@budget(max_heap_allocs: 0)
+priv fn settle_once(w: vein.World, warm: [f32], wet: [f32], high: [f32], mut out: [u16]) { settle(w, warm, wet, high, 40, 0, 0, 1, mut out) }
+
+test "settling a square of land allocates nothing" {
+    let warm = [12.0f32; 1600]
+    let wet = [700.0f32; 1600]
+    let high = [80.0f32; 1600]
+    let out = [0u16; 1600]
+    settle_once(world(), warm, wet, high, mut out)
 }

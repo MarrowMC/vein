@@ -1,0 +1,58 @@
+namespace vein
+
+/// Splits the plane into uneven cells about `period` blocks wide, each with its own random number.
+@derive(Copy) pub struct Cells { pub stream: Stream, pub period: f32 }
+
+/// The number of the cell under each point of a grid like the one `Noise.bend2` fills, moved by (`dx`, `dz`) blocks.
+/// `width` is the row length, a multiple of 8.
+pub fn Cells.fill2(c: Cells, mut out: [u32], width: u64, dx: [f32], dz: [f32], x: i64, z: i64, step: i64)
+    requires width % 8 == 0 {
+    let key = (c.stream.key & 0xffffffff).to_u32()
+    let per = f8(1.0 / c.period)
+    let offs = [0.0f32; 8]
+    for i in 0..8 { offs[i] = (i.to_i64() * step).to_f32() }
+    let along = std.simd.f32x8.load_slice(offs, 0)
+    for k in 0..out.len() / width {
+        let pz = lattice_point(z + k.to_i64() * step, c.period.to_f64())
+        let i: u64 = 0
+        while i < width {
+            let at = k * width + i
+            let px = lattice_point(x + i.to_i64() * step, c.period.to_f64())
+            let u = f8(px.part) + (along + std.simd.f32x8.load_slice(dx, at)) * per
+            let v = f8(pz.part) + std.simd.f32x8.load_slice(dz, at) * per
+            std.simd.u32x8.store_slice(nearest8(u, v, px.cell, pz.cell, key), mut out, at)
+            i += 8
+        }
+    }
+}
+
+@inline priv fn nearest8(u: simd<f32, 8>, v: simd<f32, 8>, x: i64, z: i64, key: u32) -> simd<u32, 8> {
+    let cu = floor8(u)
+    let cv = floor8(v)
+    let near = f8(100.0)
+    let id = u8x(0)
+    for gz in 0..3 {
+        for gx in 0..3 {
+            let qu = cu + f8(gx.to_f32() - 1.0)
+            let qv = cv + f8(gz.to_f32() - 1.0)
+            let h = hash8(lattice(qu, x), lattice(qv, z), key)
+            let du = qu + f8(0.1) + float8(h & u8x(0xffff)) * f8(0.8 / 65536.0) - u
+            let dv = qv + f8(0.1) + float8(h >> u8x(16)) * f8(0.8 / 65536.0) - v
+            let d = du * du + dv * dv
+            let closer = d < near
+            near = std.simd.f32x8.select(closer, d, near)
+            id = std.simd.u32x8.select(closer, h, id)
+        }
+    }
+    id
+}
+
+/// How lucky each lane is, from random bits. Give every candidate its own bits and multiply by its weight: each one
+/// is then the largest as often as its part of the total weight.
+@inline pub fn luck8(bits: simd<u32, 8>) -> simd<f32, 8> {
+    let even = (float8(bits >> u8x(9)) + f8(0.5)) * f8(0.00000011920928955078125)
+    let raw = bits8(even)
+    let part = float8(raw & u8x(0x7fffff)) * f8(0.00000011920928955078125)
+    let log = f8(127.0) - float8(raw >> u8x(23)) - part - part * (f8(1.0) - part) * f8(0.3465)
+    f8(1.0) / std.simd.f32x8.max(log, f8(0.0000001))
+}

@@ -1,21 +1,75 @@
 namespace vein.biomes
 
-priv fn choose(biomes: [vein.Biome], temperature: [f32], rain: [f32], height: [f32], mut out: [u16])
+/// Settles a grid of land, `width` points a row: at most 256, and 1600 in all. Nothing here fades with `step`, so the same
+/// climate at the same place gives the same biome near and far.
+priv fn settle(w: vein.World, temperature: [f32], rain: [f32], height: [f32], width: u64, x: i64, z: i64, step: i64, mut out: [u16]) {
+    let size = w.knob("biomes.size")
+    let n = out.len()
+    let edge = [0.0f32; 1600]
+    let dx = [0.0f32; 1600]
+    let dz = [0.0f32; 1600]
+    lay(vein.Noise { stream: w.stream("biomes.edge"), period: 160.0, octaves: 3 }, mut edge[0..n], width, x, z, step)
+    lay(vein.Noise { stream: w.stream("biomes.bend_x"), period: size * 0.7, octaves: 3 }, mut dx[0..n], width, x, z, step)
+    lay(vein.Noise { stream: w.stream("biomes.bend_z"), period: size * 0.7, octaves: 3 }, mut dz[0..n], width, x, z, step)
+    let warm = [0.0f32; 1600]
+    let wet = [0.0f32; 1600]
+    for i in 0..n {
+        // A little noise in the climate makes two biomes meet in patches instead of along a line.
+        warm[i] = temperature[i] + edge[i] * 0.8
+        wet[i] = rain[i] + edge[i] * 60.0
+        dx[i] = dx[i] * size * 0.4 + edge[i] * 12.0
+        dz[i] = dz[i] * size * 0.4 - edge[i] * 12.0
+    }
+    let cells = [0u32; 1600]
+    vein.Cells { stream: w.stream("biomes.cell"), period: size }.fill2(mut cells[0..n], width, dx[0..n], dz[0..n], x, z, step)
+    choose(w.contenders, cells[0..n], warm[0..n], wet[0..n], height, mut out)
+}
+
+/// Noise on a grid, with every octave however far apart its points are.
+priv fn lay(n: vein.Noise, mut out: [f32], width: u64, x: i64, z: i64, step: i64) {
+    let along = [0.0f32; 256]
+    let zero = [0.0f32; 256]
+    for i in 0..width { along[i] = (i.to_i64() * step).to_f32() }
+    for k in 0..out.len() / width { n.warp2(mut out[k * width..(k + 1) * width], along[0..width], zero[0..width], x, z + k.to_i64() * step, 1) }
+}
+
+/// Picks a biome for each point, eight at a time. Every cell draws lots among the sources that have something for the
+/// place, then among the biomes of the one that won. A biome's chance fades out within a few degrees of its own range,
+/// and adding one takes land only for itself, so the rest of the world stays as it was. Where nothing fits it is the first.
+priv fn choose(from: [vein.Contender], cells: [u32], temperature: [f32], rain: [f32], height: [f32], mut out: [u16])
     requires out.len() % 8 == 0 {
     let picks = [0u32; 8]
     let i: u64 = 0
     while i < out.len() {
+        let cell = std.simd.u32x8.load_slice(cells, i)
         let t = std.simd.f32x8.load_slice(temperature, i)
         let r = std.simd.f32x8.load_slice(rain, i)
         let h = std.simd.f32x8.load_slice(height, i)
-        let best = std.simd.f32x8.splat(-1.0)
+        let best = std.simd.f32x8.splat(0.0)
         let pick = std.simd.u32x8.splat(0)
-        for n in 0..biomes.len() {
-            let fit = fit8(biomes[n].temperature, t, 12.0) * fit8(biomes[n].rain, r, 500.0) * fit8(biomes[n].height, h, 4.0)
-                * std.simd.f32x8.splat(biomes[n].weight)
-            let better = fit > best
-            best = std.simd.f32x8.select(better, fit, best)
-            pick = std.simd.u32x8.select(better, std.simd.u32x8.splat(n.to_u32()), pick)
+        let n: u64 = 0
+        while n < from.len() {
+            let first = from[n]
+            let present = std.simd.f32x8.splat(0.0)
+            let ahead = std.simd.f32x8.splat(0.0)
+            let leader = std.simd.u32x8.splat(0)
+            while n < from.len() && from[n].source == first.source {
+                let b = from[n]
+                let fit = fit8(b.temperature, t, 1.0 / 12.0) * fit8(b.rain, r, 1.0 / 500.0) * fit8(b.height, h, 1.0)
+                if std.simd.boolx8.any(fit > std.simd.f32x8.splat(0.0)) {
+                    let near = sharp8(fit)
+                    present = std.simd.f32x8.max(present, near)
+                    let score = near * std.simd.f32x8.splat(b.weight) * drawn8(cell, b.key)
+                    let better = score > ahead
+                    ahead = std.simd.f32x8.select(better, score, ahead)
+                    leader = std.simd.u32x8.select(better, std.simd.u32x8.splat(b.biome.to_u32()), leader)
+                }
+                n += 1
+            }
+            let score = present * std.simd.f32x8.splat(first.share) * drawn8(cell, first.source)
+            let better = score > best
+            best = std.simd.f32x8.select(better, score, best)
+            pick = std.simd.u32x8.select(better, leader, pick)
         }
         std.simd.u32x8.store_slice(pick, mut picks, 0)
         for k in 0..8 { out[i + k] = picks[k].to_u16() }
@@ -23,10 +77,21 @@ priv fn choose(biomes: [vein.Biome], temperature: [f32], rain: [f32], height: [f
     }
 }
 
-@inline priv fn fit8(s: vein.Span, x: simd<f32, 8>, soft: f32) -> simd<f32, 8> {
-    let zero = std.simd.f32x8.splat(0.0)
+@inline priv fn drawn8(cell: simd<u32, 8>, key: u32) -> simd<f32, 8> {
+    vein.luck8(vein.hash8(cell, std.simd.u32x8.splat(key), 0x5bd1e995))
+}
+
+/// The eighth power, so 1 stays 1 and a poor fit all but vanishes.
+@inline priv fn sharp8(v: simd<f32, 8>) -> simd<f32, 8> {
+    let two = v * v
+    let four = two * two
+    four * four
+}
+
+/// 1 inside a range, falling to 0 over 1 / `per` outside it.
+@inline priv fn fit8(s: vein.Span, x: simd<f32, 8>, per: f32) -> simd<f32, 8> {
     let below = std.simd.f32x8.splat(s.lo) - x
     let above = x - std.simd.f32x8.splat(s.hi)
-    let over = std.simd.f32x8.max(std.simd.f32x8.max(below, above), zero)
-    std.simd.f32x8.max(std.simd.f32x8.splat(1.0) - over / std.simd.f32x8.splat(soft), zero)
+    let over = std.simd.f32x8.max(std.simd.f32x8.max(below, above), std.simd.f32x8.splat(0.0))
+    std.simd.f32x8.max(std.simd.f32x8.splat(1.0) - over * std.simd.f32x8.splat(per), std.simd.f32x8.splat(0.0))
 }
