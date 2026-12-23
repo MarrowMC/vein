@@ -1,4 +1,23 @@
 namespace vein.vegetation
 
-/// Does nothing yet.
-pub layer Stage: vein.Vegetation {}
+/// Trees, bushes and undergrowth. Every world grows its own looks of each species.
+pub layer Stage: vein.Vegetation {
+    fn declare(mut c: vein.Catalog) {
+        c.knob("vegetation.trees", 1.0, 0.0, 4.0, "How thick the woods are.")
+        c.knob("vegetation.undergrowth", 1.0, 0.0, 4.0, "How much grass, flowers and other small plants there are.")
+        c.knob("vegetation.grove_size", 220.0, 64.0, 4096.0, "Size in blocks of a patch of one kind of plant.")
+        declare_trees(mut c)
+        declare_small(mut c)
+    }
+    fn column(w: vein.World, _: vein.Atlas, mut c: vein.Column) {
+        if w.flora.is_empty() { return }
+        let m = mood_of(w, c)
+        if c.step > PLANT_STEP {
+            shade_woods(w, m, mut c)
+            return
+        }
+        place_large(w, m, mut c)
+        if c.step == 1 { place_small(w, m, mut c) }
+    }
+    fn blocks(w: vein.World, _: vein.Atlas, c: vein.Column, near: [vein.Feature], mut cube: vein.Cube) { draw(w, c, near, mut cube) }
+}

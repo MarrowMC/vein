@@ -3,11 +3,14 @@ namespace vein
 /// Everything a world is made of and every setting an owner may change. Stages, mods and packs add to it
 /// before a world opens; it does not change afterwards.
 pub struct Catalog {
+    /// Of the world, for shapes that differ from seed to seed.
+    pub seed: u64
     pub knobs: Vec<Knob>
     pub materials: Vec<Material>
     pub biomes: Vec<Biome>
     pub covers: Vec<Cover>
     pub deposits: Vec<Deposit>
+    pub shapes: Vec<Shape>
     pub plants: Vec<Plant>
     pub creatures: Vec<Creature>
     pub structures: Vec<Structure>
@@ -20,9 +23,10 @@ pub struct Knob { pub name: str, pub default: f32, pub min: f32, pub max: f32, p
 /// An inclusive range.
 @derive(Copy, Eq) pub struct Span { pub lo: f32, pub hi: f32 }
 
-@derive(Copy, Eq) pub enum MaterialKind { Air, Fluid, Rock, Ore, Loose, Soil, Plant, Built }
+@derive(Copy, Eq) pub enum MaterialKind { Air, Fluid, Rock, Ore, Loose, Soil, Wood, Leaf, Plant, Built }
 
-/// `tint` makes its colour follow heat and rain, as grass does.
+/// `Leaf` fills its block, `Plant` is thin and stands in air, such as a flower. `tint` makes its colour follow heat and
+/// rain, as grass does.
 pub struct Material { pub name: str, pub kind: MaterialKind, pub color: u32, pub tint: bool = false }
 
 /// `surface` and `filler` name materials. `temperature` is in °C, `rain` in mm a year, `height` in blocks above the sea.
@@ -51,23 +55,6 @@ pub struct Deposit {
     pub preserve_abundance: bool = true
 }
 
-@derive(Copy, Eq) pub enum PlantKind { Tree, Shrub, Grass, Flower, Fungus, Water, Crop }
-
-/// `form` names a shape the vegetation stage can draw. `cover` is how many grow in a 32 by 32 area at its best.
-pub struct Plant {
-    pub name: str
-    pub kind: PlantKind
-    pub form: str
-    pub stem: str
-    pub leaf: str
-    pub height: Span
-    pub temperature: Span
-    pub rain: Span
-    pub fertility: Span = Span { lo: 0.0, hi: 1.0 }
-    pub cover: f32
-    pub tags: Vec<str> = []
-}
-
 pub struct Creature {
     pub name: str
     pub temperature: Span
@@ -93,8 +80,8 @@ pub const AIR: u16 = 0
 pub const ROCK: u16 = 1
 pub const WATER: u16 = 2
 
-pub fn Catalog.new() -> Catalog {
-    let c = Catalog { knobs: [], materials: [], biomes: [], covers: [], deposits: [], plants: [], creatures: [], structures: [] }
+pub fn Catalog.new(seed: u64 = 0) -> Catalog {
+    let c = Catalog { seed, knobs: [], materials: [], biomes: [], covers: [], deposits: [], shapes: [], plants: [], creatures: [], structures: [] }
     c.material("air", .Air, 0x000000)
     c.material("rock", .Rock, 0x7d7d7d)
     c.material("water", .Fluid, 0x2f5fb0)
@@ -122,6 +109,9 @@ pub fn Catalog.vary(mut c: Catalog, name: str, spread: f32) {
     }
     assert known
 }
+
+/// Random numbers for what a stage declares.
+pub fn Catalog.stream(c: Catalog, name: str) -> Stream { Stream.named(c.seed, name) }
 
 /// Adds a material, or finds the one already there. The number is what cubes store.
 pub fn Catalog.material(mut c: Catalog, name: str, kind: MaterialKind, color: u32) -> u16 {

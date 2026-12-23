@@ -2,7 +2,7 @@ namespace vein.engine
 
 /// Prepares a world: stages declare what they add, then the owner's settings are checked and applied.
 pub fn open(id: str, seed: u64, settings: Map<str, f32>) -> vein.World needs { vein.Pipeline } fails { BadSetting } {
-    let c = vein.Catalog.new()
+    let c = vein.Catalog.new(seed)
     declare_all(mut c)
     check_settings(c, settings)?
     vein.World.new(id, seed, move c, settings)
@@ -38,7 +38,7 @@ pub fn top_of(c: vein.Column, near: [vein.Feature]) -> i64 {
     for z in 0..32 {
         for x in 0..32 {
             let at = c.at(x, z)
-            top = top.max(c.height[at] + c.above).max(c.water[at])
+            top = top.max(c.height[at] + c.above.max(c.grown)).max(c.water[at])
         }
     }
     let high = top.ceil().to_i64()

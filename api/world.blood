@@ -13,7 +13,11 @@ pub struct World {
     pub ceiling: i64
     /// What the ground of each biome can be, first choice first, by the biome's number.
     pub grounds: Vec<Vec<Ground>>
-    /// Names that covers and biomes use and nobody declared. Tell the owner about them.
+    /// The plants that can grow in each biome, by its number.
+    pub flora: Vec<Flora>
+    /// The materials each plant stands on, by its number.
+    pub footing: Vec<Vec<u16>>
+    /// Names that covers, plants and biomes use and nobody declared. Tell the owner about them.
     pub missing: Vec<Missing>
     priv settings: Map<str, f32>
 }
@@ -31,6 +35,8 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
 
     let missing: Vec<Missing> = []
     let grounds = lay_grounds(catalog, mut missing)
+    let flora = lay_flora(catalog, mut missing)
+    let footing = lay_footing(catalog, mut missing)
     World {
         id: id.clone()
         seed
@@ -40,6 +46,8 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
         floor: read(values, "world.floor").to_i64()
         ceiling: read(values, "world.ceiling").to_i64()
         grounds: move grounds
+        flora: move flora
+        footing: move footing
         missing: move missing
         settings: move values
     }

@@ -1,0 +1,88 @@
+namespace vein.vegetation
+
+const WIDE: i64 = 65
+const TALL: i64 = 128
+/// Layers below the ground.
+const DEEP: i64 = 8
+/// Marks a cell as a leaf that hangs on no wood yet.
+const LOOSE: u16 = 0x8000
+/// Leaves farther than this from wood wither in Minecraft.
+const LEAF_REACH: u64 = 6
+
+/// Room to draw one plant in, used again for the next.
+pub struct Canvas { cells: Vec<u16>, used: Vec<u32> }
+
+/// An empty canvas.
+pub fn Canvas.new() -> Canvas { Canvas { cells: std.Vec.filled<u16>((WIDE * WIDE * TALL).to_u64(), 0), used: [] } }
+
+@inline priv fn cell_of(x: i64, y: i64, z: i64) -> Option<u64> {
+    let i = x + WIDE / 2
+    let j = y + DEEP
+    let k = z + WIDE / 2
+    if i < 0 || i >= WIDE || j < 0 || j >= TALL || k < 0 || k >= WIDE { return .None }
+    .Some(((j * WIDE + k) * WIDE + i).to_u64())
+}
+
+/// Wood and stone replace what is there.
+pub fn Canvas.solid(mut c: Canvas, x: i64, y: i64, z: i64, material: u16) {
+    if cell_of(x, y, z) is .Some(at) {
+        if c.cells[at] == 0 { c.used.push(at.to_u32()) }
+        c.cells[at] = material
+    }
+}
+
+/// Leaves fill only what is empty.
+pub fn Canvas.leaf(mut c: Canvas, x: i64, y: i64, z: i64, material: u16) {
+    if cell_of(x, y, z) is .Some(at) {
+        if c.cells[at] == 0 {
+            c.used.push(at.to_u32())
+            c.cells[at] = material | LOOSE
+        }
+    }
+}
+
+/// Turns the drawing into a shape and clears the canvas. Leaves too far from wood fall off. `cap` lies on some of the
+/// leaves that see the sky.
+pub fn Canvas.finish(mut c: Canvas, mut catalog: vein.Catalog, cap: Option<u16>) -> u16 {
+    let parts: Vec<vein.Part> = []
+    let edge: Vec<u32> = []
+    for at in c.used { if c.cells[at.to_u64()] & LOOSE == 0 { edge.push(at) } }
+    for at in edge { parts.push(part_at(at, c.cells[at.to_u64()])) }
+    for _ in 0..LEAF_REACH {
+        let next: Vec<u32> = []
+        for at in edge {
+            for side in [1i64, -1, WIDE, 0 - WIDE, WIDE * WIDE, 0 - WIDE * WIDE] {
+                let n = at.to_i64() + side
+                if n >= 0 && n < WIDE * WIDE * TALL {
+                    let m = c.cells[n.to_u64()]
+                    if m & LOOSE != 0 {
+                        c.cells[n.to_u64()] = m ^ LOOSE
+                        parts.push(part_at(n.to_u32(), m ^ LOOSE))
+                        next.push(n.to_u32())
+                    }
+                }
+            }
+        }
+        edge = move next
+    }
+    if cap is .Some(m) {
+        for i in 0..parts.len() {
+            let p = parts[i]
+            let over = cell_of(p.x.to_i64(), p.y.to_i64() + 1, p.z.to_i64())
+            if over is .Some(at) { if p.y >= 0 && c.cells[at] == 0 { parts.push(vein.Part { x: p.x, y: p.y + 1, z: p.z, material: m }) } }
+        }
+    }
+    for at in c.used { c.cells[at.to_u64()] = 0 }
+    c.used.clear()
+    catalog.shape(move parts, true)
+}
+
+priv fn part_at(at: u32, material: u16) -> vein.Part {
+    let i = at.to_i64()
+    vein.Part {
+        x: (i % WIDE - WIDE / 2).to_i8()
+        y: (i / (WIDE * WIDE) - DEEP).to_i16()
+        z: (i / WIDE % WIDE - WIDE / 2).to_i8()
+        material
+    }
+}

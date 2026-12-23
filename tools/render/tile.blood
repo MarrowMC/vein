@@ -72,7 +72,12 @@ priv fn block_tile(l: vein.Land, colors: [u32], c: vein.Column, near: [vein.Feat
     let room = vein.Cube.new(c.cx, from, c.cz, c.step)
     for i in 0..count {
         if vein.engine.cube(l, c, near, from + i.to_i64(), mut room)? {
-            for k in 0..vein.CUBE_VOLUME { blocks[i * vein.CUBE_VOLUME + k] = room.blocks[k] }
+            for k in 0..vein.CUBE_VOLUME {
+                // Flowers and grass are too thin to draw as blocks.
+                let thin = l.world.catalog.materials[room.blocks[k].to_u64()].kind is .Plant
+                let deep = (room.y + (k / 1024).to_i64() * c.step).to_f32() + 0.5 < c.water[c.at(k % 32, k / 32 % 32)]
+                blocks[i * vein.CUBE_VOLUME + k] = if !thin { room.blocks[k] } else if deep { vein.WATER } else { vein.AIR }
+            }
         }
     }
     let low = (from * tall).to_f32()

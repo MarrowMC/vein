@@ -18,7 +18,7 @@ test "a cube is made without the heap and forgets the cube before it" {
         let c = vein.engine.column(l, 1, 1, 1)?
         let used = vein.Cube.new(0, 0, 0, 1)
         let top = vein.engine.top_of(c, c.features).div_floor(32)
-        refill(l, c, top, mut used)?
+        for cy in top - 5..=top { assert vein.engine.cube(l, c, c.features, cy, mut used)? }
         for cy in top - 5..=top {
             assert refill(l, c, cy, mut used)?
             let fresh = vein.Cube.new(1, cy, 1, 1)
@@ -39,6 +39,7 @@ test "blocks follow density, ground and water one by one" {
         for i in 0..vein.COLUMN_AREA {
             c.height[i] = (i % 23).to_f32() - 9.0
             c.water[i] = if i % 5 == 0 { vein.DRY } else { 6.5 }
+            c.small[i] = 0
         }
         let out = vein.Cube.new(0, 0, 0, 1)
         for cy in -1..=0i64 {

@@ -37,7 +37,7 @@ pub struct Atlas {
     pub wind_z: Vec<f32>
     /// Erosion: loose material laid down, in blocks.
     pub sediment: Vec<f32>
-    /// Hydrology: water passing through in cubic blocks a second, the point it runs to next, and the water level
+    /// Erosion: water passing through in cubic blocks a second and the point it runs to next. Hydrology: the water level
     /// (`DRY` where there is none; 0 at sea).
     pub flow: Vec<f32>
     pub down: Vec<u32>

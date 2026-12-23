@@ -1,1 +1,1 @@
-Package { name: "vein.vegetation", deps: [Dep { name: "vein" }] }
+Package { name: "vein.vegetation", deps: [Dep { name: "vein" }], test_deps: [Dep { name: "vein.biomes" }] }
