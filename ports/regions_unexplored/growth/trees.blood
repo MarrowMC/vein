@@ -2,15 +2,16 @@ namespace vein.regions_unexplored
 
 /// A tall middle with lower columns leaning on it, and rings of four branches that get longer further down.
 priv fn redwood_trunk(c: std.json.Cursor, mut d: vein.compatibility.Drawing) -> bool fails { std.json.Bad } {
-    let heights: Vec<std.json.Cursor> = []
-    let all = c.field("base_trunk_heights")?
-    while all.next_elem()? is .Some(h) { heights.push(h) }
+    let heights = c.field("base_trunk_heights")?
+    let all = heights
+    let count: u64 = 0
+    while all.next_elem()? is .Some(_) { count += 1 }
     column(mut d, 0, 0, d.tall)
     for w in ways() {
         // Around the foot: beside it, on its corners, then two blocks out and next to those.
         for spot in [(1i64, 0i64, 0u64), (1i64, 1i64, 1u64), (2i64, 0i64, 2u64), (2i64, 1i64, 3u64), (1i64, 2i64, 3u64)] {
-            if spot.2 < heights.len() {
-                let tall = d.dice.sample(heights[spot.2])?
+            if spot.2 < count {
+                let tall = d.dice.sample(heights.index(spot.2)?)?
                 column(mut d, w.x * spot.0 - w.z * spot.1, w.z * spot.0 + w.x * spot.1, tall)
             }
         }
@@ -82,7 +83,9 @@ priv fn random_branches(c: std.json.Cursor, mut d: vein.compatibility.Drawing) -
         let x = s.x + w.x
         let z = s.z + w.z
         // The ground is as much in the way as wood is.
-        if s.y < open || !((0..=open.to_u64()).all { i => d.is_free(x, s.y - i.to_i64(), z) }) { continue }
+        let free = s.y >= open
+        for i in 0..=open { free = free && d.is_free(x, s.y - i, z) }
+        if !free { continue }
         branch(mut d, block, w, x, s.y, z, leafy)
     }
     true

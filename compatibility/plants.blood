@@ -58,7 +58,7 @@ priv fn Pack.sprouts_of(mut p: Pack, id: str, made: bool, name: str, at: Spread,
         p.note(id, "no such feature in the mod")
         return
     }
-    p.sprouts_in(std.json.Cursor.new(text), if made { id } else { name }, at, mut out, depth + 1)?
+    p.sprouts_in(std.json.Cursor.new(text), name, at, mut out, depth + 1)?
 }
 
 /// Goes through a feature written out: one with a place, a choice between several, or a plant.
@@ -125,7 +125,7 @@ priv fn grow(mut c: vein.Catalog, mut p: Pack, s: Sprout, biomes: [str]) needs {
             p.note(s.kind, "a kind of feature Vein does not make yet")
             return
         }
-        let .Some(shape) = d.finish(mut c, mut p) else { continue }
+        let .Some(shape) = d.shaped(mut c, mut p) else { continue }
         looks.push(vein.Look { shape })
         reach += c.shapes[shape.to_u64()].reach
         if i == 0 {

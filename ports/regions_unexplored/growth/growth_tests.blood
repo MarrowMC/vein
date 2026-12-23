@@ -1,0 +1,64 @@
+namespace vein.regions_unexplored
+
+const TREE: str = r#"{"type": "minecraft:tree", "config": {
+    "trunk_provider": {"type": "minecraft:simple_state_provider", "state": {"Name": "demo:log", "Properties": {"axis": "y"}}},
+    "foliage_provider": {"type": "minecraft:simple_state_provider", "state": {"Name": "demo:leaves"}},
+    "trunk_placer": TRUNK, "foliage_placer": {"type": "regions_unexplored:CROWN", "radius": 0, "offset": 0}, "decorators": [EXTRA]}}"#
+const STRAIGHT: str = r#"{"type": "minecraft:straight_trunk_placer", "base_height": 12, "height_rand_a": 0, "height_rand_b": 0}"#
+const REDWOOD: str = r#"{"type": "regions_unexplored:redwood", "height": 30, "base_trunk_heights": [8, 5, 3], "branch_counts": [2, 1, 1], "branch_offset": 3}"#
+
+priv fn world(made: str) -> vein.Catalog fails { std.json.Bad } {
+    let p = vein.compatibility.Pack.new()
+    p.put("data/demo/worldgen/biome/wood.json", std.bytes.of_str(r#"{"temperature": 0.8, "downfall": 0.4, "features": [["demo:tree"]]}"#))
+    p.put("data/demo/worldgen/placed_feature/tree.json", std.bytes.of_str(r#"{"feature": MADE, "placement": []}"#.replace("MADE", made)))
+    let c = provide { vein.compatibility.PlainGrowth, Growth } { vein.compatibility.read_mods(mut p, vein.compatibility.Guide.read("") catch { _ => fail std.json.Bad.NotFound }) }
+    assert p.notes.is_empty()
+    c
+}
+
+priv fn tree(trunk: str, crown: str, extra: str) -> str { TREE.replace("TRUNK", trunk).replace("CROWN", crown).replace("EXTRA", extra) }
+
+priv fn spots(c: vein.Catalog, plant: u64, start: str) -> Vec<vein.Part> {
+    c.shapes[c.plants[plant].looks[0].shape.to_u64()].parts.filter { a => c.materials[a.material.to_u64()].name.starts_with(start) }
+}
+
+test "a redwood stands on a wide foot and its branches get longer further down" {
+    let c = world(tree(REDWOOD, "redwood", ""))?
+    let logs = spots(c, 0, "demo:log")
+    assert logs.filter { a => a.y == 0 }.len() == 13
+    assert logs.filter { a => a.x == 0 && a.z == 0 }.len() == 30
+    let far: i64 = 0
+    let last: i64 = 0
+    for a in logs { if a.y > 10 && a.x.to_i64() > far { far = a.x.to_i64() } }
+    for a in logs { if a.y > 25 && a.x.to_i64() > last { last = a.x.to_i64() } }
+    assert far == 3 && last == 1
+    // The crown ends five leaves above the wood.
+    assert spots(c, 0, "demo:leaves").any { a => a.y == 34 }
+}
+
+test "a maple keeps its crown at the top" {
+    let c = world(tree(STRAIGHT, "maple", ""))?
+    let leaves = spots(c, 0, "demo:leaves")
+    assert leaves.len() > 40
+    assert leaves.all { a => a.y >= 7 && a.y <= 13 && a.x.abs() <= 2 }
+}
+
+test "branches hang on the trunk and litter lies around it" {
+    let extra = r#"{"type": "regions_unexplored:random_branch", "probability": 1.0, "required_empty_blocks": 2, "branch_block": "demo:branch"},
+        {"type": "regions_unexplored:place_on_ground", "tries": 90, "block_state_provider": {"type": "regions_unexplored:randomized_ground_cover", "block": "demo:litter"}}"#
+    let c = world(tree(STRAIGHT, "maple", extra))?
+    let branches = spots(c, 0, "demo:branch[facing=")
+    assert !branches.is_empty()
+    assert branches.all { a => a.x.abs() + a.z.abs() == 1 && a.y >= 2 }
+    assert c.plants.len() == 2
+    assert c.plants[1].looks.len() == 4
+    assert c.materials.any { m => m.name == "demo:litter[facing=north,flower_amount=1]" }
+}
+
+test "a fallen tree is a stump and a log beside it" {
+    let c = world(r#"{"type": "regions_unexplored:fallen_tree", "config": {"trunk_provider": {"type": "minecraft:simple_state_provider", "state": {"Name": "demo:log"}}, "log_length": 7}}"#)?
+    let logs = spots(c, 0, "demo:log")
+    assert logs.len() == 6
+    assert logs.all { a => a.y == 0 }
+    assert !(logs.any { a => a.x.abs() + a.z.abs() == 1 })
+}

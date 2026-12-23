@@ -133,5 +133,8 @@ priv fn home(cold: f32, warm: f32, dry: f32, wet: f32, height: vein.Span) -> Opt
 
 /// Whether a plant of the game is two blocks high.
 priv fn is_double(name: str) -> bool {
-    ["tall_grass", "large_fern", "sunflower", "lilac", "rose_bush", "peony"].contains(name)
+    match name {
+        "tall_grass" | "large_fern" | "sunflower" | "lilac" | "rose_bush" | "peony" => true
+        _ => false
+    }
 }

@@ -106,7 +106,7 @@ pub fn Drawing.wood_spots(d: Drawing) -> Vec<End> {
 }
 
 /// Makes it a shape of the catalog. Blocks that point somewhere keep it from being turned.
-priv fn Drawing.finish(d: Drawing, mut c: vein.Catalog, mut p: Pack) -> Option<u16> {
+pub fn Drawing.shaped(d: Drawing, mut c: vein.Catalog, mut p: Pack) -> Option<u16> {
     if d.cells.is_empty() { return .None }
     let ids: Vec<u16> = []
     for n in d.names {
