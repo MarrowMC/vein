@@ -4,7 +4,7 @@ namespace vein.bench
 pub struct Timing { pub name: str, pub runs: u64, pub each_us: f64, pub budget_us: f64 }
 
 /// Times every scale of the pipeline on a mountainous place, so changes can be compared.
-pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { std.tasks.Tasks, vein.Pipeline } fails { vein.Unloaded } {
+pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { vein.Pipeline } fails { vein.Unloaded } {
     let out: Vec<Timing> = []
     let w = l.world.clone()
     let fresh = vein.Land.new(move w)
