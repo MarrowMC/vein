@@ -37,6 +37,14 @@ export class Settings {
     this.build();
   }
 
+  /** Takes over the settings an address asks for. */
+  async wish({ preset, seed, set }) {
+    const now = this.text();
+    Object.assign(this, { preset, seed });
+    this.changed = new Map(set.split(',').filter(Boolean).map(s => s.split(':')).map(([k, v]) => [k, +v]));
+    if (this.text() !== now) await this.send();
+  }
+
   build() {
     const { about } = world;
     this.pick = make('select', { id: 'preset', onchange: () => { this.preset = this.pick.value; this.changed.clear(); this.send(); } });
@@ -73,14 +81,14 @@ export class Settings {
     };
     slide.oninput = () => {
       const t = slide.value / STEPS;
-      set(d.curve !== 1 && Math.abs(t - 0.5) < 0.012 ? d.default : tidy(d.min + span * t ** d.curve, d.min, d.max));
+      set(d.curve !== 1 && Math.abs(t - 0.5) < 0.012 ? d.usual : tidy(d.min + span * t ** d.curve, d.min, d.max));
     };
     type.onchange = () => {
       const v = parseFloat(type.value.replace(',', '.'));
       if (Number.isFinite(v)) set(Math.min(d.max, Math.max(d.min, v))); else this.show(d.name);
     };
     back.onclick = () => { this.changed.delete(d.name); this.show(d.name); this.send(); };
-    row.onpointerenter = row.onfocus = () => { this.at.help.textContent = `${d.help} From ${plain(d.min)} to ${plain(d.max)}, usually ${plain(d.default)}.`; };
+    row.onpointerenter = row.onfocus = () => { this.at.help.textContent = `${d.help} From ${plain(d.min)} to ${plain(d.max)}, usually ${plain(d.usual)}.`; };
     row.addEventListener('focusin', row.onfocus);
     this.dials.set(d.name, { row, slide, type, place: v => STEPS * ((v - d.min) / span) ** (1 / d.curve) });
     return row;

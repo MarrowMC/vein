@@ -109,8 +109,8 @@ export class FlyView {
 
   /** Finds the land under the pointer by walking along the line of sight. */
   point(e) {
-    const t = turn(this.look, this.tilt), y = Math.tan(FOV / 2), x = y * innerWidth / innerHeight;
-    const u = (e.clientX / innerWidth * 2 - 1) * x, v = (1 - e.clientY / innerHeight * 2) * y;
+    const t = turn(this.look, this.tilt), { clientWidth: wide, clientHeight: high } = this.canvas, y = Math.tan(FOV / 2), x = y * wide / high;
+    const u = (e.offsetX / wide * 2 - 1) * x, v = (1 - e.offsetY / high * 2) * y;
     const d = t.ahead.map((a, i) => a + t.right[i] * u + t.up[i] * v);
     for (let far = 2; far < this.far; far *= 1.004) {
       const px = this.x + d[0] * far, pz = this.z + d[2] * far;
@@ -135,7 +135,7 @@ export class FlyView {
   }
 
   resize() {
-    const gl = this.gl, w = Math.round(innerWidth * devicePixelRatio), h = Math.round(innerHeight * devicePixelRatio);
+    const gl = this.gl, w = Math.max(1, Math.round(this.canvas.clientWidth * devicePixelRatio)), h = Math.max(1, Math.round(this.canvas.clientHeight * devicePixelRatio));
     if (this.canvas.width === w && this.canvas.height === h && this.frame) return;
     this.canvas.width = w; this.canvas.height = h;
     this.frame ??= gl.createFramebuffer();

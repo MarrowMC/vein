@@ -6,8 +6,7 @@ export const world = { id: 'first', turn: 0, about: null };
 export async function loadWorld() {
   const answer = await fetch(`/world?world=${encodeURIComponent(world.id)}`);
   if (!answer.ok) throw new Error(await answer.text());
-  world.about = await answer.json();
-  world.turn = world.about.turn;
+  return answer.json();
 }
 
 export async function ask(path, query, signal) {
@@ -46,11 +45,11 @@ export class Feed {
     try {
       const at = tiles.map(t => `${t.step}.${t.x}.${t.z}`).join();
       const bytes = await ask(this.path, { ...query, at }, stop.signal);
-      if (stop.signal.aborted) return;
+      stop.signal.throwIfAborted();
       this.failed = '';
       tiles.forEach((t, i) => this.got(t, bytes, i * this.size));
     } catch (e) {
-      if (stop.signal.aborted) return;
+      if (stop.signal.aborted) { for (const t of tiles) t.asked = false; return; }
       this.failed = e.message;
       setTimeout(() => { for (const t of tiles) t.asked = false; }, 1000);
     } finally {
@@ -58,3 +57,15 @@ export class Feed {
     }
   }
 }
+
+async function post(path, query) {
+  const answer = await fetch(`${path}?${new URLSearchParams({ world: world.id, ...query })}`, { method: 'POST', headers: { 'X-Vein': '1' } });
+  if (!answer.ok) throw Object.assign(new Error(await answer.text()), { status: answer.status });
+  world.about = await answer.json();
+  world.turn = world.about.turn;
+}
+
+/** Makes the world anew from a preset, a seed and changed settings. */
+export const change = choice => post('/world', choice);
+/** Keeps settings as a preset. */
+export const save = choice => post('/save', choice);
