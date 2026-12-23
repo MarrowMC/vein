@@ -57,7 +57,7 @@ priv fn Screen.seed_field(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
     let ready = e.submitted || (s.typing && !e.focused)
     s.typing = e.focused
     if e.changed { s.words = e.value.clone() }
-    let seed = vein.setup.seed_of(s.words)
+    let seed = vein.minecraft.seed_of(s.words)
     if ready && s.words != "" && s.seed != .Some(seed) {
         let words = s.words.clone()
         s.reseed(seed)

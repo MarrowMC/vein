@@ -14,14 +14,8 @@ pub fn on_chunk_gen() needs { marrow.ChunkGen, std.tasks.Tasks } {
 }
 
 priv fn claim(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
-    let bottom = call.world_min_y.to_i64()
-    let settings: Map<str, f32> = Map.new()
-    settings.insert("world.floor", bottom.to_f32())
-    settings.insert("world.ceiling", (bottom + call.world_height.to_i64()).to_f32())
-    let w = vein.engine.open("minecraft:overworld", call.seed, settings) catch {
-        // Marrow then leaves the dimension to the game.
-        vein.engine.BadSetting { .. } => return
-    }
+    // Without a world, Marrow leaves the dimension to the game.
+    let .Some(w) = world_of(call) else { return }
     let p = vein.minecraft.Palette.new(w.catalog, { n => marrow.ChunkGen.add_block(n) }, { n => marrow.ChunkGen.add_biome(n) })
     let land = vein.Land.new(move w)
     if call.wants_spawn {
@@ -30,6 +24,23 @@ priv fn claim(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
     match std.hot.try_box_new_shared(vein.minecraft.Live.open(move land, move p)) {
         .Ok(state) => marrow.ChunkGen.claim(state)
         .Err(l) => l.release()
+    }
+}
+
+/// The world with the settings kept in it, as high and as deep as the game has it. A setting that this Vein lacks is left out.
+fn world_of(call: marrow.ChunkCall) -> Option<vein.World> needs { marrow.ChunkGen, vein.Pipeline } {
+    let bottom = call.world_min_y.to_i64()
+    let settings = kept_settings()
+    settings.insert("world.floor", bottom.to_f32())
+    settings.insert("world.ceiling", (bottom + call.world_height.to_i64()).to_f32())
+    loop {
+        let w = vein.engine.open("minecraft:overworld", call.seed, settings.clone()) catch {
+            vein.engine.BadSetting { key, .. } => {
+                if decided(key) || settings.remove(key).is_none() { return .None }
+                continue()
+            }
+        }
+        return .Some(move w)
     }
 }
 

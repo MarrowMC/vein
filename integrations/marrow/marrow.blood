@@ -5,6 +5,6 @@ Mod {
     side: .Both
     mc: ["26.1.2"]
     caps: [.Gen, .Hud, .Input, .Render, .WorldRead, .WorldWrite]
-    hooks: [.ChunkGen, .Init, .Shutdown, .ClientTick, .ServerTick, .Hud2d, .Background]
+    hooks: [.ChunkGen, .Init, .Shutdown, .ClientTick, .ServerTick, .Hud2d, .Input, .Background]
     deps: []
 }

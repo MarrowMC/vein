@@ -1,0 +1,128 @@
+namespace vein.marrow
+
+/// The game on its Create New World page, before any world. `typed` is in the seed field.
+fn page_with(typed: str) -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = marrow.sim_new()
+    marrow.sim_new_world_page(sim, .Some(typed.clone()))
+    sim
+}
+
+/// One click on a thing on the screen, and what follows from it.
+fn click(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
+    marrow.sim_click(sim, id)
+    on_hud_2d()
+    play(sim)
+}
+
+/// Whether the page is kept from seeing a key.
+fn taken(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> bool needs { marrow.Core, marrow.Input } {
+    marrow.sim_set_event_cancelled(sim, false)
+    on_input()
+    marrow.sim_event_cancelled(sim)
+}
+
+test "the page for new worlds gets the seed and the settings, and makes the world" {
+    let sim = page_with("glacier")
+    provide { std.tasks.PoolTasks } { provide { marrow.SimHostV2(sim), vein.standard.Stages } {
+        on_init()
+        play(sim)
+        assert says(sim, "Shape your Vein world") && !taken(sim)
+        press(sim)
+        assert !peek() { mut s => s.open }
+        click(sim, "vein.open")
+        assert taken(sim)
+        assert peek() { mut s => s.open && s.seed == .Some(vein.minecraft.seed_of("glacier")) && s.mark().is_none() }
+        assert says(sim, "Create world") && !says(sim, "Preview only")
+        click(sim, "vein.preset.Extreme")
+        peek() { mut s => s.turn_dial("climate.warmth", 21.5) }
+        click(sim, "vein.create")
+        let (kept, made) = marrow.sim_new_world(sim)
+        assert made == 1 && marrow.new_world_seed() == .Some("108181935")
+        assert kept.starts_with("# Vein\n") && !kept.contains("world.floor")
+        assert opened_with(kept, "terrain.peak_height") == .Some(3600.0) && opened_with(kept, "climate.warmth") == .Some(21.5)
+        assert !peek() { mut s => s.open } && !taken(sim)
+        on_shutdown()
+    } }
+    marrow.sim_close(move sim)
+}
+
+test "going back to the page keeps the choice, and a field left empty gets a seed" {
+    let sim = page_with(" ")
+    provide { marrow.SimHostV2(sim) } {
+        on_init()
+        play(sim)
+        click(sim, "vein.open")
+        let seed = peek() { mut s => s.seed ?? 0 }
+        assert seed != 0
+        marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+        assert taken(sim)
+        on_client_tick()
+        let (kept, made) = marrow.sim_new_world(sim)
+        assert made == 0 && kept.starts_with("# Vein\n")
+        assert marrow.new_world_seed() == .Some(vein.minecraft.seed_text(seed))
+        assert !peek() { mut s => s.open }
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "a page that goes away takes the screen with it" {
+    let sim = page_with("1")
+    provide { marrow.SimHostV2(sim) } {
+        on_init()
+        play(sim)
+        click(sim, "vein.open")
+        marrow.sim_new_world_page(sim, .None)
+        play(sim)
+        assert !peek() { mut s => s.open || s.page || s.over }
+        assert !taken(sim)
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "a game that takes no settings leaves the screen open and says so" {
+    let sim = page_with("1")
+    provide { marrow.SimHostV2(sim) } {
+        on_init()
+        play(sim)
+        click(sim, "vein.open")
+        peek() { mut s =>
+            for i in 0..600 { s.changed.insert("no.setting.has.such.a.long.name.as.this.one.$i", 1.0) }
+        }
+        click(sim, "vein.create")
+        play(sim)
+        assert says(sim, "did not take the settings")
+        let (_, made) = marrow.sim_new_world(sim)
+        assert made == 0 && peek() { mut s => s.open && !s.create }
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+/// A setting of the world that opens with `text` kept in it.
+fn opened_with(text: str, knob: str) -> Option<f32> needs { vein.Pipeline } {
+    let s = marrow.sim_chunk_new()
+    let call = marrow.ChunkCall { phase: .Claim, dim: marrow.chunk_dim_hash("minecraft:overworld"), seed: 7, chunk_x: 0, chunk_z: 0, world_min_y: -2032, world_height: 4064, min_y: -2032, sections: 24, state: 0 }
+    marrow.sim_chunk_begin(s, call)
+    if text != "" { marrow.sim_chunk_settings(s, text) }
+    let w = provide { marrow.SimChunkMem(s) } { provide { marrow.BmodChunkGenLayer } { world_of(call) } }
+    marrow.sim_chunk_close(move s)
+    match move w {
+        .Some(w) => .Some(w.knob(knob))
+        .None => .None
+    }
+}
+
+test "a world keeps the settings it was made with, inside the heights of the game" {
+    provide { std.tasks.PoolTasks } { provide { vein.standard.Stages } {
+        let peak = "terrain.peak_height"
+        let own = opened_with("", peak)
+        let extreme = "# Vein\nterrain.peak_height = 3600\nworld.floor = -3008\n"
+        assert opened_with(extreme, peak) == .Some(3600.0) && opened_with(extreme, "world.floor") == .Some(-2032.0)
+        // Text of another mod, lines without a number, and a setting that this Vein does not have.
+        assert own.is_some() && opened_with("terrain.peak_height = 3", peak) == own
+        assert opened_with("# Vein\nterrain.peak_height = high\n[terrain", peak) == own
+        assert opened_with("# Vein\nterrain.peak_height = 420\ngone = 1\n", peak) == .Some(420.0)
+    } }
+}

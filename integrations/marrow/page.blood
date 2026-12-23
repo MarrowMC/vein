@@ -1,0 +1,69 @@
+namespace vein.marrow
+
+/// Tells the settings that Vein keeps with a world from those of other mods.
+const OWN: str = "Vein"
+
+/// Marrow calls this for every key and click, before the game gets it. While Vein's screen covers Minecraft's page,
+/// the page gets none of them.
+pub fn on_input() needs { marrow.Core, marrow.Input } {
+    let state = marrow.Core.state_handle_get()
+    if state == 0 { return }
+    let desk = desk_of(state)
+    let ours = std.sync.Shared.with_mutex(desk) { mut s => s.making || (s.over && marrow.Input.mouse_buttons() != 0) }
+    std.sync.Shared.release_mutex(move desk)
+    if ours { marrow.Core.cancel_event() }
+}
+
+/// The button on Minecraft's Create New World page that opens the screen over it.
+fn Screen.invite(mut s: Screen) needs { marrow.Core, marrow.UiV2 } {
+    s.over = false
+    if !s.page { return }
+    let .Some(typed) = marrow.new_world_seed() else { return }
+    let (vw, vh) = marrow.UiV2.viewport()
+    // The page's own buttons start 36 pixels above the bottom.
+    let r = marrow.rect(((vw - 150.0) * 0.5).floor(), vh - 62.0, 150.0, 20.0)
+    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    let wanted = finish("vein.open", "Shape your Vein world", r)
+    s.over = marrow.UiV2.hit_test(r)
+    marrow.UiV2.pop_layer()
+    if !wanted { return }
+    s.show(Place { x: 0, z: 0 })
+    s.making = true
+    s.reseed(if typed.trim().is_empty() { vein.setup.seed_of("${marrow.Core.wall_time_ns()} first") >> 1 } else { vein.minecraft.seed_of(typed) })
+}
+
+/// Gives the page what was chosen once the screen is left, so that its own Create button makes the same world.
+fn Screen.tick_page(mut s: Screen) needs { marrow.Core, marrow.Input, marrow.WorldWrite } {
+    if !s.open { return }
+    if !s.page { return s.hide() }
+    if !s.create && !s.leaving && !marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) { return }
+    let kept = marrow.WorldWrite.new_world(.Settings, s.kept())
+        && marrow.WorldWrite.new_world(.Seed, vein.minecraft.seed_text(s.seed ?? 0))
+        && (!s.create || marrow.WorldWrite.new_world(.Create, ""))
+    if kept { return s.hide() }
+    s.create = false
+    s.leaving = false
+    s.problem = "Minecraft did not take the settings. Try again."
+}
+
+/// The settings as they are kept with a world: a line for each, which a profile may hold too.
+priv fn Screen.kept(s: Screen) -> str {
+    let out = "# $OWN\n"
+    s.settings().for_each { key, v => out.push("$key = $v\n") }
+    out
+}
+
+/// What Vein kept with the world that opens. Text of another mod, or none, leaves everything to the world's own character.
+fn kept_settings() -> Map<str, f32> needs { marrow.ChunkGen } {
+    let out: Map<str, f32> = Map.new()
+    let bytes = std.Vec.filled<u8>(marrow.NEW_WORLD_MAX_BYTES, 0)
+    let long = std.num.min(marrow.ChunkGen.settings(mut bytes), bytes.len())
+    let text = std.text.from_utf8_slice(bytes[0..long]) catch { std.Malformed => return out }
+    if !text.starts_with("# $OWN\n") { return out }
+    for line in text.lines() {
+        let at = line.find(" = ") catch { NotFound => continue }
+        let v = std.num.parse_f64(line[at + 3..]) catch { std.Malformed => continue }
+        out.insert(line[..at].clone(), v.to_f32())
+    }
+    out
+}

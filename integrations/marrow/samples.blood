@@ -6,7 +6,7 @@ const SAMPLE_SEED: u64 = 12345
 /// Takes the picture of the next preset that has none. False when all have one.
 fn sample(desk: std.sync.Shared<std.sync.Mutex<Screen>>) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
     let next: Option<(u64, u64, Map<str, f32>)> = std.sync.Shared.with_mutex(desk) { mut s =>
-        if s.sampled == s.presets.len() { .None } else { .Some((s.sampled, s.presets.len(), s.presets[s.sampled].settings.clone())) }
+        if s.sampled == s.presets.len() { .None } else { .Some((s.sampled, s.presets.len(), in_game(s.presets[s.sampled].settings))) }
     }
     let .Some((n, all, settings)) = next else { return false }
     let px = try { sampled(settings)? } catch {

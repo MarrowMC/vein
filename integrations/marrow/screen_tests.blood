@@ -288,7 +288,7 @@ test "all settings can be searched, and a typed seed is looked at" {
         on_hud_2d()
         peek() { mut s => s.typing = true }
         on_hud_2d()
-        assert peek() { mut s => s.seed == .Some(vein.setup.seed_of("glacier")) && s.words == "glacier" }
+        assert peek() { mut s => s.seed == .Some(vein.minecraft.seed_of("glacier")) && s.words == "glacier" }
         marrow.sim_click(sim, "vein.advanced")
         on_hud_2d()
         play(sim)

@@ -19,7 +19,13 @@ fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.UiV2, marrow.GpuV2, ma
     s.scale(marrow.rect(stage.x + stage.w - 74.0, stage.y + stage.h * 0.22, 74.0, (stage.h * 0.56).floor()))
     let done: f32 = if low { 72.0 } else { 88.0 }
     s.buttons(marrow.rect(left, vh - foot - MARGIN, stage.w - done - MARGIN, foot), low)
-    if finish("vein.done", "Done", marrow.rect(vw - MARGIN - done, vh - MARGIN - 20.0, done, 20.0)) { s.leaving = true }
+    let end = marrow.rect(vw - MARGIN - done, vh - MARGIN - 20.0, done, 20.0)
+    if s.making {
+        if finish("vein.create", "Create world", end) { s.create = true }
+        if button("vein.options", "Game options", false, marrow.rect(end.x, end.y - 18.0, end.w, 14.0)) { s.leaving = true }
+    } else if finish("vein.done", "Done", end) {
+        s.leaving = true
+    }
     s.panel(marrow.rect(MARGIN, MARGIN, side, vh - MARGIN * 2.0), low)
     marrow.UiV2.pop_layer()
 }

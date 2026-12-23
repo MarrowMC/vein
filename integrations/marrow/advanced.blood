@@ -58,6 +58,7 @@ priv fn Screen.list(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
 
 /// Whether a setting has the word that is searched for in its name, its group or its help.
 priv fn fits(g: vein.setup.Group, d: vein.setup.Dial, wanted: str) -> bool {
+    if decided(d.knob.name) { return false }
     if wanted.is_empty() { return true }
     std.text.ascii_lower_str("${d.title} ${g.title} ${d.knob.help}").contains(wanted)
 }

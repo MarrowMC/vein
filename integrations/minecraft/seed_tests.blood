@@ -1,0 +1,20 @@
+namespace vein.minecraft
+
+test "a seed is read as the game reads it" {
+    assert seed_of(" 42 ") == 42 && seed_of("+7") == 7 && seed_of("-0") == 0
+    assert seed_of("-5") == 18446744073709551611
+    assert seed_of("-9223372036854775808") == 9223372036854775808
+    // What Java's Long.parseLong refuses goes through String.hashCode.
+    assert seed_of("9223372036854775808") == 18446744071936400419
+    assert seed_of("99999999999999999999") == 1260560192
+    assert seed_of("1_000") == 48130338
+    assert seed_of("glacier") == 108181935
+    assert seed_of("Hello World") == 18446744072847006340
+    assert seed_of("🌋") == 1773135
+    assert seed_of("--5") == hashed("--5") && seed_of("-") == 45
+}
+
+test "a seed that is written down is read as the same one" {
+    for seed in [0, 1, std.u64.MAX, 9223372036854775807, 9223372036854775808, 18446744072847006340] { assert seed_of(seed_text(seed)) == seed }
+    assert seed_text(18446744073709551611) == "-5"
+}

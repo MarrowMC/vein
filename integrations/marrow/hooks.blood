@@ -46,7 +46,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.GpuV2, marrow.Input 
     let state = marrow.Core.state_handle_get()
     if state == 0 { return }
     let desk = desk_of(state)
-    std.sync.Shared.with_mutex(desk) { mut s => if s.open { s.draw() } }
+    std.sync.Shared.with_mutex(desk) { mut s => if s.open { s.draw() } else { s.invite() } }
     std.sync.Shared.release_mutex(move desk)
 }
 
@@ -62,6 +62,8 @@ priv fn desk_of(state: u64) -> std.sync.Shared<std.sync.Mutex<Screen>> {
 }
 
 priv fn Screen.tick(mut s: Screen) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite } {
+    s.page = marrow.new_world_seed().is_some()
+    if s.page || s.making { return s.tick_page() }
     let down = marrow.Input.key_down(KEY)
     let pressed = !s.key && !s.typing && (down || marrow.Input.key_just_pressed(KEY))
     s.key = down

@@ -35,6 +35,12 @@ struct Screen {
     key: bool = false
     /// Set by the button that finishes the screen.
     leaving: bool = false
+    /// Minecraft's Create New World page is there, and the pointer is on the button that Vein puts on it.
+    page: bool = false
+    over: bool = false
+    /// The screen was opened from that page, and somebody wants the world made.
+    making: bool = false
+    create: bool = false
     /// The seed that is looked at, and the one of the world the player is in.
     seed: Option<u64> = .None
     /// The seed as it is written, and whether somebody is writing it.
@@ -97,6 +103,8 @@ fn Screen.show(mut s: Screen, me: Place) {
 fn Screen.hide(mut s: Screen) {
     s.open = false
     s.leaving = false
+    s.making = false
+    s.create = false
     s.typing = false
     s.grab = .None
     s.hover = .None
@@ -112,7 +120,7 @@ fn Screen.look_at(mut s: Screen, at: Place) {
 fn Screen.belongs(mut s: Screen, seed: u64) {
     if s.own.is_none() {
         s.seed = .Some(seed)
-        s.words = "$seed"
+        s.words = vein.minecraft.seed_text(seed)
     }
     s.own = .Some(seed)
 }
@@ -120,7 +128,7 @@ fn Screen.belongs(mut s: Screen, seed: u64) {
 /// Looks at the start of another world.
 fn Screen.reseed(mut s: Screen, seed: u64) {
     s.seed = .Some(seed)
-    s.words = "$seed"
+    s.words = vein.minecraft.seed_text(seed)
     s.start = .None
     s.back()
 }
@@ -210,7 +218,17 @@ fn Screen.pick(mut s: Screen, preset: u64) {
 }
 
 /// Every setting that is not left to the world's own character.
-fn Screen.settings(s: Screen) -> Map<str, f32> { vein.engine.merge(s.presets[s.preset].settings.clone(), s.changed) }
+fn Screen.settings(s: Screen) -> Map<str, f32> { in_game(vein.engine.merge(s.presets[s.preset].settings.clone(), s.changed)) }
+
+/// The lowest and the highest block of a world are the game's to choose.
+fn decided(knob: str) -> bool { knob == "world.floor" || knob == "world.ceiling" }
+
+/// Settings without the ones that the game decides.
+fn in_game(settings: Map<str, f32>) -> Map<str, f32> {
+    let out: Map<str, f32> = Map.new()
+    settings.for_each { key, v => if !decided(key) { out.insert(key.clone(), v) } }
+    out
+}
 
 /// The world to work on, while somebody looks at the screen and its seed is known.
 fn Screen.order(s: Screen) -> Option<Order> {
