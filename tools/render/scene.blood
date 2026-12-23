@@ -15,11 +15,7 @@ pub struct Scene {
 priv fn build(mut l: vein.Land, x: i64, z: i64, up: f32, far: f32, detail: f32, wedge: Wedge) -> Scene
     needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
     let (tree, leaves) = plan(x, z, up, far, detail, wedge)
-    let s = Scene { tree: move tree, tiles: [], top: vein.DRY, colors: [], kinds: [] }
-    for m in l.world.catalog.materials {
-        s.colors.push(m.color)
-        s.kinds.push(m.kind)
-    }
+    let s = Scene { tree: move tree, tiles: [], top: vein.DRY, colors: vein.look.colors(l.world.catalog), kinds: [m.kind for m in l.world.catalog.materials] }
     let last: Option<Leaf> = .None
     for f in leaves {
         let r = f.regional()
@@ -29,7 +25,7 @@ priv fn build(mut l: vein.Land, x: i64, z: i64, up: f32, far: f32, detail: f32, 
     }
     let blocky = [f for f in leaves if f.step <= BLOCK_STEP]
     let grown = growth(l, blocky)?
-    let made = std.tasks.par_map_dynamic(leaves, 2) { f => try tile(l, f, grown, s.tree.x0, s.tree.z0) }
+    let made = std.tasks.par_map_dynamic(leaves, 2) { f => try tile(l, s.colors, f, grown, s.tree.x0, s.tree.z0) }
     for r in move made {
         match move r {
             .Ok(t) => {
@@ -69,13 +65,13 @@ priv fn features(l: vein.Land, f: Leaf) -> Vec<vein.Feature> needs { vein.Pipeli
 /// One of the nine squares around a leaf, itself included.
 priv fn Leaf.beside(f: Leaf, q: i64) -> Leaf { Leaf { step: f.step, cx: f.cx + q % 3 - 1, cz: f.cz + q / 3 - 1 } }
 
-priv fn tile(l: vein.Land, f: Leaf, grown: Map<Leaf, Vec<vein.Feature>>, x0: i64, z0: i64) -> Tile
+priv fn tile(l: vein.Land, colors: [u32], f: Leaf, grown: Map<Leaf, Vec<vein.Feature>>, x0: i64, z0: i64) -> Tile
     needs { vein.Pipeline } fails { vein.Unloaded } {
     let c = vein.engine.column(l, f.cx, f.cz, f.step)?
     let x = (f.cx * 32 * f.step - x0).to_f32()
     let z = (f.cz * 32 * f.step - z0).to_f32()
-    if f.step > BLOCK_STEP { return flat_tile(l.world, c, x, z) }
+    if f.step > BLOCK_STEP { return flat_tile(l.world, colors, c, x, z) }
     let near: Vec<vein.Feature> = []
     for q in 0..9i64 { if grown.get_view(f.beside(q)) is .Some(v) { near.append_copy(v) } }
-    block_tile(l, c, near, x, z)?
+    block_tile(l, colors, c, near, x, z)?
 }

@@ -27,7 +27,7 @@ pub fn Scene.land(s: Scene, f: Frame, hit: Hit, at: Vec3, spread: f32) -> Vec3 {
     let flat = face_normal(hit.face, at.towards(f.eye, 0.5), at)
     let soft = if t.layers > 0 { t.bend(hit) } else { t.lean(at) }
     // A block that is only a pixel or two wide has no faces to see.
-    let round = if hit.face is .Smooth { 1.0 } else { ease(9.0, 2.5, t.size / (hit.t * spread).max(0.0001)) }
+    let round = if hit.face is .Smooth { 1.0 } else { vein.look.ease(9.0, 2.5, t.size / (hit.t * spread).max(0.0001)) }
     let n = flat.towards(soft, round.max(0.5)).unit()
     let open = if t.layers > 0 { t.openness(hit) } else { t.hollow(at) }
     let off = at.plus(soft.by(t.size * 1.3 * round.max(0.6)))
@@ -103,15 +103,15 @@ pub fn Tile.openness(t: Tile, hit: Hit) -> f32 {
 
 /// Colour of the ground at a hit, before light. The skin of the land takes the colour the ground has from afar.
 pub fn Scene.paint(s: Scene, t: Tile, hit: Hit) -> u32 {
-    let grain = 0.95 + 0.1 * tone(t.cx * 32 + (hit.cell % 32).to_i64() + hit.layer * 977, t.cz * 32 + (hit.cell / 32).to_i64())
-    if t.layers == 0 { return shade(t.color[hit.cell], grain) }
+    let grain = 0.95 + 0.1 * vein.look.tone(t.cx * 32 + (hit.cell % 32).to_i64() + hit.layer * 977, t.cz * 32 + (hit.cell / 32).to_i64())
+    if t.layers == 0 { return vein.look.shade(t.color[hit.cell], grain) }
     let p = (hit.cell / 32 + 4) * 40 + hit.cell % 32 + 4
     let above = t.low + (hit.layer + 1).to_f32() * t.size
     let id = if hit.layer < 0 { vein.ROCK } else { t.blocks[hit.layer.to_u64() * 1024 + hit.cell] }
     let kind = s.kinds[id.to_u64()]
-    if kind is .Soil | .Loose | .Rock && above >= t.height[p] - t.size * 1.5 { return shade(t.color[hit.cell], grain) }
-    if kind is .Rock { return shade(stone(s.colors[(if id == vein.ROCK { t.bedrock[p] } else { id }).to_u64()], above), grain) }
-    shade(s.colors[id.to_u64()], grain)
+    if kind is .Soil | .Loose | .Rock && above >= t.height[p] - t.size * 1.5 { return vein.look.shade(t.color[hit.cell], grain) }
+    if kind is .Rock { return vein.look.shade(vein.look.stone(s.colors[(if id == vein.ROCK { t.bedrock[p] } else { id }).to_u64()], above), grain) }
+    vein.look.shade(s.colors[id.to_u64()], grain)
 }
 
 /// Water seen from above: clear and green where shallow, dark where deep, with the sky on it at a low angle.

@@ -3,6 +3,7 @@ Package {
     deps: [
         Dep { name: "vein" }
         Dep { name: "vein.engine" }
+        Dep { name: "vein.look" }
         Dep { name: "image", source: .Blood }
     ]
 }
