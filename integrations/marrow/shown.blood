@@ -22,8 +22,10 @@ pub struct Shown {
     covered: bool
 }
 
-/// Most sheets sent to the graphics card in a frame.
+/// Sheets sent to the graphics card at once.
 const SENDS: u64 = 4
+/// Sheets go on being sent in a frame until this many nanoseconds have passed.
+const SEND_TIME: u64 = 2000000
 /// Tiles whose chunks are looked at in a frame.
 const CHECKS: u64 = 64
 /// The game's own chunks never reach further than this many blocks.
@@ -38,12 +40,25 @@ pub fn Shown.new() -> Shown {
 
 /// Tells the horizon where the eye is, and puts what it hands over on the graphics card. Land of an earlier turn goes.
 pub fn Shown.take(mut s: Shown, turn: u64, link: std.sync.Shared<std.sync.Mutex<vein.horizon.Board>>, pose: marrow.CameraPose) needs { marrow.GpuV2, marrow.WorldRead } {
-    if s.of != turn { s.clear() }
+    if s.of != turn {
+        s.clear()
+        s.change = vein.horizon.Change.new(SENDS)
+    }
     s.of = turn
     // Whole chunks, so that the horizon need not think again for every small step.
     let e = vein.horizon.Eye { x: pose.x.floor().to_i64() & -16, z: pose.z.floor().to_i64() & -16, up: LEAST_GAP }
-    std.sync.Shared.with(link) { l => vein.horizon.look(l, e, mut s.change) }
-    if s.change.add.is_empty() && s.change.drop.is_empty() { return }
+    let from = std.perf.now_ns()
+    loop {
+        std.sync.Shared.with(link) { l => vein.horizon.look(l, e, mut s.change) }
+        if s.change.add.is_empty() && s.change.drop.is_empty() { return }
+        s.send(pose)
+        if std.perf.now_ns() - from > SEND_TIME { return }
+        continue()
+    }
+}
+
+/// Does what the horizon said last.
+priv fn Shown.send(mut s: Shown, pose: marrow.CameraPose) needs { marrow.GpuV2, marrow.WorldRead } {
     if s.palette == 0 { s.palette = marrow.GpuV2.texture_upload_rgba8(PALETTE_SIDE, PALETTE_SIDE, palette(), 0) }
     for sheet in s.change.add {
         s.mold.cast(sheet)

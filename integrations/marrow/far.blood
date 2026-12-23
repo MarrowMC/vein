@@ -12,23 +12,32 @@ pub linear struct Far {
     priv world: Option<Greeting>
     /// Counts up with every change of world, so that work on the last one can tell it is over.
     priv turn: u64
+    /// When that was, in nanoseconds.
+    priv since: u64
+    /// How much of its land the log has told of.
+    priv told: Told
     /// Where new land comes from while some is being made: one, or none.
     priv boards: Vec<Board>
     /// What is on the graphics card.
     pub shown: Shown
 }
 
+/// What the log has said of a world's land.
+@derive(Copy, Eq) priv enum Told { Nothing, Covered, Settled }
+
 /// `far` is how many blocks away the land ends.
 priv linear struct Board { turn: u64, far: f32, link: std.sync.Shared<std.sync.Mutex<vein.horizon.Board>> }
 
 pub fn Far.new(move g: Greeting) -> Far {
-    Far { world: .Some(move g), turn: 1, boards: Vec.new_linear<Board>(), shown: Shown.new() }
+    Far { world: .Some(move g), turn: 1, since: std.perf.now_ns(), told: .Nothing, boards: Vec.new_linear<Board>(), shown: Shown.new() }
 }
 
 /// Goes to another world, or to none.
 pub fn Far.meet(mut f: Far, move g: Option<Greeting>) {
     f.world = move g
     f.turn += 1
+    f.since = std.perf.now_ns()
+    f.told = .Nothing
 }
 
 pub fn Far.release(move f: Far) {
@@ -109,10 +118,24 @@ pub fn Far.show(mut f: Far) needs { marrow.Core, marrow.GpuV2, marrow.WorldRead 
         return
     }
     f.shown.take(f.turn, f.boards.view_linear()[0].link, pose)
+    f.tell()
     if pose.dim != OVERWORLD { return }
     let far = f.boards.view_linear()[0].far
     marrow.GpuV2.far_view(far * HAZE, far)
     f.shown.draw(pose)
+}
+
+/// Logs once how long after the greeting the land covered the view, and once when it was as fine as it gets.
+priv fn Far.tell(mut f: Far) needs { marrow.Core } {
+    let ms = (std.perf.now_ns() - f.since) / 1000000
+    if f.told == .Nothing && f.shown.change.covered {
+        f.told = .Covered
+        marrow.Core.log(.Info, "distant land covers the view after $ms ms")
+    }
+    if f.told == .Covered && f.shown.change.settled {
+        f.told = .Settled
+        marrow.Core.log(.Info, "distant land is at full detail after $ms ms")
+    }
 }
 
 /// Lets go of all that is on the graphics card.
