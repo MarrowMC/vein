@@ -3,7 +3,7 @@ namespace vein.preview
 @derive(std.Json) priv struct ValueText { value: f32, text: str }
 
 priv fn value(l: vein.Land, layer: str, x: i64, z: i64, step: i64) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
-    let r = vein.setup.read(l, vein.render.layer(l.world, layer), x, z, step)?
+    let r = vein.setup.read(l, vein.look.layer(l.world, layer), x, z, step)?
     std.bytes.of_str(std.json.encode(ValueText { value: r.value, text: r.text }))
 }
 

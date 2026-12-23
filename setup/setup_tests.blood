@@ -1,24 +1,5 @@
 namespace vein.setup
 
-test "a saved profile reads back as the same settings" {
-    let preset = Preset.read("high", "# Tall.\n[terrain]\npeak_height = 2500\nhills = 0.3\n")
-    assert preset.help == "Tall."
-    let changed: Map<str, f32> = Map.new()
-    changed.insert("terrain.hills", 0.123)
-    changed.insert("climate.warmth", -3.5)
-    let c = Choice { preset, seed: 4, changed }
-    let again = Preset.read("mine", c.profile("Mine."))
-    assert again.wrong == ""
-    assert again.help == "Mine."
-    let want = c.settings()
-    assert again.settings.len() == 3 && want.len() == 3
-    want.for_each { key, v => assert again.settings.get(key)? == v }
-}
-
-test "a profile that cannot be used says why" {
-    assert Preset.read("a", "[terrain]\nhills = \"tall\"\n").wrong == "terrain.hills: expected a number, true or false"
-}
-
 test "seeds are numbers, or words that always mean the same" {
     assert seed_of(" 42 ") == 42
     assert seed_of("glacier") == seed_of("glacier")
@@ -28,7 +9,9 @@ test "seeds are numbers, or words that always mean the same" {
 test "every knob is in one group, and a slider's middle is the default" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let w = vein.engine.open("a", 1, Map.new())?
-        let all = groups(w, [Preset.read("p", "[terrain]\npeak_height = 900\n")])
+        let tall = Preset { name: "p", help: "", settings: Map.new() }
+        tall.settings.insert("terrain.peak_height", 900.0)
+        let all = groups(w, [tall])
         let seen: u64 = 0
         for g in all {
             for d in g.dials {
@@ -71,7 +54,7 @@ test "a cut and the spawn agree with the land" {
         let l = vein.Land.new(vein.engine.open("a", 1, Map.new())?)
         vein.engine.reach(mut l, -17, -17, 34, 34, l.world.cell * 2)
         let s = spawn(l)?
-        let what = vein.render.layer(l.world, "height")
+        let what = vein.look.layer(l.world, "height")
         let there = read(l, what, s.x, s.z, l.world.cell * 2)?
         assert there.value >= 3.0
         let cut = side(l, Line { ax: s.x, az: s.z, bx: s.x + 256000, bz: s.z }, 100, 20)?

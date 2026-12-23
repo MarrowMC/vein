@@ -76,7 +76,7 @@ priv fn reply(desk: std.sync.Shared<std.sync.Mutex<Desk>>, req: http.Request) ->
         if req.route_id() == CHANGE { change(desk, id, choice(q)?)? } else { save(choice(q)?, q)? }
     }
     if req.route_id() == ABOUT || req.route_id() == CHANGE || req.route_id() == SAVE {
-        let presets = vein.setup.presets(PROFILES)?
+        let presets = vein.profiles.presets(PROFILES)?
         let text = std.sync.Shared.with_mutex(desk) { mut d => d.about(id, presets)? }
         return http.Response.text(200, move text).with_content_type("application/json")
     }

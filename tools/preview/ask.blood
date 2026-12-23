@@ -22,7 +22,7 @@ pub struct Query { world: str, turn: u64, ask: Ask }
 pub fn Ask.run(a: Ask, l: vein.Land, turn: u64, mut missing: Vec<Plot>) -> Option<Vec<u8>> needs { vein.Pipeline, std.tasks.Tasks } {
     match a {
         .Map { layer, squares } => {
-            let what = vein.render.layer(l.world, layer)
+            let what = vein.look.layer(l.world, layer)
             gather(std.tasks.par_map_dynamic(squares, 1) { s => try map_tile(l, what, s) }, l.world.cell, squares, turn, mut missing)
         }
         .Land { squares } =>

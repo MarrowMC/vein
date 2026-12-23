@@ -4,16 +4,16 @@ namespace vein.setup
 pub struct Reading { pub value: f32, pub text: str }
 
 /// Reads a view at a place, from land worked out at `step` blocks a point.
-pub fn read(l: vein.Land, what: vein.render.Layer, x: i64, z: i64, step: i64) -> Reading needs { vein.Pipeline } fails { vein.Unloaded } {
+pub fn read(l: vein.Land, what: vein.look.Layer, x: i64, z: i64, step: i64) -> Reading needs { vein.Pipeline } fails { vein.Unloaded } {
     let px = x.div_floor(step)
     let pz = z.div_floor(step)
     let c = vein.engine.column(l, px.div_floor(32), pz.div_floor(32), step)?
     let i = px.rem_floor(32).to_u64()
     let k = pz.rem_floor(32).to_u64()
     let at = c.at(i, k)
-    let a = vein.render.atlas(l, c)?
+    let a = vein.look.atlas(l, c)?
     let made = l.world.catalog
-    let v = vein.render.value(a, c, what.name, i, k)
+    let v = vein.look.value(a, c, what.name, i, k)
     let deep = c.water[at] - c.height[at]
     let text = match what.name {
         "relief" => if deep > 0.0 { "water, ${deep.round().to_i64()} blocks deep" } else { made.materials[(if c.top[at] == vein.ROCK { c.bedrock[at] } else { c.top[at] }).to_u64()].name.clone() }

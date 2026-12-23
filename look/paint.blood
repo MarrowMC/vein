@@ -1,8 +1,8 @@
-namespace vein.render
+namespace vein.look
 
 /// Draws the 32 x 32 points of a column into `px`, a picture `wide` pixels across, with its corner at (`left`, `top`).
 pub fn paint(l: vein.Land, c: vein.Column, what: Layer, colors: [u32], mut px: [u8], left: u64, top: u64, wide: u64) {
-    let land = if what.name == "relief" { vein.look.ground(l.world, colors, c, 0) } else { [] }
+    let land = if what.name == "relief" { ground(l.world, colors, c, 0) } else { [] }
     let .Ok(a) = try atlas(l, c) else { return }
     for z in 0..32 {
         for x in 0..32 {
@@ -10,14 +10,14 @@ pub fn paint(l: vein.Land, c: vein.Column, what: Layer, colors: [u32], mut px: [
             let lit = light(c, at)
             let color = match what.name {
                 "relief" => relief(c, at, land[z * 32 + x], lit)
-                "biome" => vein.look.shade(l.world.catalog.biomes[c.biome[at].to_u64()].color, 0.6 + lit * 0.4)
-                "rock" => vein.look.shade(l.world.catalog.materials[c.bedrock[at].to_u64()].color, 0.4 + lit * 0.6)
+                "biome" => shade(l.world.catalog.biomes[c.biome[at].to_u64()].color, 0.6 + lit * 0.4)
+                "rock" => shade(l.world.catalog.materials[c.bedrock[at].to_u64()].color, 0.4 + lit * 0.6)
                 "plate" => {
                     let stress = value(a, c, "plate", x, z)
-                    let own = vein.look.blend(distinct(a.plate[a.index(c.x(x), c.z(z))].to_i64()), 0xf1ede2, 0.45)
-                    vein.look.shade(vein.look.blend(own, what.scale.color(stress), stress.abs().sqrt().min(1.0)), 0.75 + lit * 0.25)
+                    let own = blend(distinct(a.plate[a.index(c.x(x), c.z(z))].to_i64()), 0xf1ede2, 0.45)
+                    shade(blend(own, what.scale.color(stress), stress.abs().sqrt().min(1.0)), 0.75 + lit * 0.25)
                 }
-                _ => vein.look.shade(what.scale.color(value(a, c, what.name, x, z)), 0.75 + lit * 0.25)
+                _ => shade(what.scale.color(value(a, c, what.name, x, z)), 0.75 + lit * 0.25)
             }
             put(mut px, ((top + z) * wide + left + x) * 4, color)
         }
@@ -38,15 +38,15 @@ priv fn light(c: vein.Column, at: u64) -> f32 {
 
 /// Lit ground, with water that darkens as it deepens.
 priv fn relief(c: vein.Column, at: u64, land: u32, lit: f32) -> u32 {
-    if c.water[at] <= c.height[at] { return vein.look.shade(land, lit) }
+    if c.water[at] <= c.height[at] { return shade(land, lit) }
     let deep = ((c.water[at] - c.height[at]) / 400.0).min(1.0)
-    vein.look.blend(0x3f86c8, 0x0c2147, deep.sqrt())
+    blend(0x3f86c8, 0x0c2147, deep.sqrt())
 }
 
 /// A colour of its own for each number.
 priv fn distinct(n: i64) -> u32 {
-    let hue = (vein.look.tone(n, 3) * 255.0).to_u32()
-    vein.look.blend(hue << 16 | (vein.look.tone(n, 5) * 255.0).to_u32() << 8 | (vein.look.tone(n, 7) * 255.0).to_u32(), 0xb8b0a0, 0.35)
+    let hue = (tone(n, 3) * 255.0).to_u32()
+    blend(hue << 16 | (tone(n, 5) * 255.0).to_u32() << 8 | (tone(n, 7) * 255.0).to_u32(), 0xb8b0a0, 0.35)
 }
 
 /// The atlas a column was made from.

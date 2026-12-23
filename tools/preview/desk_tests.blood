@@ -8,7 +8,7 @@ priv fn desk() -> Desk needs { vein.Pipeline } fails { vein.engine.BadSetting } 
 }
 
 priv fn plain(seed: u64) -> vein.setup.Choice {
-    vein.setup.Choice { preset: vein.setup.Preset.read("plain", ""), seed, changed: std.Map.new() }
+    vein.setup.Choice { preset: vein.profiles.preset("plain", ""), seed, changed: std.Map.new() }
 }
 
 priv fn height(tile: [u8], at: u64) -> f32 {

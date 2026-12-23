@@ -26,7 +26,7 @@ const WORKERS: u64 = 8
 
 priv fn serve(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, vein.Pipeline }
     fails { vein.engine.BadSetting, vein.Unloaded, BadOption, std.Malformed, std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
-    let preset = vein.setup.Preset.read(o.profile, std.sys.Fs.read_text("$PROFILES/${o.profile}.toml")?)
+    let preset = vein.profiles.preset(o.profile, std.sys.Fs.read_text("$PROFILES/${o.profile}.toml")?)
     if !preset.wrong.is_empty() { fail BadOption { text: "${o.profile}.toml, ${preset.wrong}" } }
     let choice = vein.setup.Choice { preset, seed: o.seed, changed: o.settings.clone() }
     let w = vein.engine.open("first", o.seed, choice.settings())?

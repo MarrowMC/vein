@@ -64,7 +64,7 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             let land = vein.Land.new(move w)
             vein.engine.reach(mut land, cx, cz, n, n, o.step)
             let t1 = std.perf.now_ns()
-            let what = vein.render.layer(land.world, o.view_as)
+            let what = vein.look.layer(land.world, o.view_as)
             let pic = vein.render.map(land, what, cx, cz, n, n, o.step)?
             save(o.out, pic, t0, t1)?
         }

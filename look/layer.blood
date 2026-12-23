@@ -1,4 +1,4 @@
-namespace vein.render
+namespace vein.look
 
 /// How the numbers of a layer become colours: `stops` spread evenly from `lo` to `hi`.
 pub struct Scale { pub lo: f32, pub hi: f32, pub stops: Vec<u32> }
@@ -8,7 +8,7 @@ pub fn Scale.color(s: Scale, v: f32) -> u32 {
     let last = s.stops.len() - 1
     let at = ((v - s.lo) / (s.hi - s.lo).max(0.000001)).max(0.0).min(1.0) * last.to_f32()
     let i = std.num.min(at.to_u64(), last - 1)
-    vein.look.blend(s.stops[i], s.stops[i + 1], at - i.to_f32())
+    blend(s.stops[i], s.stops[i + 1], at - i.to_f32())
 }
 
 /// A colour of a view that stands for a thing with a name.
