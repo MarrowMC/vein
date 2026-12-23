@@ -1,0 +1,16 @@
+# Read from the jar a player already has. Never commit or ship the result: see ../THIRD_PARTY_NOTICES.md.
+# Sounds have no stated origin, and data names blocks this port does not have yet.
+mod_id = regions_unexplored
+display_name = Regions Unexplored
+license = MIT
+upstream_repo = Apollounknowndev/RegionsUnexplored
+upstream_sha = b837a3817dbdbf47e6392370f1258e5de42031bb
+upstream_mc = 26.1.2
+authors = Apollo and UHQ Games
+allowed_asset_ns = regions_unexplored
+allowed_data_ns =
+denied_prefixes = sounds/, sounds.json, lang/, !lang/en_us.json
+denied_exts = .ogg, .class
+include_c_tags = false
+normalize_recipes_26 = false
+synthesize_26_items = false

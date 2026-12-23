@@ -1,0 +1,39 @@
+namespace regions_unexplored
+
+/// A block state property, named as Minecraft writes it.
+@derive(Copy, Eq)
+pub enum Prop { Snowy, Facing, Axis, Half, Age, Distance, Persistent }
+
+priv fn Prop.path(p: Prop) -> str {
+    match p {
+        .Snowy => "snowy"
+        .Facing => "facing"
+        .Axis => "axis"
+        .Half => "half"
+        .Age => "age"
+        .Distance => "distance"
+        .Persistent => "persistent"
+    }
+}
+
+/// The key a block uses to link to this property.
+pub fn Prop.hash(p: Prop) -> u64 { content.id_hash(NAMESPACE, p.path()) }
+
+priv fn spec(kind: u8, bits: u8, count: u16, least: i16, start: u16) -> content.StatePropSpec {
+    content.StatePropSpec {
+        id_hash: 0, name_off: 0, name_len: 0, values_off: 0, values_len: 0
+        kind: kind, bit_width: bits, value_count: count, min_val: least, default_val: start
+    }
+}
+
+/// Adds every property to the pack.
+pub fn add_props(mut b: content.ContentPackBuilder) {
+    let flag = spec(content.PROP_BOOL, 1, 2, 0, 0)
+    b.add_state_prop(NAMESPACE, Prop.Snowy.path(), "false,true", flag)
+    b.add_state_prop(NAMESPACE, Prop.Persistent.path(), "false,true", flag)
+    b.add_state_prop(NAMESPACE, Prop.Facing.path(), "north,south,west,east", spec(content.PROP_DIR, 2, 4, 0, 0))
+    b.add_state_prop(NAMESPACE, Prop.Axis.path(), "x,y,z", spec(content.PROP_AXIS, 2, 3, 0, 1))
+    b.add_state_prop(NAMESPACE, Prop.Half.path(), "lower,upper", spec(content.PROP_ENUM, 1, 2, 0, 0))
+    b.add_state_prop(NAMESPACE, Prop.Age.path(), "", spec(content.PROP_INT, 2, 4, 0, 0))
+    b.add_state_prop(NAMESPACE, Prop.Distance.path(), "", spec(content.PROP_INT, 3, 7, 1, 6))
+}
