@@ -80,7 +80,7 @@ pub const AIR: u16 = 0
 pub const ROCK: u16 = 1
 pub const WATER: u16 = 2
 
-pub fn Catalog.new(seed: u64) -> Catalog {
+pub fn Catalog.new(seed: u64 = 0) -> Catalog {
     let c = Catalog { seed, knobs: [], materials: [], biomes: [], covers: [], deposits: [], shapes: [], plants: [], creatures: [], structures: [] }
     c.material("air", .Air, 0x000000)
     c.material("rock", .Rock, 0x7d7d7d)

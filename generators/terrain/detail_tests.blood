@@ -17,7 +17,7 @@ priv fn slope_atlas(w: vein.World) -> vein.Atlas {
 }
 
 priv fn bare() -> vein.World {
-    let c = vein.Catalog.new(5)
+    let c = vein.Catalog.new()
     add_knobs(mut c)
     let s: Map<str, f32> = Map.new()
     s.insert("world.realm", 4096.0)
