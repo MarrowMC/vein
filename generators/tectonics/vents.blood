@@ -1,0 +1,55 @@
+namespace vein.tectonics
+
+/// A volcano: where it stands and how far it reaches.
+@derive(Copy) priv struct Vent { x: i64, z: i64, reach: f32 }
+
+/// Volcanoes that touch the atlas. They stand where plates collide or part, and in chains over hot spots.
+pub fn find_vents(w: vein.World, m: Motion, a: vein.Atlas) -> Vec<Vent> {
+    let reach = w.knob("tectonics.volcano_width") * 0.5
+    let many = w.knob("tectonics.volcanoes")
+    let s = w.stream("tectonics.volcanoes")
+    let hot = vein.Noise { stream: w.stream("tectonics.hot_spots"), period: m.size, octaves: 2, gain: 0.3, shape: .Ridged }
+    let gap = (reach * 2.8).to_i64()
+    let wide = a.side.to_i64() * a.cell
+    let margin = (reach * 1.7).to_i64()
+    let out: Vec<Vent> = []
+    for k in (a.z0 - margin).div_floor(gap)..=(a.z0 + wide + margin).div_floor(gap) {
+        for i in (a.x0 - margin).div_floor(gap)..=(a.x0 + wide + margin).div_floor(gap) {
+            let bits = s.at2(i, k)
+            let more = vein.mix(bits)
+            let last = vein.mix(more)
+            let x = i * gap + (vein.unit(bits) * gap.to_f32()).to_i64()
+            let z = k * gap + (vein.unit(more) * gap.to_f32()).to_i64()
+            let push = m.push_at(x, z)
+            let edge = if push > 0.0 { rise(0.12, 0.4, push) * 0.2 } else { rise(0.2, 0.6, -push) * 0.22 }
+            let chance = (edge + rise(0.82, 0.96, hot.at2(x, z)) * 0.4) * many
+            if vein.unit(last) < chance {
+                let size = vein.unit(vein.mix(last))
+                out.push(Vent { x, z, reach: reach * (0.4 + 1.2 * size * size) })
+            }
+        }
+    }
+    out
+}
+
+/// Marks each point with how close it is to a volcano's middle: 1 there, 0 at its foot. `out` is room for one row.
+pub fn raise_vents(w: vein.World, vents: [Vent], mut out: [f32], mut row: [Spot], x: i64, z: i64, step: i64) {
+    let wide = row.len().to_i64() * step
+    let lobes = vein.Noise { stream: w.stream("tectonics.volcano_shape"), period: w.knob("tectonics.volcano_width") * 0.4, octaves: 4, gain: 0.45 }
+    for v in vents {
+        let dz = (z - v.z).to_f32()
+        if dz.abs() < v.reach * 1.15 && v.x.to_f32() + v.reach * 1.15 > x.to_f32() && v.x.to_f32() - v.reach * 1.15 < (x + wide).to_f32() {
+            lobes.fill2(mut out, row.len(), x, z, step)
+            for i in 0..row.len() {
+                let dx = (x + i.to_i64() * step - v.x).to_f32()
+                let d = (dx * dx + dz * dz).sqrt() / v.reach
+                if d < 1.15 { row[i].vent = row[i].vent.max(1.0 - d * (1.0 + out[i] * 0.45) - out[i] * 0.07) }
+            }
+        }
+    }
+}
+
+priv fn rise(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}

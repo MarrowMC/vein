@@ -1,0 +1,148 @@
+namespace vein.terrain
+
+/// A steep range, tower country and flat ground in one realm, without any other stage.
+priv fn slope_atlas(w: vein.World) -> vein.Atlas {
+    let a = vein.Atlas.near(w, vein.Realm { x: 0, z: 0 })
+    let towers = std.Vec.filled<f32>(a.height.len(), 0.0)
+    let bands = std.Vec.filled<f32>(a.height.len(), 0.8)
+    for k in 0..a.side {
+        for i in 0..a.side {
+            a.height[k * a.side + i] = (a.x(i).to_f32() * 1.6).max(12.0).min(900.0)
+            towers[k * a.side + i] = if a.x(i) < 0 { 300.0 } else { 0.0 }
+        }
+    }
+    a.extra.put("terrain.towers", move towers)
+    a.extra.put("terrain.bands", move bands)
+    a
+}
+
+priv fn bare() -> vein.World {
+    let c = vein.Catalog.new()
+    add_knobs(mut c)
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 4096.0)
+    vein.World.new("bare", 7, move c, s)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn detail_in_place(w: vein.World, a: vein.Atlas, mut c: vein.Column) { detail(w, a, mut c) }
+
+@budget(max_heap_allocs: 0)
+priv fn carve_in_place(w: vein.World, c: vein.Column, mut cube: vein.Cube) { carve_faces(w, c, mut cube) }
+
+/// The column at (`cx`, `cz`) as the engine hands it to Terrain, then shaped.
+priv fn column_at(w: vein.World, a: vein.Atlas, cx: i64, cz: i64, step: i64) -> vein.Column {
+    let c = vein.Column.new(cx, cz, step)
+    a.refine(a.height, mut c.height, vein.COLUMN_SIDE, c.x0, c.z0, step)
+    detail_in_place(w, a, mut c)
+    c
+}
+
+priv fn cube_of(w: vein.World, c: vein.Column, cy: i64) -> vein.Cube {
+    let cube = vein.Cube.new(c.cx, cy, c.cz, c.step)
+    for y in 0..48 {
+        for z in 0..32 {
+            for x in 0..32 {
+                cube.density[(y * 32 + z) * 32 + x] = c.height[c.at(x, z)] - (cube.y + y.to_i64() * c.step).to_f32() - 0.5
+            }
+        }
+    }
+    carve_in_place(w, c, mut cube)
+    cube
+}
+
+test "columns and cubes are shaped without the heap" {
+    let w = bare()
+    let a = slope_atlas(w)
+    for step in [1i64, 8, 64] {
+        let steep = column_at(w, a, 8 / step, 0, step)
+        let towers = column_at(w, a, -20 / step, 0, step)
+        let cube = cube_of(w, steep, 13 / step)
+        for h in steep.height { assert h > 0.0 && h < w.ceiling.to_f32() }
+        for h in towers.height { assert h > 0.0 && h < w.ceiling.to_f32() }
+        for d in cube.density { assert d.abs() < 8192.0 }
+    }
+    let shaped = column_at(w, a, 8, 0, 1)
+    let plain = vein.Column.new(8, 0, 1)
+    a.refine(a.height, mut plain.height, vein.COLUMN_SIDE, plain.x0, plain.z0, 1)
+    assert shaped.height[820] != plain.height[820]
+}
+
+/// Rock in the column at (8, 0), 384 blocks tall, from 256 up.
+priv fn rock(w: vein.World, c: vein.Column) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for cy in 8..20i64 {
+        let cube = cube_of(w, c, cy)
+        for at in 0..32768 { out.push(cube.density[at] > 0.0) }
+    }
+    out
+}
+
+test "steep faces overhang" {
+    let w = bare()
+    let c = column_at(w, slope_atlas(w), 8, 0, 1)
+    let solid = rock(w, c)
+    let hidden: u64 = 0
+    for at in 1024..solid.len() { if solid[at] && !solid[at - 1024] { hidden += 1 } }
+    assert hidden > 50
+    for at in 0..solid.len() {
+        let top = c.height[c.at(at % 32, at / 32 % 32)] + c.above
+        assert !solid[at] || top > 256.0 + (at / 1024).to_f32()
+    }
+}
+
+test "no rock floats" {
+    let w = bare()
+    let solid = rock(w, column_at(w, slope_atlas(w), 8, 0, 1))
+    let todo: Vec<u64> = []
+    for at in 0..solid.len() {
+        let x = at % 32
+        let z = at / 32 % 32
+        if solid[at] && (at < 1024 || x == 0 || x == 31 || z == 0 || z == 31) {
+            solid[at] = false
+            todo.push(at)
+        }
+    }
+    while !todo.is_empty() {
+        let at = todo.pop() ?? 0
+        let x = at % 32
+        let z = at / 32 % 32
+        let near: Vec<u64> = []
+        if x > 0 { near.push(at - 1) }
+        if x < 31 { near.push(at + 1) }
+        if z > 0 { near.push(at - 32) }
+        if z < 31 { near.push(at + 32) }
+        if at >= 1024 { near.push(at - 1024) }
+        if at + 1024 < solid.len() { near.push(at + 1024) }
+        for n in near {
+            if solid[n] {
+                solid[n] = false
+                todo.push(n)
+            }
+        }
+    }
+    let loose: u64 = 0
+    for r in solid { if r { loose += 1 } }
+    assert loose == 0
+}
+
+test "flat ground stays flat" {
+    let w = bare()
+    let a = slope_atlas(w)
+    for v in mut a.height { v = 20.0 }
+    let calm = std.Vec.filled<f32>(a.height.len(), 0.0)
+    a.extra.put("terrain.towers", move calm)
+    let c = column_at(w, a, 3, 5, 1)
+    for h in c.height { assert (h - 20.0).abs() < 0.01 }
+    assert c.above == 0.0
+}
+
+test "columns side by side meet" {
+    let w = bare()
+    let a = slope_atlas(w)
+    let left = column_at(w, a, 8, 0, 1)
+    let right = column_at(w, a, 9, 0, 1)
+    for z in 0..32 {
+        for x in 0..2 { assert (left.height[left.at(32 + x, z)] - right.height[right.at(x, z)]).abs() < 0.01 }
+    }
+}

@@ -13,6 +13,9 @@ pub layer Stage: vein.Planet needs { std.tasks.Tasks } {
 
 const COAST: f32 = 0.16
 
+/// Rows one task works through, reusing its buffers.
+const ROWS: u64 = 16
+
 priv fn lay_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let size = w.knob("planet.continent_size")
     let level = 0.5 - w.knob("planet.land_share")
@@ -23,25 +26,30 @@ priv fn lay_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let chain = vein.Noise { stream: w.stream("planet.chains"), period: 60000.0, octaves: 3, shape: .Ridged }
     let isle = vein.Noise { stream: w.stream("planet.islands"), period: 9000.0, octaves: 6 }
     let land = std.mem.take(mut a.land)
-    std.tasks.par_for_chunks_mut(mut land, a.side) { k, mut row =>
-        let dx = std.Vec.filled<f32>(a.side, 0.0)
-        let dz = std.Vec.filled<f32>(a.side, 0.0)
-        let line = std.Vec.filled<f32>(a.side, 0.0)
-        let extra = std.Vec.filled<f32>(a.side, 0.0)
-        bend_x.fill2(mut dx, a.side, a.x0, a.z(k), a.cell)
-        bend_z.fill2(mut dz, a.side, a.x0, a.z(k), a.cell)
-        for i in 0..a.side {
-            dx[i] *= size * 0.3
-            dz[i] *= size * 0.3
-        }
-        mass.bend2(mut row, a.side, dx, dz, a.x0, a.z(k), a.cell)
-        chain.bend2(mut line, a.side, dx, dz, a.x0, a.z(k), a.cell)
-        isle.fill2(mut extra, a.side, a.x0, a.z(k), a.cell)
-        for i in 0..a.side {
-            let main = (row[i] * 1.5 - level) / COAST
-            let crowd = ((line[i] - 0.74) * 5.0).max(0.0).min(1.0)
-            let small = (extra[i] * 1.7 - 1.05 + crowd * (0.35 + islands)) * 1.3
-            row[i] = main.max(small.min(0.45)).max(-1.0).min(1.0)
+    let side = a.side
+    std.tasks.par_for_chunks_mut(mut land, side * ROWS) { block, mut rows =>
+        let dx = std.Vec.filled<f32>(side, 0.0)
+        let dz = std.Vec.filled<f32>(side, 0.0)
+        let line = std.Vec.filled<f32>(side, 0.0)
+        let extra = std.Vec.filled<f32>(side, 0.0)
+        for r in 0..rows.len() / side {
+            let at = r * side
+            let z = a.z(block * ROWS + r)
+            bend_x.fill2(mut dx, side, a.x0, z, a.cell)
+            bend_z.fill2(mut dz, side, a.x0, z, a.cell)
+            for i in 0..side {
+                dx[i] *= size * 0.3
+                dz[i] *= size * 0.3
+            }
+            mass.bend2(mut rows[at..at + side], side, dx, dz, a.x0, z, a.cell)
+            chain.bend2(mut line, side, dx, dz, a.x0, z, a.cell)
+            isle.fill2(mut extra, side, a.x0, z, a.cell)
+            for i in 0..side {
+                let main = (rows[at + i] * 1.5 - level) / COAST
+                let crowd = ((line[i] - 0.74) * 5.0).max(0.0).min(1.0)
+                let small = (extra[i] * 1.7 - 1.05 + crowd * (0.35 + islands)) * 1.3
+                rows[at + i] = main.max(small.min(0.45)).max(-1.0).min(1.0)
+            }
         }
     }
     a.land = move land

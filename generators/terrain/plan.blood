@@ -1,0 +1,77 @@
+namespace vein.terrain
+
+/// What the owner asked for, read once for a whole grid.
+@derive(Copy) pub struct Plan {
+    pub peak: f32
+    pub deep: f32
+    pub scale: f32
+    pub rough: f32
+    pub hills: f32
+    pub plateaus: f32
+    pub canyons: f32
+    pub pillars: f32
+    pub karst: f32
+    pub fjords: f32
+    pub rifts: f32
+    pub volcanoes: f32
+    pub titans: f32
+    pub cliffs: f32
+    pub floor: f32
+    pub ceiling: f32
+}
+
+/// Every setting of this package.
+pub fn add_knobs(mut c: vein.Catalog) {
+    c.knob("terrain.peak_height", 1850.0, 50.0, 29000.0, "Height of the tallest mountains above the sea, in blocks.")
+    c.knob("terrain.ocean_depth", 1750.0, 20.0, 29000.0, "Depth of the open ocean, in blocks. Trenches go deeper.")
+    c.knob("terrain.scale", 1.0, 0.1, 20.0, "Width of mountains, valleys and canyons. 2 makes them twice as wide.")
+    c.knob("terrain.roughness", 1.0, 0.0, 4.0, "Strength of the gullies and spurs that cut every slope.")
+    c.knob("terrain.hills", 1.0, 0.0, 10.0, "Height of the hills in calm country. 0 leaves plains.")
+    c.knob("terrain.plateaus", 0.5, 0.0, 1.0, "How much of the land stands on high, flat-topped steps.")
+    c.knob("terrain.canyons", 1.0, 0.0, 3.0, "How deep and how common canyon country is. 0 leaves none.")
+    c.knob("terrain.pillars", 1.0, 0.0, 3.0, "Height of the rock pillars in pillar forests. 0 leaves none.")
+    c.knob("terrain.karst", 1.0, 0.0, 3.0, "Height of the round karst towers in low wet land. 0 leaves none.")
+    c.knob("terrain.fjords", 1.0, 0.0, 3.0, "Depth of the arms of the sea that reach between coastal mountains.")
+    c.knob("terrain.rifts", 1.0, 0.0, 4.0, "Depth of the valleys where plates part, some far below the sea.")
+    c.knob("terrain.volcanoes", 1.0, 0.0, 10.0, "Height of volcanoes.")
+    c.knob("terrain.titans", 0.6, 0.0, 1.0, "How often a mountain range holds one giant peak that rises over all the others.")
+    c.knob("terrain.cliffs", 1.0, 0.0, 3.0, "How strongly slopes break into sheer bands with ledges between them.")
+    c.knob("terrain.overhangs", 1.0, 0.0, 3.0, "How far cliffs lean out and are undercut. 0 leaves every wall upright.")
+}
+
+/// Looks up every knob once.
+pub fn Plan.read(w: vein.World) -> Plan {
+    Plan {
+        peak: w.knob("terrain.peak_height")
+        deep: w.knob("terrain.ocean_depth")
+        scale: w.knob("terrain.scale")
+        rough: w.knob("terrain.roughness")
+        hills: w.knob("terrain.hills")
+        plateaus: w.knob("terrain.plateaus")
+        canyons: w.knob("terrain.canyons")
+        pillars: w.knob("terrain.pillars")
+        karst: w.knob("terrain.karst")
+        fjords: w.knob("terrain.fjords")
+        rifts: w.knob("terrain.rifts")
+        volcanoes: w.knob("terrain.volcanoes")
+        titans: w.knob("terrain.titans")
+        cliffs: w.knob("terrain.cliffs")
+        floor: w.floor.to_f32()
+        ceiling: w.ceiling.to_f32()
+    }
+}
+
+/// 0 below `from`, 1 above `to`, smooth between.
+@inline
+pub fn ease(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// `a` where `t` is 0, `b` where it is 1.
+@inline
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// `v` held between 0 and 1.
+@inline
+pub fn unit(v: f32) -> f32 { v.max(0.0).min(1.0) }
