@@ -22,7 +22,6 @@ priv fn Viewer.new() -> Viewer { Viewer { shown: Map.new(), sheets: Map.new(), c
 
 priv fn Viewer.follow(mut v: Viewer, link: Mutex<Board>, e: Eye) {
     look(link, e, mut v.change)
-    let ids: Vec<u64> = []
     let adds = std.mem.replace(mut v.change.add, [])
     for s in move adds {
         assert !v.shown.contains(s.id)
