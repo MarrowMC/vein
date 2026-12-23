@@ -4,7 +4,7 @@ const FREEZING: vein.Span = vein.Span { lo: -1000.0, hi: -2.0 }
 
 /// Patches of the biomes first, then shores, then steep ground, then snow over everything.
 priv fn declare_covers(mut c: vein.Catalog) {
-    c.material("coarse_dirt", .Soil, 0x77553b)
+    c.material("coarse_dirt", .Soil, 0x6a5a47)
     c.material("podzol", .Soil, 0x5b3f1c)
     c.material("moss", .Soil, 0x596e2d)
     c.material("mud", .Soil, 0x3c3a3d)
@@ -32,8 +32,8 @@ priv fn declare_covers(mut c: vein.Catalog) {
     c.covers.push(vein.Cover { top: "sand", under: "sand", over_water: beach, slope: gentle, temperature: vein.Span { lo: 5.0, hi: 1000.0 }, patch: vein.Span { lo: 0.18, hi: 1.0 } })
     c.covers.push(vein.Cover { top: "gravel", under: "gravel", over_water: beach, slope: gentle, temperature: vein.Span { lo: -1000.0, hi: 5.0 } })
 
-    c.covers.push(vein.Cover { top: "coarse_dirt", under: "dirt", slope: vein.Span { lo: 0.75, hi: 100.0 }, over_water: vein.Span { lo: 1.0, hi: 100000.0 } })
-    c.covers.push(vein.Cover { top: "gravel", under: "gravel", slope: vein.Span { lo: 0.85, hi: 100.0 }, patch: vein.Span { lo: 0.55, hi: 1.0 } })
+    c.covers.push(vein.Cover { top: "coarse_dirt", under: "dirt", slope: vein.Span { lo: 0.75, hi: 100.0 }, over_water: vein.Span { lo: 1.0, hi: 100000.0 }, patch: vein.Span { lo: 0.0, hi: 0.3 } })
+    c.covers.push(vein.Cover { top: "gravel", under: "gravel", slope: vein.Span { lo: 0.85, hi: 100.0 }, patch: vein.Span { lo: 0.6, hi: 1.0 } })
     c.covers.push(vein.Cover { top: "sandstone", under: "sandstone", biomes: ["desert"], slope: vein.Span { lo: 0.6, hi: 100.0 } })
     c.covers.push(vein.Cover { top: "snow", under: "snow", temperature: FREEZING, over_water: vein.Span { lo: 0.5, hi: 100000.0 } })
     c.covers.push(vein.Cover { top: "rock", under: "rock", slope: vein.Span { lo: 1.15, hi: 100.0 } })
