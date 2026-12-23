@@ -13,7 +13,7 @@ struct Builder {
     cut: vein.setup.Block = vein.setup.Block { step: 0, cx: 0, cz: 0, across: 0 }
     model: Option<vein.setup.Model> = .None
     sharp: bool = false
-    drawn: Option<Wish> = .None
+    mark: Option<Place> = .None
     thumbs: Option<vein.setup.Block> = .None
 }
 
@@ -41,22 +41,20 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
         if wish.step >= ROUGH_FROM && wish.step < far && !vein.engine.reached(l, cut.cx, cut.cz, cut.across, cut.across, cut.step) {
             let wide = block_round(middle, far, ACROSS * wish.step.to_u64() / far.to_u64())
             while fetch(mut l, wide) {}
-            b.shape(l, wide, wish.step)
-            b.draw(desk, wish, mark, wide)
+            b.shape(l, wide, wish, mark, desk)
         }
         return true
     }
     if !b.sharp {
         if fetch(mut l, cut) { return true }
-        b.shape(l, cut, wish.step)
         b.sharp = true
-        b.drawn = .None
+        b.shape(l, cut, wish, mark, desk)
         return true
     }
-    let shown = if b.drawn is .Some(d) { d == wish } else { false }
-    if !shown {
-        b.draw(desk, wish, mark, cut)
-        b.drawn = .Some(wish.clone())
+    if b.mark != .Some(mark) {
+        b.mark = .Some(mark)
+        let pin: Option<(f32, f32, f32)> = if b.model is .Some(m) { stand(m, cut, mark) } else { .None }
+        std.sync.Shared.with_mutex(desk) { mut s => s.stick(pin) }
         return true
     }
     if b.thumbs == .Some(cut) {
@@ -115,31 +113,17 @@ priv fn tidy(mut l: vein.Land, p: Place) {
     vein.engine.trim(mut l, p.x, p.z, NEAR_HELD)
 }
 
-/// Makes the model again. Heights are drawn as they are for blocks of `step`, whether the model is a quick one or not.
-priv fn Builder.shape(mut b: Builder, l: vein.Land, cut: vein.setup.Block, step: i64) needs { vein.Pipeline, std.tasks.Tasks } {
-    let what = vein.look.layer(l.world, b.layer)
-    b.model = try { .Some(vein.setup.scene(l, cut, what, vein.setup.tallness(step))?) } catch { vein.Unloaded { .. } => .None }
-}
-
-/// Takes a picture of the model and hands it to the screen.
-priv fn Builder.draw(b: Builder, desk: std.sync.Shared<std.sync.Mutex<Screen>>, wish: Wish, mark: Place, cut: vein.setup.Block) needs { std.tasks.Tasks } {
-    let .Some(m) = b.model else { return }
-    let matrix = wish.eye.matrix(m, wish.wide.to_f32() / wish.high.to_f32())
-    let shot = Shot {
-        layer: wish.layer.clone()
-        step: wish.step
-        matrix: matrix.clone()
-        pin: stand(m, cut, mark)
-        low: m.low
-        high: m.high
-        found: m.found.clone()
-    }
-    let p = Picture { key: LAND, wide: wish.wide, high: wish.high, px: vein.setup.picture(m, matrix, wish.wide, wish.high) }
+/// Makes the model again and hands it to the screen. Heights are drawn as they are for the wanted step, whether the model is a quick one or not.
+priv fn Builder.shape(mut b: Builder, l: vein.Land, cut: vein.setup.Block, wish: Wish, mark: Place, desk: std.sync.Shared<std.sync.Mutex<Screen>>) needs { vein.Pipeline, std.tasks.Tasks } {
+    let m = vein.setup.scene(l, cut, vein.look.layer(l.world, wish.layer), vein.setup.tallness(wish.step)) catch { vein.Unloaded { .. } => return }
+    let shot = Shot { layer: wish.layer.clone(), step: wish.step, extent: m.extent, pin: stand(m, cut, mark), low: m.low, high: m.high, found: m.found.clone() }
+    let block = solid_of(mut m, move shot)
     std.sync.Shared.with_mutex(desk) { mut s =>
-        s.land = move p
-        s.shot = .Some(move shot)
+        s.next = move block
         s.busy = !b.sharp
     }
+    b.model = .Some(move m)
+    b.mark = .Some(mark)
 }
 
 /// Where a place lies in a model, on its ground or its water, unless it lies outside.

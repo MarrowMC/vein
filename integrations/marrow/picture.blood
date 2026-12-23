@@ -1,7 +1,6 @@
 namespace vein.marrow
 
 /// Names of the pictures among Marrow's: "vein" and a word in ASCII.
-const LAND: u64 = 0x7665_696E_6C61_6E64
 const MAP: u64 = 0x7665_696E_6D61_7073
 const VIEWS: u64 = 0x7665_696E_7669_6577
 const SAMPLES: u64 = 0x7665_696E_7361_6D70

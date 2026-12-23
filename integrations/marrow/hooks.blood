@@ -42,7 +42,7 @@ pub fn on_server_tick() needs { marrow.Core } {
 }
 
 /// Draws the screen while it is open.
-pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.Input } {
+pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.GpuV2, marrow.Input } {
     let state = marrow.Core.state_handle_get()
     if state == 0 { return }
     let desk = desk_of(state)

@@ -101,7 +101,7 @@ test "a block of land is closed, faces outward, and its top is in the picture wh
             let (a, b, c) = (m.land.corners[m.land.order[n * 3].to_u64()], m.land.corners[m.land.order[n * 3 + 1].to_u64()], m.land.corners[m.land.order[n * 3 + 2].to_u64()])
             assert (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z) > 0.0
         }
-        let matrix = Eye {}.matrix(m, 1.5)
+        let matrix = Eye {}.matrix(m.extent, 1.5)
         let px = picture(m, matrix, 96, 64)
         assert px == picture(m, matrix, 96, 64)
         assert px[3] == 0 && px[px.len() - 1] == 0

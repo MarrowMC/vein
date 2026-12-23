@@ -41,5 +41,5 @@ priv fn sampled(settings: Map<str, f32>) -> Vec<u8> needs { vein.Pipeline, std.t
     while fetch(mut l, cut) {}
     let m = vein.setup.scene(l, cut, vein.look.layer(l.world, "relief"), 3.0)?
     let eye = vein.setup.Eye { turn: vein.setup.turn_to(peak.x - start.x, peak.z - start.z), zoom: 1.35 }
-    vein.setup.picture(m, eye.matrix(m, SAMPLE_WIDE.to_f32() / SAMPLE_HIGH.to_f32()), SAMPLE_WIDE, SAMPLE_HIGH)
+    vein.setup.picture(m, eye.matrix(m.extent, SAMPLE_WIDE.to_f32() / SAMPLE_HIGH.to_f32()), SAMPLE_WIDE, SAMPLE_HIGH)
 }

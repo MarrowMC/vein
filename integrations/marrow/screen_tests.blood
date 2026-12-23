@@ -13,13 +13,13 @@ fn world_of_one() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
 }
 
 /// One client tick and one picture, as the game does them.
-fn play(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2 } {
+fn play(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
     marrow.sim_advance_frame(sim)
     on_client_tick()
     on_hud_2d()
 }
 
-fn press(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2 } {
+fn press(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
     marrow.sim_tap_key(sim, KEY)
     on_client_tick()
     marrow.sim_advance_frame(sim)
@@ -39,8 +39,10 @@ fn says(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, text: str) -> boo
     }
 }
 
+fn shown(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Vec<marrow.UiMeshDraw> { std.sync.Shared.with_mutex(sim) { mut s => s.ui_mesh_draws.clone() } }
+
 @budget(max_heap_allocs: 0)
-fn quiet() needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2 } {
+fn quiet() needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
     on_client_tick()
     on_server_tick()
     on_hud_2d()
@@ -112,14 +114,13 @@ test "the thread builds the block, then the map, and a dial or another seed star
         play(sim)
         peek() { mut s =>
             s.wide = 64
-            s.high = 48
             s.sampled = s.presets.len()
         }
         let state = marrow.Core.state_handle_get()
         scope {
             let t = fork { provide { marrow.SimBackground(state, false) } { on_background() } }
-            assert soon() { mut s => s.shot.is_some() && !s.busy && !s.views.px.is_empty() }
-            assert peek() { mut s => s.start.is_some() && s.land.px.any({ c => c != 0 }) }
+            assert soon() { mut s => s.next.shot.is_some() && !s.busy && !s.views.px.is_empty() }
+            assert peek() { mut s => s.start.is_some() && s.next.skin.any({ c => c != 0 }) }
             peek() { mut s =>
                 s.flat = true
                 s.hover = .Some(Place { x: 5120, z: -7040 })
@@ -134,8 +135,17 @@ test "the thread builds the block, then the map, and a dial or another seed star
             s.flat = false
             s.unfilled = ["hardness"]
         }
+        for _ in 0..3 {
+            assert peek() { mut s => s.shot.is_none() }
+            play(sim)
+        }
+        let first = shown(sim)
+        assert first.len() == 2 && first[0].tex_id == first[1].tex_id && first[0].mesh_id != first[1].mesh_id
+        peek() { mut s => s.eye.turn += 30.0 }
         play(sim)
-        assert std.sync.Shared.with_mutex(sim) { mut s => s.sprite_uploads.contains(LAND) && s.sprite_uploads.contains(VIEWS) }
+        let turned = shown(sim)
+        assert turned.len() == 2 && turned[0].mesh_id == first[0].mesh_id && turned[0].view != first[0].view
+        assert std.sync.Shared.with_mutex(sim) { mut s => s.sprite_uploads.contains(VIEWS) }
         marrow.sim_click(sim, "vein.more")
         on_hud_2d()
         play(sim)
@@ -194,7 +204,7 @@ test "the thread leaves at once when the game asks it to, or when nobody looks" 
             s.wide = 64
         }
         provide { marrow.SimBackground(state, true) } { on_background() }
-        assert peek() { mut s => s.shot.is_none() && s.start.is_none() }
+        assert peek() { mut s => s.next.shot.is_none() && s.start.is_none() }
         on_shutdown()
     } }
     marrow.sim_close(move sim)
@@ -239,7 +249,7 @@ test "scrolling takes the block nearer in small steps, then a finer block, and b
 }
 
 test "the land that is looked at follows the player, the start, or whoever moved the map" {
-    let s = Screen { wide: 64, high: 64 }
+    let s = Screen { wide: 64 }
     s.show(Place { x: 100, z: 200 })
     s.belongs(7)
     assert s.wish().round == .Some(Place { x: 100, z: 200 })
@@ -308,4 +318,44 @@ test "a world opens with its start in the block and its highest land behind it" 
     s.reseed(8)
     s.opened(start, 215.0)
     assert s.eye.turn == 215.0 && s.mark() == .Some(start)
+}
+
+priv fn slab(step: i64) -> Solid {
+    let one = Packed { corners: std.Vec.filled<u8>(96, 0), order: [0, 1, 2] }
+    let shot = Shot { layer: "relief", step, extent: vein.setup.Extent { size: 64.0, foot: -8.0, top: 8.0 }, pin: .None, low: 0.0, high: 1.0, found: [] }
+    Solid { land: one.clone(), water: move one, wide: 1, high: 1, skin: [1, 2, 3, 4], shot: .Some(move shot) }
+}
+
+test "a block stays until all of the next one is on the graphics card, and a refused one is said" {
+    let sim = world_of_one()
+    provide { marrow.SimHostV2(sim) } {
+        on_init()
+        press(sim)
+        marrow.sim_set_gui_screen(sim, true, 7)
+        peek() { mut s => s.next = slab(32) }
+        for _ in 0..3 { play(sim) }
+        let old = shown(sim)
+        assert old.len() == 2 && peek() { mut s => s.next.shot.is_none() }
+        peek() { mut s => s.next = slab(16) }
+        for _ in 0..2 {
+            play(sim)
+            assert shown(sim)[0].mesh_id == old[0].mesh_id && peek() { mut s => s.shot.is_some() && s.next.shot.is_some() }
+        }
+        peek() { mut s => s.stick(.Some((1.0, 2.0, 3.0))) }
+        play(sim)
+        let new = shown(sim)
+        assert new[0].mesh_id != old[0].mesh_id && new[0].tex_id != old[0].tex_id
+        assert std.sync.Shared.with_mutex(sim) { mut s => s.custom_tex_ids.len() == 1 }
+        assert peek() { mut s => if s.shot is .Some(shot) { shot.step == 16 && shot.pin == .Some((1.0, 2.0, 3.0)) } else { false } }
+        assert says(sim, "You")
+        peek() { mut s =>
+            s.next = slab(16)
+            s.next.skin.clear()
+        }
+        for _ in 0..3 { play(sim) }
+        play(sim)
+        assert shown(sim).is_empty() && says(sim, "no room for this land")
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
 }

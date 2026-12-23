@@ -4,7 +4,7 @@ namespace vein.marrow
 const LOW: f32 = 300.0
 
 /// Draws everything, reads the mouse, and changes what the screen asks for.
-fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.UiV2, marrow.Input } {
+fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.UiV2, marrow.GpuV2, marrow.Input } {
     let (vw, vh) = marrow.UiV2.viewport()
     let low = vh < LOW
     let side = (vw * 0.26).max(132.0).min(168.0).floor()

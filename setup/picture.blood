@@ -5,7 +5,7 @@ namespace vein.setup
 
 /// Turns blocks from the middle into a picture `shape` times as wide as high: rows of 4 numbers for right, up, deep and
 /// one, where the picture reaches from -1 to 1.
-pub fn Eye.matrix(e: Eye, m: Model, shape: f32) -> Vec<f32> {
+pub fn Eye.matrix(e: Eye, m: Extent, shape: f32) -> [f32; 16] {
     let (turn, tilt) = (e.turn * 0.0174533, e.tilt * 0.0174533)
     let (sin, cos) = (turn.sin(), turn.cos())
     let (rise, flat) = (tilt.sin(), tilt.cos())

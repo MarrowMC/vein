@@ -19,11 +19,11 @@ const MAIN: [str; 6] = ["relief", "height", "biome", "temperature", "rain", "pla
 /// A map that is wanted: `side` x `side` squares of 32 points, `step` blocks apart, from square (`cx`, `cz`).
 @derive(Eq) struct Ask { layer: str, step: i64, cx: i64, cz: i64, side: i64 }
 
-/// A block of land that is wanted, round a place or else round the start, and how it is looked at.
-@derive(Eq) struct Wish { layer: str, step: i64, round: Option<Place>, mark: Option<Place>, eye: vein.setup.Eye, wide: u64, high: u64 }
+/// A block of land that is wanted, round a place or else round the start.
+@derive(Eq) struct Wish { layer: str, step: i64, round: Option<Place>, mark: Option<Place> }
 
-/// What a picture of a block shows: where its places are in the picture, and what is found in it.
-struct Shot { layer: str, step: i64, matrix: Vec<f32>, pin: Option<(f32, f32, f32)>, low: f32, high: f32, found: Vec<vein.look.Key> }
+/// What a block shows: how large it is, where the mark stands on it, and what is found in it.
+struct Shot { layer: str, step: i64, extent: vein.setup.Extent, pin: Option<(f32, f32, f32)>, low: f32, high: f32, found: Vec<vein.look.Key> }
 
 /// The world the background thread works on. `turn` counts changes of the settings.
 @derive(Copy, Eq) struct Order { seed: u64, turn: u64 }
@@ -50,7 +50,6 @@ struct Screen {
     step: i64 = FIRST_STEP
     eye: vein.setup.Eye = vein.setup.Eye {}
     wide: i64 = 0
-    high: i64 = 0
     flat: bool = false
     layer: str = "relief"
     more: bool = false
@@ -67,7 +66,9 @@ struct Screen {
     cell: i64 = CLOSEST
     groups: Vec<vein.setup.Group> = []
     unfilled: Vec<str> = []
-    land: Picture = Picture { key: LAND }
+    /// The block that is on its way to the graphics card, and the one that is there.
+    next: Solid = Solid {}
+    land: Solids = Solids {}
     shot: Option<Shot> = .None
     views: Picture = Picture { key: VIEWS }
     samples: Picture = Picture { key: SAMPLES }
@@ -164,7 +165,7 @@ fn Screen.ask(s: Screen) -> Ask {
 
 fn Screen.wish(s: Screen) -> Wish {
     let round: Option<Place> = if s.moved { .Some(Place { x: s.x.to_i64(), z: s.z.to_i64() }) } else if s.at_home() { .Some(s.me) } else { .None }
-    Wish { layer: s.layer.clone(), step: s.step, round, mark: s.mark(), eye: s.eye, wide: s.wide.to_u64(), high: s.high.to_u64() }
+    Wish { layer: s.layer.clone(), step: s.step, round, mark: s.mark() }
 }
 
 /// Zooms by a power of two and keeps the land at (`x`, `z`) where it is on the screen.

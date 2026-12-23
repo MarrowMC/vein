@@ -1,20 +1,37 @@
 namespace vein.marrow
 
 /// The block of land, seen from where the player turned it, with a mark on the start or the player.
-fn Screen.block(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2, marrow.Input } {
-    let free = r.w - s.beside(r.w)
-    s.wide = free.to_i64() * SHARP
-    s.high = r.h.to_i64() * SHARP
-    s.turn_land(marrow.rect(r.x, r.y, free, r.h))
-    // The picture keeps its size until the next one, made for the room there is now, takes its place.
-    let (w, h) = (s.land.wide.to_f32() / SHARP.to_f32(), s.land.high.to_f32() / SHARP.to_f32())
-    let own = marrow.rect(r.x + ((free - w) * 0.5).floor(), r.y + ((r.h - h) * 0.5).floor(), w, h)
-    s.land.draw_all(own)
+fn Screen.block(mut s: Screen, whole: marrow.Rect) needs { marrow.UiV2, marrow.GpuV2, marrow.Input } {
+    let r = marrow.rect(whole.x, whole.y, whole.w - s.beside(whole.w), whole.h)
+    s.wide = r.w.to_i64() * SHARP
+    s.turn_land(r)
+    s.send()
     let .Some(shot) = s.shot else { return }
+    // A block of another size keeps its place on the screen until the one that is wanted takes over.
+    let eye = vein.setup.Eye { zoom: s.eye.zoom * shot.step.to_f32() / s.step.to_f32(), ..s.eye }
+    let matrix = eye.matrix(shot.extent, r.w / r.h)
+    s.land.draw(r, matrix)
     let .Some((x, y, z)) = shot.pin else { return }
-    let (right, up) = vein.setup.seen(shot.matrix, x, y, z)
+    let (right, up) = vein.setup.seen(matrix, x, y, z)
     if right.abs() > 1.0 || up.abs() > 1.0 { return }
-    pin(own.x + (right * 0.5 + 0.5) * w, own.y + (0.5 - up * 0.5) * h, s.mark_name())
+    pin(r.x + (right * 0.5 + 0.5) * r.w, r.y + (0.5 - up * 0.5) * r.h, s.mark_name())
+}
+
+/// Sends a piece of the next block to the graphics card, one a frame, and shows the block once all of it is there.
+priv fn Screen.send(mut s: Screen) needs { marrow.GpuV2 } {
+    if s.next.shot.is_none() || !s.land.take(mut s.next) { return }
+    s.shot = std.mem.take(mut s.next.shot)
+    s.next = Solid {}
+    s.problem = if s.land.whole() { "" } else { "The graphics card has no room for this land" }
+}
+
+/// Moves the mark on the newest block.
+fn Screen.stick(mut s: Screen, pin: Option<(f32, f32, f32)>) {
+    if std.mem.take(mut s.next.shot) is .Some(shot) {
+        s.next.shot = .Some(Shot { pin, ..shot })
+    } else if std.mem.take(mut s.shot) is .Some(shot) {
+        s.shot = .Some(Shot { pin, ..shot })
+    }
 }
 
 fn Screen.mark_name(s: Screen) -> str { if s.at_home() { "You" } else { "Start" } }

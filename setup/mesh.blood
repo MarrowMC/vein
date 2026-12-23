@@ -6,6 +6,9 @@ namespace vein.setup
 /// Triangles, three numbers of corners each, that go against the clock when seen from outside.
 pub struct Mesh { pub corners: Vec<Corner>, pub order: Vec<u32> }
 
+/// How large a block of land is, in blocks: along its sides, and from its foot to its top.
+@derive(Copy) pub struct Extent { pub size: f32, pub foot: f32, pub top: f32 }
+
 /// A block of land ready to be drawn from any side: `land` hides what is behind it, `water` lets it through.
 /// Its top has `side` points along each edge, from the north-west, and comes first in `land`.
 pub struct Model {
@@ -13,9 +16,7 @@ pub struct Model {
     pub water: Mesh
     pub skin: Skin
     pub side: u64
-    pub size: f32
-    pub foot: f32
-    pub top: f32
+    pub extent: Extent
     /// The lowest ground and the highest place, in blocks.
     pub low: f32
     pub high: f32
@@ -50,7 +51,7 @@ pub fn model(g: Ground, cut: Faces, move skin: Skin) -> Model {
         }
     }
     for f in 0..4 { wall(mut land, mut water, g, f, (bottom, floor, foot, cut.high.to_f32() * g.tall), skin) }
-    Model { land, water, skin: move skin, side: g.side, size, foot, top: g.high, low: g.low / g.tall, high: g.high / g.tall, found: [] }
+    Model { land, water, skin: move skin, side: g.side, extent: Extent { size, foot, top: g.high }, low: g.low / g.tall, high: g.high / g.tall, found: [] }
 }
 
 /// Where the rock of a block ends: far enough under its lowest ground to look like a thick slab.
