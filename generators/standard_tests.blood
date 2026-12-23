@@ -72,6 +72,18 @@ test "every river between realms runs downhill and both realms know it" {
     }
 }
 
+test "with erosion off, water stays where it falls and no river runs" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let s: Map<str, f32> = Map.new()
+        for (k, v) in [("world.realm", 4096.0f32), ("world.cell", 16.0), ("erosion.strength", 0.0)] { s.insert(k.clone(), v) }
+        let l = vein.Land.new(vein.engine.open("a", 5, s)?)
+        vein.engine.open_near(mut l, HOME)
+        let a = l.near_atlas(HOME)?
+        assert a.rivers.is_empty()
+        for i in 0..a.down.len() { assert a.down[i].to_u64() == i }
+    }
+}
+
 test "a square across a border is the same whichever realm was opened first" {
     provide { std.tasks.PoolTasks, Stages } {
         let one = small()?
