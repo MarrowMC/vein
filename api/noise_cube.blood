@@ -1,0 +1,36 @@
+namespace vein
+
+const EVERY: u64 = 4
+const KNOTS: u64 = CUBE_SIDE / EVERY + 1
+const ROW: u64 = (KNOTS + 7) / 8 * 8
+const LAYER: u64 = ROW * KNOTS
+
+/// `fill3` for a cube's density, blended from every fourth point. Far cheaper, without detail under eight points. Neighbours meet.
+pub fn Noise.fill_cube(n: Noise, mut out: [f32], c: Cube) {
+    let knots = [0.0f32; 1872]
+    n.fill3(mut knots, ROW, KNOTS, c.x, c.y, c.z, c.step * EVERY.to_i64())
+    let layer = [0.0f32; 144]
+    let row = [0.0f32; 16]
+    for y in 0..CUBE_SIDE + CUBE_HEAD {
+        let ty = (y % EVERY).to_f32() / EVERY.to_f32()
+        let low = knots[y / EVERY * LAYER..(y / EVERY + 1) * LAYER]
+        let high = knots[(y / EVERY + 1) * LAYER..(y / EVERY + 2) * LAYER]
+        for i in 0..LAYER { layer[i] = low[i] + (high[i] - low[i]) * ty }
+        for z in 0..CUBE_SIDE {
+            let tz = (z % EVERY).to_f32() / EVERY.to_f32()
+            let near = layer[z / EVERY * ROW..(z / EVERY + 1) * ROW]
+            let far = layer[(z / EVERY + 1) * ROW..(z / EVERY + 2) * ROW]
+            for i in 0..ROW { row[i] = near[i] + (far[i] - near[i]) * tz }
+            let line = (y * CUBE_SIDE + z) * CUBE_SIDE
+            for x in 0..8 {
+                let a = row[x]
+                let rise = (row[x + 1] - a) * 0.25
+                let at = line + x * 4
+                out[at] = a
+                out[at + 1] = a + rise
+                out[at + 2] = a + rise * 2.0
+                out[at + 3] = a + rise * 3.0
+            }
+        }
+    }
+}

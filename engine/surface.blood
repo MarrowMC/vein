@@ -1,25 +1,30 @@
 namespace vein.engine
 
-/// The atlas a square stands on: a far one when points are farther apart than a near atlas resolves.
-priv fn home(l: vein.Land, cx: i64, cz: i64, step: i64) -> view vein.Atlas fails { vein.Unloaded } {
-    if step > l.world.cell { return l.far_atlas(tile_of(l.world, cx, cz, step))? }
-    l.near_atlas(owner_grid(l.world, cx, cz, step)[MIDDLE])?
+/// The surface of one 32 x 32 square. `reach` must have covered it. Points farther apart than a near atlas resolves
+/// come from a far one.
+pub fn column(l: vein.Land, cx: i64, cz: i64, step: i64) -> vein.Column needs { vein.Pipeline } fails { vein.Unloaded } {
+    if step > l.world.cell {
+        let far = l.far_atlas(tile_of(l.world, cx, cz, step))?
+        return finish(l.world, far, ground(l.world, far, cx, cz, step))
+    }
+    let own = owner_grid(l.world, cx, cz, step)
+    let a = l.near_atlas(own[MIDDLE])?
+    let c = ground(l.world, a, cx, cz, step)
+    join(l, own, a.at, mut c)?
+    finish(l.world, a, move c)
 }
 
-/// The surface of one 32 x 32 square. `reach` must have covered it.
-pub fn column(l: vein.Land, cx: i64, cz: i64, step: i64) -> vein.Column needs { vein.Pipeline } fails { vein.Unloaded } {
-    let a = home(l, cx, cz, step)?
-    let c = ground(l.world, a, cx, cz, step)
-    if step <= l.world.cell { join(l, a.at, mut c)? }
+priv fn finish(w: vein.World, a: vein.Atlas, move c: vein.Column) -> vein.Column needs { vein.Pipeline } {
     for i in 0..c.water.len() { if c.water[i] < 0.0 && c.height[i] < 0.0 { c.water[i] = 0.0 } }
     measure_slope(mut c)
-    cover_all(l.world, a, mut c)
+    cover_all(w, a, mut c)
     c
 }
 
 /// The square as one atlas sees it, up to the last stage that moves the ground.
 priv fn ground(w: vein.World, a: vein.Atlas, cx: i64, cz: i64, step: i64) -> vein.Column needs { vein.Pipeline } {
     let c = vein.Column.new(cx, cz, step)
+    c.home = a.at
     let wide = vein.COLUMN_SIDE
     enlarge(a, a.height, mut c.height, wide, c.x0, c.z0, step)
     enlarge(a, a.temperature, mut c.temperature, wide, c.x0, c.z0, step)
@@ -28,10 +33,13 @@ priv fn ground(w: vein.World, a: vein.Atlas, cx: i64, cz: i64, step: i64) -> vei
     enlarge(a, a.sediment, mut c.sediment, wide, c.x0, c.z0, step)
     enlarge(a, a.soil, mut c.soil, wide, c.x0, c.z0, step)
     enlarge(a, a.fertility, mut c.fertility, wide, c.x0, c.z0, step)
+    let across = [0u64; 40]
+    for i in 0..wide { across[i] = a.index(c.x0 + i.to_i64() * step, a.z0) }
     for k in 0..wide {
+        let row = a.index(a.x0, c.z0 + k.to_i64() * step)
         for i in 0..wide {
             let at = k * wide + i
-            let from = a.index(c.x0 + i.to_i64() * step, c.z0 + k.to_i64() * step)
+            let from = row + across[i]
             c.bedrock[at] = a.bedrock[from]
             c.biome[at] = a.biome[from]
             c.water[at] = a.water[from]
@@ -42,8 +50,7 @@ priv fn ground(w: vein.World, a: vein.Atlas, cx: i64, cz: i64, step: i64) -> vei
 }
 
 /// Where a square lies across a border, each point comes from the realm that owns it.
-priv fn join(l: vein.Land, home: vein.Realm, mut c: vein.Column) needs { vein.Pipeline } fails { vein.Unloaded } {
-    let own = owner_grid(l.world, c.cx, c.cz, c.step)
+priv fn join(l: vein.Land, own: [vein.Realm], home: vein.Realm, mut c: vein.Column) needs { vein.Pipeline } fails { vein.Unloaded } {
     let done: Vec<vein.Realm> = [home]
     for r in own {
         if !done.contains(r) {

@@ -85,9 +85,24 @@ priv fn World.edge(w: World, r: Realm, x: i64, z: i64, du: f32, dv: f32) -> f32 
     if u.div_floor(w.realm) == r.x && v.div_floor(w.realm) == r.z { near } else { -near }
 }
 
+/// The steepest the four octaves of a bend can be, in heights per `period`.
+const STEEPEST: f32 = 13.0
+const DRIFT_PER_BLOCK: f32 = 1.0 + STEEPEST * BEND / BEND_PERIOD
+
 /// The realm of every point in a grid. Rows are `width` long, a multiple of 8 and at most 256.
 pub fn World.fill_owner(w: World, mut out: [Realm], width: u64, x: i64, z: i64, step: i64) {
     let bent = w.bends()
+    let half_x = width.to_i64() * step / 2
+    let half_z = (out.len() / width).to_i64() * step / 2
+    let mx = x + half_x
+    let mz = z + half_z
+    let du_mid = bent.x.at2(mx, mz)
+    let dv_mid = bent.z.at2(mx, mz)
+    let middle = w.owner(mx, mz, du_mid, dv_mid)
+    if w.edge(middle, mx, mz, du_mid, dv_mid) > (half_x + half_z).to_f32() * DRIFT_PER_BLOCK {
+        for r in mut out { r = middle }
+        return
+    }
     let du = [0.0f32; 256]
     let dv = [0.0f32; 256]
     for k in 0..out.len() / width {

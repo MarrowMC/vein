@@ -8,6 +8,8 @@ pub struct Column {
     pub step: i64
     pub x0: i64
     pub z0: i64
+    /// The `at` of the atlas it stands on: the realm under its middle, or the square of a far atlas.
+    pub home: Realm
 
     pub height: Vec<f32>
     pub water: Vec<f32>
@@ -58,6 +60,7 @@ pub fn Column.new(cx: i64, cz: i64, step: i64) -> Column {
         step
         x0: (cx * 32 - pad) * step
         z0: (cz * 32 - pad) * step
+        home: Realm { x: 0, z: 0 }
         height: blank(COLUMN_AREA, 0.0)
         water: blank(COLUMN_AREA, DRY)
         temperature: blank(COLUMN_AREA, 12.0)

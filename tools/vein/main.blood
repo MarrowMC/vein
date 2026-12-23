@@ -71,7 +71,8 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
         "speed" => {
             let land = vein.Land.new(move w)
             for t in vein.bench.measure(land, o.x, o.z)? {
-                std.sys.Stdio.write_out("${t.name}: ${t.each_us.to_u64()} us each over ${t.runs}, budget ${t.budget_us.to_u64()} us\n")?
+                let budget = if t.budget_us is .Some(us) { ", budget ${us.to_u64()} us" } else { "" }
+                std.sys.Stdio.write_out("${t.name}: ${t.each_us.to_u64()} us each over ${t.runs}$budget\n")?
             }
         }
         "knobs" => for k in w.catalog.knobs {

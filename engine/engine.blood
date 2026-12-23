@@ -14,7 +14,7 @@ pub fn cube(l: vein.Land, c: vein.Column, near: [vein.Feature], cy: i64) -> Opti
     let y0 = cy * 32 * c.step
     let y1 = y0 + 32 * c.step
     if y1 <= l.world.floor || y0 >= l.world.ceiling || y0 > top_of(c, near) { return .None }
-    let a = home(l, c.cx, c.cz, c.step)?
+    let a = home(l, c)?
     let out = vein.Cube.new(c.cx, cy, c.cz, c.step)
     raise(c, mut out)
     density_all(l.world, a, c, mut out)
@@ -22,6 +22,11 @@ pub fn cube(l: vein.Land, c: vein.Column, near: [vein.Feature], cy: i64) -> Opti
     let inside = [f for f in near if f.high >= y0 && f.low < y1 && touches(f, out)]
     blocks_all(l.world, a, c, inside, mut out)
     .Some(move out)
+}
+
+priv fn home(l: vein.Land, c: vein.Column) -> view vein.Atlas fails { vein.Unloaded } {
+    if c.step > l.world.cell { return l.far_atlas(c.home)? }
+    l.near_atlas(c.home)?
 }
 
 /// The highest block that can be anything but air.

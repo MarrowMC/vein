@@ -19,10 +19,10 @@ pub layer Stage: vein.Biomes {
         plain(mut c, "ice", 0xe8f0f5, -100.0, -6.0, 0.0, 9000.0, sky, "snow", "snow")
     }
     fn atlas(w: vein.World, mut a: vein.Atlas) {
-        for i in 0..a.biome.len() { a.biome[i] = choose(w, a.temperature[i], a.rain[i], a.height[i]) }
+        choose(w.catalog.biomes, a.temperature, a.rain, a.height, mut a.biome)
     }
     fn column(w: vein.World, _: vein.Atlas, mut c: vein.Column) {
-        for i in 0..c.biome.len() { c.biome[i] = choose(w, c.temperature[i], c.rain[i], c.height[i]) }
+        choose(w.catalog.biomes, c.temperature, c.rain, c.height, mut c.biome)
     }
 }
 
@@ -36,18 +36,4 @@ priv fn plain(mut c: vein.Catalog, name: str, color: u32, cold: f32, warm: f32, 
         surface: surface.clone()
         filler: filler.clone()
     })
-}
-
-priv fn choose(w: vein.World, temperature: f32, rain: f32, height: f32) -> u16 {
-    let best: u64 = 0
-    let score: f32 = -1.0
-    for i in 0..w.catalog.biomes.len() {
-        let b = w.catalog.biomes[i]
-        let fit = b.temperature.fit(temperature, 12.0) * b.rain.fit(rain, 500.0) * b.height.fit(height, 4.0) * b.weight
-        if fit > score {
-            score = fit
-            best = i
-        }
-    }
-    best.to_u16()
 }

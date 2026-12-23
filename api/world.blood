@@ -5,7 +5,7 @@ pub struct World {
     pub id: str
     pub seed: u64
     pub catalog: Catalog
-    /// Blocks between two points of a near atlas.
+    /// Blocks between two points of a near atlas, a power of two.
     pub cell: i64
     /// Usual width of a realm in blocks, a multiple of 2048.
     pub realm: i64
@@ -26,7 +26,7 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
         id: id.clone()
         seed
         catalog: move catalog
-        cell: read(values, "world.cell").to_i64()
+        cell: power_of_two_within(read(values, "world.cell").to_i64())
         realm: std.num.max(read(values, "world.realm").to_i64() / 2048, 1) * 2048
         floor: read(values, "world.floor").to_i64()
         ceiling: read(values, "world.ceiling").to_i64()
@@ -35,6 +35,12 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
 }
 
 priv fn read(values: Map<str, f32>, name: str) -> f32 { values.get(name) ?? 0.0 }
+
+priv fn power_of_two_within(v: i64) -> i64 {
+    let p: i64 = 1
+    while p * 2 <= v { p *= 2 }
+    p
+}
 
 /// The value of a knob. Read it once at the top of a stage, not inside a loop.
 pub fn World.knob(w: World, name: str) -> f32 {
