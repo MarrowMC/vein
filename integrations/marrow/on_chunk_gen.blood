@@ -29,7 +29,11 @@ priv fn claim(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
         vein.engine.BadSetting { .. } => return
     }
     let p = vein.minecraft.Palette.new(w.catalog, { n => marrow.ChunkGen.add_block(n) }, { n => marrow.ChunkGen.add_biome(n) })
-    match std.hot.try_box_new_shared(vein.minecraft.Live.open(vein.Land.new(move w), move p)) {
+    let land = vein.Land.new(move w)
+    if call.wants_spawn {
+        if (try vein.engine.spawn(mut land)) is .Ok(s) { marrow.ChunkGen.spawn_at(s.x.to_i32(), s.z.to_i32()) }
+    }
+    match std.hot.try_box_new_shared(vein.minecraft.Live.open(move land, move p)) {
         .Ok(state) => marrow.ChunkGen.claim(state)
         .Err(l) => l.release()
     }
