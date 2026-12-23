@@ -1,0 +1,12 @@
+namespace vein.tool
+
+/// Makes the whole world one biome, to look at its ground. An empty name leaves the world as it is.
+priv layer Only(move name: str): vein.Biomes needs { vein.Biomes } {
+    fn declare(mut c: vein.Catalog) {
+        vein.Biomes.declare(mut c)
+        if name.is_empty() { return }
+        c.biomes = c.biomes.filter { b => b.name == name }
+        c.covers = c.covers.filter { v => v.biomes.is_empty() || v.biomes.contains(name) }
+    }
+    ..
+}

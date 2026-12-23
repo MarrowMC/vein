@@ -13,6 +13,7 @@ vein horizon [x=0 z=0] [up=2] [look=0] [distance=65536]     works out distant la
 vein knobs                                                  every setting, with its range
 Common: seed=1 profile=profiles/standard.toml out=out/vein.png, and any knob, such as terrain.peak_height=3000.
 mod=PATH adds the biomes of a Minecraft mod, a jar or its folder; guide=PATH says where they belong. Both may be given again.
+only=BIOME makes the whole world that biome, to look at its ground.
 Views: relief, biome, rock, plate, height, depth, slope, temperature, rain, wind, land, stress, uplift, hardness, sediment,
 flow, soil, fertility, or a layer a mod added.
 size is in pixels, step is blocks per pixel, a power of 2 up to 4096. Above 64 the picture comes from the far atlas.
@@ -27,7 +28,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         for path in o.guides { guide.add(std.sys.Fs.read_text(path)?)? }
         let added = vein.compatibility.read_mods(mut pack, guide)
         for n in pack.notes { std.sys.Stdio.eprintln("${n.what}: ${n.why}") }
-        provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(move added) } { run(o)? }
+        provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(move added), Only(o.only.clone()) } { run(o)? }
         0
     } catch {
         OverBudget { name } => complain("over budget: $name")
@@ -52,10 +53,12 @@ priv fn complain(text: str) -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein.Pipeline }
-    fails { std.sys.IoError, std.Malformed, toml.Error, vein.engine.BadSetting, vein.Unloaded, image.Error, OverBudget } {
+    fails { std.sys.IoError, std.Malformed, toml.Error, vein.engine.BadSetting, vein.Unloaded, image.Error, OverBudget, BadOption } {
     let base = vein.profiles.read_settings(std.sys.Fs.read_text(o.profile)?)?
     let w = vein.engine.open("tool", o.seed, vein.engine.merge(move base, o.settings))?
-    for m in w.missing { std.sys.Stdio.eprintln("no material or biome named ${m.name}, wanted by ${m.by}") }
+    if w.catalog.biomes.is_empty() { fail BadOption { text: "only=${o.only}, no biome has that name" } }
+    // With one biome kept, every name of another is missing on purpose.
+    if o.only.is_empty() { for m in w.missing { std.sys.Stdio.eprintln("no material or biome named ${m.name}, wanted by ${m.by}") } }
     match o.verb {
         "map" => {
             let half = o.size.to_i64() * o.step / 2
