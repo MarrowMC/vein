@@ -13,11 +13,13 @@ pub layer Stage: vein.Erosion needs { std.tasks.Tasks } {
     }
 
     fn atlas(w: vein.World, mut a: vein.Atlas) {
-        if w.knob("erosion.strength") > 0.0 {
-            sink_middle(w, mut a)
-            open_gaps(mut a)
-            wear_down(w, mut a)
+        if w.knob("erosion.strength") <= 0.0 {
+            for i in 0..a.down.len() { a.down[i] = i.to_u32() }
+            return
         }
+        sink_middle(w, mut a)
+        open_gaps(mut a)
+        wear_down(w, mut a)
     }
 }
 
