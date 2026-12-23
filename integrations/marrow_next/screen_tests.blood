@@ -24,6 +24,9 @@ fn greet(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) { marrow.sim_pus
 
 fn home(seed: u64) -> Greeting { Greeting { land: vein.horizon.LAND, seed, settings: settings("# Vein\nclimate.warmth = 21.5\n", FLOOR, CEILING) } }
 
+/// The player goes, so the thread has no more distant land to make.
+fn leave(state: u64) { let _ = with_far(far_of(state)) { mut f => f.meet(.None) } }
+
 fn press(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.Core, marrow.Input, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.UiV2, marrow.GpuV2 } {
     marrow.sim_tap_key(sim, KEY)
     on_client_tick()
@@ -136,6 +139,7 @@ test "the thread builds the block, then the map, and a dial or another seed star
             assert soon() { mut s => s.reading != "" && s.read == s.hover }
             assert peek() { mut s => s.layers.len() > 5 && s.groups.len() > 2 && s.problem == "" }
             peek() { mut s => s.hide() }
+            leave(state)
             std.tasks.Task.join_ok(move t)
         }
         peek() { mut s =>
@@ -196,6 +200,7 @@ test "a setting the engine refuses is said on the screen" {
             play(sim)
             assert says(sim, "no.such.knob")
             peek() { mut s => s.hide() }
+            leave(state)
             std.tasks.Task.join_ok(move t)
         }
         on_shutdown()

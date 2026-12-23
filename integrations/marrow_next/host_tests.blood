@@ -7,5 +7,6 @@ test "a player who joins is told the settings kept with the world" {
     let sent = std.sync.Shared.with_mutex(sim) { mut s => s.sent[0].payload.clone() }
     let g = Greeting.read(sent)
     marrow.sim_close(move sim)
-    assert (if g is .Some(w) { w.settings.lookup("terrain.hills") } else { .None }) == .Some(0.5)
+    let .Some(w) = g else { assert false; return }
+    assert w.settings.lookup("terrain.hills") == .Some(0.5)
 }
