@@ -94,7 +94,7 @@ priv fn Country.add(mut c: Country, o: Country, w: f32) {
 }
 
 /// A region: where its middle lies, in regions, and what stands there.
-@derive(Copy) priv struct Middle { x: f32, z: f32, what: Country }
+priv struct Middle { x: f32, z: f32, what: Country }
 
 /// The regions around one cell of the region grid, kept while a row stays in that cell.
 pub struct Countries { priv s: vein.Stream, priv size: f64, priv variety: f32, priv cx: i64, priv cz: i64, priv near: Vec<Middle> }

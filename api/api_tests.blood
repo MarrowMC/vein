@@ -137,7 +137,7 @@ priv fn worlds_of(settings: Map<str, f32>, more: bool) -> Vec<World> {
         }
         c.knob("b.much", 10.0, 1.0, 15.0, "")
         c.vary("b.much", 2.0)
-        out.push(World.new("w", seed, move c, settings.clone()))
+        out.push(World.new("w", seed, move c, settings))
     }
     out
 }
