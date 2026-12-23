@@ -1,36 +1,9 @@
 namespace vein.setup
 
-/// How far the search goes, in squares of 32 points.
-const RINGS: i64 = 16
-
-/// Where a player is likely to start: the nearest dry, gentle and mild land to the middle of the world. An estimate,
-/// from the far atlas alone. A world with no such land starts in its middle.
+/// Where a player is likely to start, from the far atlas alone. `vein.engine.spawn` looks closer.
 pub fn spawn(l: vein.Land) -> vein.Spot needs { vein.Pipeline } fails { vein.Unloaded } {
-    let step = l.world.cell * 2
-    for ring in 0..RINGS {
-        let best: Option<vein.Spot> = .None
-        let near = std.f32.MAX
-        for cz in 0 - ring - 1..ring + 1 {
-            for cx in 0 - ring - 1..ring + 1 {
-                if cx != 0 - ring - 1 && cx != ring && cz != 0 - ring - 1 && cz != ring { continue }
-                let c = vein.engine.column(l, cx, cz, step)?
-                for k in 0..32 {
-                    for i in 0..32 {
-                        let at = c.at(i, k)
-                        if c.height[at] < 3.0 || c.water[at] > c.height[at] || c.slope[at] > 0.35 { continue }
-                        if c.temperature[at] < 0.0 { continue }
-                        let x = (cx * 32 + i.to_i64()) * step
-                        let z = (cz * 32 + k.to_i64()) * step
-                        let far = x.to_f32() * x.to_f32() + z.to_f32() * z.to_f32()
-                        if far < near {
-                            near = far
-                            best = .Some(vein.Spot { x, y: c.height[at].ceil().to_i64() + 1, z })
-                        }
-                    }
-                }
-            }
-        }
-        if best is .Some(s) { return s }
+    for ring in 0..vein.engine.SPAWN_RINGS {
+        if vein.engine.likely_spawns(l, ring)?.get_cloned(0) is .Some(s) { return s }
     }
     vein.Spot { x: 0, y: 1, z: 0 }
 }

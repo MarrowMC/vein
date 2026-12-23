@@ -17,11 +17,12 @@ priv linear struct Columns { held: Vec<Option<std.sync.Shared<vein.Column>>> }
 const COLUMNS_WIDE: i64 = 32
 const REALMS_HELD: u64 = 8
 
-pub fn Live.open(move w: vein.World, move p: Palette) -> Live {
+/// Land that is already worked out is kept, so a caller may look for a start first.
+pub fn Live.open(move l: vein.Land, move p: Palette) -> Live {
     let held = Vec.new_linear<Option<std.sync.Shared<vein.Column>>>()
     for _ in 0..COLUMNS_WIDE * COLUMNS_WIDE { held.push_linear(.None) }
     let land = Vec.new_linear<std.sync.Shared<vein.Land>>()
-    land.push_linear(std.sync.Shared.new(vein.Land.new(move w)))
+    land.push_linear(std.sync.Shared.new(move l))
     Live {
         keeper: std.sync.Shared.new_mutex(Keeper { land: move land })
         columns: std.sync.Shared.new_mutex(Columns { held: move held })

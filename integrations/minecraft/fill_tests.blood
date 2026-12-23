@@ -20,7 +20,7 @@ priv fn palette(w: vein.World) -> Palette {
 
 priv fn opened(move w: vein.World) -> Live {
     let p = palette(w)
-    Live.open(move w, move p)
+    Live.open(vein.Land.new(move w), move p)
 }
 
 /// A chunk from the floor of the world to its ceiling, put together from windows of 24 sections.
