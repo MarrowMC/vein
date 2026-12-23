@@ -22,6 +22,7 @@ pub fn detail(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
     let most: f32 = 0.0
     for t in tall { most = most.max(t.abs()) }
     if most > 4.0 { raise_towers(w, mut c, tall) }
+    for h in mut c.height { h = keep_inside(p, h) }
     allow_hang(w, mut c)
 }
 
