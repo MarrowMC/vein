@@ -1,0 +1,106 @@
+namespace vein.horizon
+
+/// The squares that are shown, as trees of squares. A square is shown when it has no children. Squares side by side never
+/// differ by more than one level.
+pub struct Tree {
+    /// Step of the coarsest squares, which the trees start from.
+    pub top: i64
+    priv nodes: Vec<Node>
+    priv roots: Map<Square, u64>
+    /// Unused places in `nodes`: runs of four, and single ones.
+    priv fours: Vec<u64>
+    priv ones: Vec<u64>
+}
+
+/// `kids` is where its four children start in `nodes`, or 0. `sheet` is the id of what shows it.
+@derive(Copy) priv struct Node { at: Square, sheet: u64, kids: u64 }
+
+/// No squares yet.
+pub fn Tree.new(top: i64) -> Tree {
+    let nobody = Node { at: Square { step: top, cx: 0, cz: 0 }, sheet: 0, kids: 0 }
+    Tree { top, nodes: [nobody], roots: Map.new(), fours: [], ones: [] }
+}
+
+/// The smallest square of the trees that holds `q`, at its own step or larger. 0 when there is none.
+pub fn Tree.find(t: Tree, q: Square) -> u64 {
+    let .Some(root) = t.roots.lookup(q.within(t.top)) else { return 0 }
+    let n = root
+    while t.nodes[n].at.step > q.step && t.nodes[n].kids != 0 {
+        let half = t.nodes[n].at.step / 2
+        let in_it = q.within(half)
+        n = t.nodes[n].kids + (in_it.cx & 1).to_u64() + (in_it.cz & 1).to_u64() * 2
+    }
+    n
+}
+
+/// Whether `q` may be shown in four parts: nothing beside it is coarser.
+pub fn Tree.may_split(t: Tree, q: Square) -> bool {
+    for side in 0..4 {
+        let n = t.find(q.beside(side))
+        if n != 0 && t.nodes[n].at.step > q.step { return false }
+    }
+    true
+}
+
+/// Whether `q` may be shown whole: nothing beside it is finer than half its step.
+pub fn Tree.may_join(t: Tree, q: Square) -> bool {
+    for side in 0..4 {
+        let n = t.find(q.beside(side))
+        if n != 0 && t.nodes[n].at.step == q.step && t.nodes[n].kids != 0 {
+            let kids = t.nodes[n].kids
+            for i in 0..4 { if touches(side, i) && t.nodes[kids + i].kids != 0 { return false } }
+        }
+    }
+    true
+}
+
+/// Whether child `i` of the square on that side touches the square in the middle.
+priv fn touches(side: u64, i: u64) -> bool {
+    match side {
+        0 => i % 2 == 1
+        1 => i % 2 == 0
+        2 => i / 2 == 1
+        _ => i / 2 == 0
+    }
+}
+
+/// Shows a coarsest square.
+pub fn Tree.plant(mut t: Tree, q: Square, sheet: u64) {
+    let node = Node { at: q, sheet, kids: 0 }
+    if (try t.ones.pop()).ok() is .Some(n) {
+        t.nodes[n] = node
+        t.roots.insert(q, n)
+    } else {
+        t.roots.insert(q, t.nodes.len())
+        t.nodes.push(node)
+    }
+}
+
+/// Shows node `n` as its four children. `first` is the id of the first of their sheets, the others follow it.
+pub fn Tree.split(mut t: Tree, n: u64, first: u64) {
+    let q = t.nodes[n].at
+    let kids = t.nodes.len()
+    if (try t.fours.pop()).ok() is .Some(free) { kids = free } else { for _ in 0..4 { t.nodes.push(t.nodes[0]) } }
+    for i in 0..4 { t.nodes[kids + i] = Node { at: q.kid(i), sheet: first + i, kids: 0 } }
+    t.nodes[n].kids = kids
+}
+
+/// Forgets everything under node `n`, so that it is shown whole again, and adds the sheets that showed it to `gone`.
+pub fn Tree.fold(mut t: Tree, n: u64, mut gone: Vec<u64>) {
+    let kids = t.nodes[n].kids
+    if kids == 0 {
+        gone.push(t.nodes[n].sheet)
+        return
+    }
+    for i in 0..4 { t.fold(kids + i, mut gone) }
+    t.nodes[n].kids = 0
+    t.fours.push(kids)
+}
+
+/// Shows nothing of a coarsest square any more.
+pub fn Tree.uproot(mut t: Tree, q: Square, mut gone: Vec<u64>) {
+    if t.roots.remove(q) is .Some(n) {
+        t.fold(n, mut gone)
+        t.ones.push(n)
+    }
+}

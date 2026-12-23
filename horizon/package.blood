@@ -1,0 +1,1 @@
+Package { name: "vein.horizon", deps: [Dep { name: "vein" }, Dep { name: "vein.engine" }, Dep { name: "vein.look" }, Dep { name: "vein.standard" }] }

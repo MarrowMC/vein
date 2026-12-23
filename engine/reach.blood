@@ -52,9 +52,15 @@ pub fn open_near(mut l: vein.Land, at: vein.Realm) needs { vein.Pipeline } {
 
 pub fn open_far(mut l: vein.Land, tile: vein.Realm) needs { vein.Pipeline } {
     for a in l.far { if a.at == tile { return } }
-    let a = vein.Atlas.far(l.world, tile)
-    far_all(l.world, mut a)
+    let a = far_atlas(l.world, tile)
     l.far.push(move a)
+}
+
+/// Works out the wide land of one tile, to be put in `Land.far` later. The land can be read meanwhile.
+pub fn far_atlas(w: vein.World, tile: vein.Realm) -> vein.Atlas needs { vein.Pipeline } {
+    let a = vein.Atlas.far(w, tile)
+    far_all(w, mut a)
+    a
 }
 
 /// Forgets the near atlases that lie farthest from a position until at most `most` are left.
@@ -83,7 +89,7 @@ priv fn tile_of(w: vein.World, cx: i64, cz: i64, step: i64) -> vein.Realm {
 }
 
 /// The realms a square stands on, padding included, the one under its middle first.
-priv fn owners(w: vein.World, cx: i64, cz: i64, step: i64) -> Vec<vein.Realm> {
+pub fn owners(w: vein.World, cx: i64, cz: i64, step: i64) -> Vec<vein.Realm> {
     let own = owner_grid(w, cx, cz, step)
     let out: Vec<vein.Realm> = [own[MIDDLE]]
     for r in own { if !out.contains(r) { out.push(r) } }
@@ -99,8 +105,9 @@ priv fn owner_grid(w: vein.World, cx: i64, cz: i64, step: i64) -> [vein.Realm; 1
     own
 }
 
-/// A near atlas begins as a smooth close-up of the far one.
-priv fn near_atlas(w: vein.World, far: vein.Atlas, at: vein.Realm) -> vein.Atlas needs { vein.Pipeline } {
+/// Works out one realm from the wide land it lies in, to be put in `Land.near` later. It begins as a smooth close-up of
+/// `far`.
+pub fn near_atlas(w: vein.World, far: vein.Atlas, at: vein.Realm) -> vein.Atlas needs { vein.Pipeline } {
     let a = vein.Atlas.near(w, at)
     enlarge(far, far.land, mut a.land, a.side, a.x0, a.z0, a.cell)
     enlarge(far, far.stress, mut a.stress, a.side, a.x0, a.z0, a.cell)

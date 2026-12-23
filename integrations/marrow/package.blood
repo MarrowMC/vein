@@ -6,6 +6,8 @@ Package {
         Dep { name: "marrow", caps: [] }
         Dep { name: "vein" }
         Dep { name: "vein.engine" }
+        Dep { name: "vein.horizon" }
+        Dep { name: "vein.look" }
         Dep { name: "vein.standard" }
         Dep { name: "vein.minecraft" }
     ]

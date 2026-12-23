@@ -1,0 +1,20 @@
+namespace vein.marrow
+
+/// The one dimension that Vein makes.
+const DIMENSION: str = "minecraft:overworld"
+/// Heights of the standard profile. A mod has no file to read `profiles/standard.toml` from.
+const PEAK_HEIGHT: f32 = 1850.0
+const OCEAN_DEPTH: f32 = 1750.0
+/// Lowest and highest block of the dimension that goes with this mod.
+const FLOOR: i64 = -2032
+const CEILING: i64 = 2032
+
+/// What the server changes from the defaults, for a dimension from `floor` to `ceiling`.
+pub fn settings(floor: i64, ceiling: i64) -> Map<str, f32> {
+    let out: Map<str, f32> = Map.new()
+    out.insert("terrain.peak_height", PEAK_HEIGHT)
+    out.insert("terrain.ocean_depth", OCEAN_DEPTH)
+    out.insert("world.floor", floor.to_f32())
+    out.insert("world.ceiling", ceiling.to_f32())
+    out
+}

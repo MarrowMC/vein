@@ -124,3 +124,19 @@ test "rivers run downhill to the sea or a gate, and both realms lay the same cro
         assert c.water[at] == g.level && c.height[at] < g.level
     }
 }
+
+test "realms made off to the side are the ones reach makes" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let one = small()?
+        let two = small()?
+        let tile = one.world.tile_at(0, 0)
+        vein.engine.open_near(mut one, HOME)
+        two.far.push(vein.engine.far_atlas(two.world, tile))
+        let made = vein.engine.near_atlas(two.world, two.far_atlas(tile)?, HOME)
+        two.near.push(move made)
+        assert vein.engine.owners(one.world, 0, 0, 1) == [HOME]
+        let a = vein.engine.column(one, 0, 0, 1)?
+        let b = vein.engine.column(two, 0, 0, 1)?
+        for i in 0..a.height.len() { assert a.height[i] == b.height[i] && a.water[i] == b.water[i] && a.biome[i] == b.biome[i] }
+    }
+}

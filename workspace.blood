@@ -5,6 +5,7 @@ Workspace {
         "profiles"
         "look"
         "setup"
+        "horizon"
         "tools/render"
         "tools/vein"
         "tools/preview"

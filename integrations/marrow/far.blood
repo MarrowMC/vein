@@ -1,0 +1,145 @@
+namespace vein.marrow
+
+/// Where distant land starts to fade into the sky, as a part of the way to its end.
+const HAZE: f32 = 0.06
+/// Marrow's number for the dimension.
+const OVERWORLD: i32 = 0
+
+/// What the client knows of the server's world, and the distant land it shows. The thread that makes the land and the one
+/// that draws share it.
+pub linear struct Far {
+    /// The world to show, once a server has said which.
+    priv world: Option<Greeting>
+    /// Counts up with every change of world, so that work on the last one can tell it is over.
+    priv turn: u64
+    /// When that was, in nanoseconds.
+    priv since: u64
+    /// How much of its land the log has told of.
+    priv told: Told
+    /// Where new land comes from while some is being made: one, or none.
+    priv boards: Vec<Board>
+    /// What is on the graphics card.
+    pub shown: Shown
+}
+
+/// What the log has said of a world's land.
+@derive(Copy, Eq) priv enum Told { Nothing, Covered, Settled }
+
+/// `far` is how many blocks away the land ends.
+priv linear struct Board { turn: u64, far: f32, link: std.sync.Shared<std.sync.Mutex<vein.horizon.Board>> }
+
+pub fn Far.new(move g: Greeting) -> Far {
+    Far { world: .Some(move g), turn: 1, since: std.perf.now_ns(), told: .Nothing, boards: Vec.new_linear<Board>(), shown: Shown.new() }
+}
+
+/// Goes to another world, or to none.
+pub fn Far.meet(mut f: Far, move g: Option<Greeting>) {
+    f.world = move g
+    f.turn += 1
+    f.since = std.perf.now_ns()
+    f.told = .Nothing
+}
+
+pub fn Far.release(move f: Far) {
+    let Far { boards, .. } = move f
+    boards.drain_with { move b => b.release() }
+}
+
+priv fn Board.release(move b: Board) {
+    let Board { link, .. } = move b
+    std.sync.Shared.release_mutex(move link)
+}
+
+/// Takes hold of the client's state, which whoever has it soon lets go of. Nothing when it is gone.
+pub fn with_far<R>(state: u64, f: |mut Far| -> R from { f }) -> Option<R> {
+    loop {
+        match std.hot.try_box_claim<Far>(state) {
+            .Claimed { value } => {
+                let far = move value
+                let r = f(mut far)
+                if std.hot.try_box_put(state, move far) is .Some(lost) { lost.release() }
+                return .Some(move r)
+            }
+            .Invalid => return .None
+            .Busy => continue()
+        }
+    }
+}
+
+/// Makes land for the world that was met, until another is met or the client leaves.
+pub fn work(state: u64) needs { marrow.Background, vein.Pipeline, std.tasks.Tasks } {
+    let turn = with_far(state) { mut f => f.turn } ?? 0
+    let g = with_far(state) { mut f => f.world.clone() } ?? .None
+    let .Some(g) = g else { return }
+    let h = open(g) catch { vein.engine.BadSetting { .. } => return }
+    let link = std.sync.Shared.new_mutex(std.sync.Mutex.into_inner(h.link()))
+    let _ = with_far(state) { mut f => f.boards.push_linear(Board { turn, far: h.range.far.to_f32(), link: std.sync.Shared.share(link) }) }
+    std.sync.Shared.with(link) { l =>
+        scope {
+            let job = fork { h.work(l) }
+            while !marrow.Background.stopping() && (with_far(state) { mut f => f.turn } ?? 0) == turn && rest() {}
+            vein.horizon.stop(l)
+            std.tasks.Task.join_ok(move job)
+        }
+    }
+    std.sync.Shared.release_mutex(move link)
+    let _ = with_far(state) { mut f => f.end(turn) }
+}
+
+/// The land of the server's world, seen as this client likes.
+priv fn open(g: Greeting) -> vein.horizon.Horizon needs { vein.Pipeline } fails { vein.engine.BadSetting } {
+    let w = vein.engine.open(DIMENSION, g.seed, g.settings)?
+    let paint = vein.minecraft.paint(w.catalog)
+    vein.horizon.Horizon.open(move w, move paint)?
+}
+
+/// Lets some time go by. False once the work is called off.
+priv fn rest() -> bool needs { std.tasks.Tasks } {
+    std.tasks.sleep(std.time.millis(10)) catch { std.tasks.Cancelled => return false }
+    true
+}
+
+/// The work of a turn is over. If nobody has met another world since, the client has left this one.
+priv fn Far.end(mut f: Far, turn: u64) {
+    f.drop_boards()
+    if f.turn == turn { f.meet(.None) }
+}
+
+priv fn Far.drop_boards(mut f: Far) {
+    let old = std.mem.replace(mut f.boards, Vec.new_linear<Board>())
+    old.drain_with { move b => b.release() }
+}
+
+/// Draws the land as seen from where the camera is, once this frame.
+pub fn Far.show(mut f: Far) needs { marrow.Core, marrow.GpuV2, marrow.WorldRead } {
+    let pose = marrow.Core.camera_pose()
+    if f.boards.is_empty() || f.boards.view_linear()[0].turn != f.turn {
+        f.shown.clear()
+        return
+    }
+    f.shown.take(f.turn, f.boards.view_linear()[0].link, pose)
+    f.tell()
+    if pose.dim != OVERWORLD { return }
+    let far = f.boards.view_linear()[0].far
+    marrow.GpuV2.far_view(far * HAZE, far)
+    f.shown.draw(pose)
+}
+
+/// Logs once how long after the greeting the land covered the view, and once when it was as fine as it gets.
+priv fn Far.tell(mut f: Far) needs { marrow.Core } {
+    let ms = (std.perf.now_ns() - f.since) / 1000000
+    if f.told == .Nothing && f.shown.change.covered {
+        f.told = .Covered
+        marrow.Core.log(.Info, "distant land covers the view after $ms ms")
+    }
+    if f.told == .Covered && f.shown.change.settled {
+        f.told = .Settled
+        marrow.Core.log(.Info, "distant land is at full detail after $ms ms")
+    }
+}
+
+/// Lets go of all that is on the graphics card.
+pub fn Far.clear(mut f: Far) needs { marrow.GpuV2 } {
+    f.shown.clear()
+    f.shown.forget_palette()
+}

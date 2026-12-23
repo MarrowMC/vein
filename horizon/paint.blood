@@ -1,0 +1,29 @@
+namespace vein.horizon
+
+/// What land is coloured with.
+pub enum Paint {
+    /// As in Vein's own pictures, from a colour for each material, such as `vein.look.colors`.
+    Look { colors: Vec<u32> }
+    /// As a game's blocks look from afar.
+    Blocks { blocks: Blocks }
+}
+
+/// A colour for each material above and below height 0, and the colour tinted ground has in each biome.
+pub struct Blocks { pub high: Vec<u32>, pub deep: Vec<u32>, pub tints: Vec<u32> }
+
+/// Colours of the 32 x 32 points of a square and two more on each side, without light.
+pub fn Paint.ground(p: Paint, w: vein.World, c: vein.Column) -> Vec<u32> {
+    match p {
+        .Look { colors } => vein.look.ground(w, colors, c, 2)
+        .Blocks { blocks } => {
+            let first = c.at(0, 0) - 2 * vein.COLUMN_SIDE - 2
+            [blocks.cover(w, c, first + n / 36 * vein.COLUMN_SIDE + n % 36) for n in 0..1296u64]
+        }
+    }
+}
+
+priv fn Blocks.cover(b: Blocks, w: vein.World, c: vein.Column, at: u64) -> u32 {
+    let top = (if c.top[at] == vein.ROCK { c.bedrock[at] } else { c.top[at] }).to_u64()
+    if w.catalog.materials[top].tint { return b.tints[c.biome[at].to_u64()] }
+    if c.height[at] < 0.0 { b.deep[top] } else { b.high[top] }
+}
