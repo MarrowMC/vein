@@ -6,9 +6,11 @@ Package {
         Dep { name: "vein.engine" }
         Dep { name: "vein.profiles" }
         Dep { name: "vein.render" }
+        Dep { name: "vein.compatibility" }
         Dep { name: "vein.bench" }
         Dep { name: "vein.standard" }
         Dep { name: "toml", source: .Blood }
         Dep { name: "image", source: .Blood }
+        Dep { name: "zip", source: .Blood }
     ]
 }

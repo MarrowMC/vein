@@ -1,0 +1,158 @@
+namespace vein.compatibility
+
+/// What a person who knows a mod can say about it in TOML, for what its own files leave unsaid.
+///
+///     surface_rules = ["mod:overworld"]
+///     skip = ["mod:lava_caves"]
+///     [biome."mod:redwoods"]
+///     like = ["old_growth_spruce_taiga"]     found where the game puts these
+///     share = 0.75                           against 1 for other biomes of the same climate
+///     temperature = [0, 9]                   °C; also `rain` in mm a year and `height` in blocks above the sea
+pub struct Guide { priv docs: Vec<toml.Value> }
+
+pub fn Guide.read(text: str) -> Guide fails { toml.Error } { Guide { docs: [toml.parse(text)?] } }
+
+/// Adds the guide of another mod. Where two speak of the same biome, the later one counts.
+pub fn Guide.add(mut g: Guide, text: str) fails { toml.Error } { g.docs.push(toml.parse(text)?) }
+
+priv fn Guide.all(g: Guide, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in g.docs { for t in texts(d, key) { out.push(t.clone()) } }
+    out
+}
+
+priv fn Guide.about(g: Guide, biome: str) -> Option<toml.Value> {
+    let found: Option<toml.Value> = .None
+    for d in g.docs { if d.get("biome") is .Some(all) { if all.get(biome) is .Some(one) { found = .Some(one.clone()) } } }
+    found
+}
+
+/// Adds every biome of the pack with its ground.
+priv fn add_biomes(mut c: vein.Catalog, mut p: Pack, g: Guide) {
+    let roots = g.all("surface_rules")
+    let skip = g.all("skip")
+    for id in ids_of(p, "worldgen/biome") {
+        if skip.contains(id) {
+            p.note(id, "left out: its guide says Vein has no place for it yet")
+            continue
+        }
+        let said = g.about(id)
+        let file = file_of(p, "worldgen/biome", id)
+        let .Some(bytes) = file else { continue }
+        let own = bytes.clone()
+        let biome = read_biome(std.json.Cursor.new(own), id) catch { std.json.Bad { .. } => {
+            p.note(id, "a biome Vein cannot read")
+            continue
+        } }
+        if said is .Some(t) { place(mut biome, t) } else { p.note(id, "no guide says where it belongs, so it goes by the climate in its file") }
+        lay_ground(mut c, mut p, roots, mut biome)
+        c.biomes.push(move biome)
+    }
+}
+
+priv fn read_biome(c: std.json.Cursor, id: str) -> vein.Biome fails { std.json.Bad } {
+    let warmth = c.f64_or("temperature", 0.8)?.to_f32()
+    let damp = c.f64_or("downfall", 0.5)?.to_f32()
+    let color = "#79a04d"
+    if c.opt_field("effects")? is .Some(e) { color = color_text(e, "grass_color", color_text(e, "foliage_color", color)?)? }
+    let t = bend(warmth, [(-1.0, -20.0), (0.15, 0.0), (0.8, 12.0), (0.95, 24.0), (2.0, 32.0)])
+    let r = bend(damp, [(0.0, 100.0), (0.4, 700.0), (0.8, 1500.0), (1.0, 2600.0)])
+    vein.Biome {
+        name: id.clone()
+        color: (std.num.parse_u64_radix(color[1..], 16) catch { _ => 0x79a04d }).to_u32()
+        temperature: vein.Span { lo: t - 5.0, hi: t + 5.0 }
+        rain: vein.Span { lo: r * 0.6, hi: r * 1.5 }
+        height: LAND
+        surface: "grass"
+        filler: "dirt"
+    }
+}
+
+priv fn color_text(c: std.json.Cursor, key: str, other: str) -> str fails { std.json.Bad } {
+    let .Some(v) = c.opt_field(key)? else { return other.clone() }
+    if v.kind()? is .Str { v.as_str()? } else { other.clone() }
+}
+
+/// Reads a bent line through points in order of x.
+priv fn bend(x: f32, points: [(f32, f32)]) -> f32 {
+    if x <= points[0].0 { return points[0].1 }
+    for i in 1..points.len() {
+        if x <= points[i].0 {
+            let t = (x - points[i - 1].0) / (points[i].0 - points[i - 1].0)
+            return points[i - 1].1 + (points[i].1 - points[i - 1].1) * t
+        }
+    }
+    points[points.len() - 1].1
+}
+
+/// Applies what a guide says about one biome: the homes it shares first, then the numbers given.
+priv fn place(mut b: vein.Biome, said: toml.Value) {
+    let first = true
+    for name in texts(said, "like") {
+        if home_of(name) is .Some(h) {
+            b.temperature = if first { h.temperature } else { both(b.temperature, h.temperature) }
+            b.rain = if first { h.rain } else { both(b.rain, h.rain) }
+            b.height = if first { h.height } else { both(b.height, h.height) }
+            first = false
+        }
+    }
+    b.temperature = span(said, "temperature") ?? b.temperature
+    b.rain = span(said, "rain") ?? b.rain
+    b.height = span(said, "height") ?? b.height
+    b.weight = if said.get("share") is .Some(v) { number(v) ?? 1.0 } else { 1.0 }
+    b.tags = texts(said, "tags")
+}
+
+priv fn both(a: vein.Span, b: vein.Span) -> vein.Span { vein.Span { lo: a.lo.min(b.lo), hi: a.hi.max(b.hi) } }
+
+priv fn texts(v: toml.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_array(key) is .Some(items) { for i in items { if i is .Str(s) { out.push(s.clone()) } } }
+    out
+}
+
+priv fn number(v: toml.Value) -> Option<f32> {
+    match v {
+        .Int(n) => .Some(n.to_f32())
+        .Float(n) => .Some(n.to_f32())
+        _ => .None
+    }
+}
+
+priv fn span(v: toml.Value, key: str) -> Option<vein.Span> {
+    let .Some(items) = v.get_array(key) else { return .None }
+    if items.len() != 2 { return .None }
+    let .Some(lo) = number(items[0]) else { return .None }
+    let .Some(hi) = number(items[1]) else { return .None }
+    .Some(vein.Span { lo, hi })
+}
+
+/// Gives a biome the ground its mod's rules lay there: the one that fits everywhere as its own, the others as covers.
+priv fn lay_ground(mut c: vein.Catalog, mut p: Pack, roots: [str], mut b: vein.Biome) {
+    let top = layers_of(mut p, roots, b.name, 0)
+    let below = layers_of(mut p, roots, b.name, 2)
+    let made: Vec<vein.Cover> = []
+    for l in top {
+        let under = l.block.clone()
+        for u in below { if lies_within(l.at, u.at) {
+            under = u.block.clone()
+            break
+        } }
+        for name in [l.block, under] { add_material(mut c, mut p, name) }
+        if l.at.fits_all() {
+            b.surface = l.block.clone()
+            b.filler = under
+            break
+        }
+        let v = vein.Cover { top: l.block.clone(), under, biomes: [b.name.clone()], slope: l.at.slope, temperature: l.at.temperature }
+        v.over_water = l.at.over_water
+        v.patch = l.at.patch
+        made.push(move v)
+    }
+    while !made.is_empty() { c.covers.push(made.pop() catch { NotFound => return }) }
+}
+
+/// Whether a place holds all the ground that Vein gives a biome by default.
+priv fn Place.fits_all(at: Place) -> bool {
+    at.patch.lo <= 0.0 && at.patch.hi >= 1.0 && at.over_water.lo <= 0.0 && at.over_water.hi >= 1000.0 && at.temperature.hi >= 1000.0 && at.slope.lo <= 0.0
+}

@@ -1,0 +1,21 @@
+namespace vein.compatibility
+
+/// What a pack adds to a world: its biomes, the ground they need and the blocks that ground is made of.
+pub fn read_mods(mut p: Pack, g: Guide) -> vein.Catalog {
+    let c = vein.Catalog { knobs: [], materials: [], biomes: [], covers: [], deposits: [], plants: [], creatures: [], structures: [] }
+    add_biomes(mut c, mut p, g)
+    c
+}
+
+/// Puts what mods add on top of whatever the world has already.
+pub layer Mods(added: view vein.Catalog): vein.Biomes needs { vein.Biomes } {
+    fn declare(mut c: vein.Catalog) {
+        vein.Biomes.declare(mut c)
+        for m in added.materials {
+            if c.find_material(m.name).is_none() { c.materials.push(m.clone()) }
+        }
+        for b in added.biomes { c.biomes.push(b.clone()) }
+        for v in added.covers { c.covers.push(v.clone()) }
+    }
+    ..
+}
