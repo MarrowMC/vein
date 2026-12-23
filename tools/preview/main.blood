@@ -27,7 +27,7 @@ const WORKERS: u64 = 8
 
 priv fn serve(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, vein.Pipeline }
     fails { vein.engine.BadSetting, vein.Unloaded, toml.Error, std.Malformed, std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
-    let base = vein.engine.read_settings(std.sys.Fs.read_text("profiles/${o.profile}.toml")?)?
+    let base = vein.profiles.read_settings(std.sys.Fs.read_text("profiles/${o.profile}.toml")?)?
     let settings = vein.engine.merge(move base, o.settings)
     let w = vein.engine.open("first", o.seed, settings)?
     let land = vein.Land.new(move w)
