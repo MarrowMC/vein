@@ -1,0 +1,54 @@
+namespace vein.climate
+
+const STEPS: u64 = 28
+const STRIDE: i64 = 4
+
+/// Walks into the wind from every other point, then lets the air come back over sea and land. Air fills over water and
+/// empties over land, faster where the ground climbs. The walk has a fixed length, so rain never depends on the atlas.
+priv fn carry_rain(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
+    let wet = w.knob("climate.wetness")
+    let spread = vein.Noise { stream: w.stream("climate.rain"), period: 40000.0, octaves: 4 }
+    let rain = std.mem.take(mut a.rain)
+    std.tasks.par_for_chunks_mut(mut rain, a.side) { k, mut row =>
+        spread.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
+        for i in 0..a.side { row[i] = (rain_at(a, i, k) * (1.0 + row[i] * 0.9) * wet).max(5.0) }
+    }
+    a.rain = move rain
+}
+
+priv fn rain_at(a: vein.Atlas, i: u64, k: u64) -> f32 {
+    let path = [0u64; 28]
+    let last = a.side.to_i64() - 1
+    let x = i.to_f32()
+    let z = k.to_f32()
+    for s in 0..STEPS {
+        let at = path_index(a, x, z, last)
+        path[s] = at
+        x -= a.wind_x[at] * 0.125 * STRIDE.to_f32()
+        z -= a.wind_z[at] * 0.125 * STRIDE.to_f32()
+    }
+    let air: f32 = 0.55
+    let fall: f32 = 0.0
+    let before = a.height[path[STEPS - 1]].max(0.0)
+    for s in 0..STEPS {
+        let at = path[STEPS - 1 - s]
+        let h = a.height[at].max(0.0)
+        if a.height[at] < 0.0 {
+            air += (1.0 - air) * 0.22
+            fall = air * 0.10
+        } else {
+            let lift = ((h - before) / 260.0).max(0.0).min(1.0)
+            fall = air * (0.055 + lift * 0.33)
+            air = air - fall + 0.012
+        }
+        before = h
+    }
+    let heat = ((a.temperature[path[0]] + 12.0) / 36.0).max(0.25).min(1.4)
+    fall * 23000.0 * heat
+}
+
+priv fn path_index(a: vein.Atlas, x: f32, z: f32, last: i64) -> u64 {
+    let i = std.num.clamp((x + 0.5).to_i64(), 0, last).to_u64()
+    let k = std.num.clamp((z + 0.5).to_i64(), 0, last).to_u64()
+    k * a.side + i
+}

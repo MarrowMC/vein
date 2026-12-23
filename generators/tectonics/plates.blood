@@ -1,0 +1,72 @@
+namespace vein.tectonics
+
+/// One plate: where its middle lies, in plates, and which way it drifts.
+@derive(Copy) priv struct Plate { x: f32, z: f32, vx: f32, vz: f32, id: u16 }
+
+/// What the plates do at one place. `push` is above 0 where they collide and below 0 where they part, `near` falls from
+/// 1 on the boundary to 0 inside a plate.
+@derive(Copy) pub struct Meeting { pub plate: u16, pub push: f32, pub near: f32 }
+
+priv fn plate_of(s: vein.Stream, cx: i64, cz: i64) -> Plate {
+    let bits = s.at2(cx, cz)
+    let more = vein.mix(bits)
+    let turn = vein.unit(more) * 6.2831853
+    Plate {
+        x: cx.to_f32() + vein.between(bits, 0.1, 0.9)
+        z: cz.to_f32() + vein.between(vein.mix(more), 0.1, 0.9)
+        vx: turn.cos()
+        vz: turn.sin()
+        id: (bits & 0xffff).to_u16()
+    }
+}
+
+/// The nine plates around a cell of the plate grid, kept while a row stays in that cell.
+pub struct Around { priv cx: i64, priv cz: i64, priv plates: Vec<Plate> }
+
+pub fn Around.new(s: vein.Stream) -> Around {
+    let a = Around { cx: 0, cz: 0, plates: [] }
+    a.load(s, 0, 0)
+    a
+}
+
+priv fn Around.load(mut a: Around, s: vein.Stream, cx: i64, cz: i64) {
+    a.cx = cx
+    a.cz = cz
+    a.plates.clear()
+    for k in 0..5 { for i in 0..5 { a.plates.push(plate_of(s, cx + i.to_i64() - 2, cz + k.to_i64() - 2)) } }
+}
+
+/// `u` and `v` count in plates; `width` is how far from a boundary its effects reach, in plates.
+pub fn Around.meet(mut a: Around, s: vein.Stream, u: f64, v: f64, width: f32) -> Meeting {
+    let cx = u.floor().to_i64()
+    let cz = v.floor().to_i64()
+    if cx != a.cx || cz != a.cz { a.load(s, cx, cz) }
+    let x = u.to_f32()
+    let z = v.to_f32()
+    let first: u64 = 0
+    let second: u64 = 1
+    let d1: f32 = 1000.0
+    let d2: f32 = 1000.0
+    for i in 0..a.plates.len() {
+        let p = a.plates[i]
+        let d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z)
+        if d < d1 {
+            second = first
+            d2 = d1
+            first = i
+            d1 = d
+        } else if d < d2 {
+            second = i
+            d2 = d
+        }
+    }
+    let p = a.plates[first]
+    let q = a.plates[second]
+    let gx = q.x - p.x
+    let gz = q.z - p.z
+    let gap = (gx * gx + gz * gz).sqrt().max(0.001)
+    let push = ((p.vx - q.vx) * gx + (p.vz - q.vz) * gz) / gap * 0.7
+    let away = (d2 - d1) / (2.0 * gap)
+    let t = (1.0 - away / width).max(0.0)
+    Meeting { plate: p.id, push: push.max(-1.0).min(1.0), near: t * t * (3.0 - 2.0 * t) }
+}

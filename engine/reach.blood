@@ -1,0 +1,107 @@
+namespace vein.engine
+
+/// Works out everything that `nx` x `nz` squares and the ring of squares around them stand on, unless the land has it.
+pub fn reach(mut l: vein.Land, cx: i64, cz: i64, nx: u64, nz: u64, step: i64) needs { vein.Pipeline } {
+    for k in 0..nz + 2 {
+        for i in 0..nx + 2 {
+            let x = cx + i.to_i64() - 1
+            let z = cz + k.to_i64() - 1
+            if step > l.world.cell {
+                open_far(mut l, tile_of(l.world, x, z, step))
+            } else {
+                for r in owners(l.world, x, z, step) { open_near(mut l, r) }
+            }
+        }
+    }
+}
+
+/// Works out one realm and the wide land it lies in.
+pub fn open_near(mut l: vein.Land, at: vein.Realm) needs { vein.Pipeline } {
+    for a in l.near { if a.at == at { return } }
+    let tile = home_tile(l.world, at)
+    open_far(mut l, tile)
+    for i in 0..l.far.len() {
+        if l.far[i].at == tile {
+            let a = near_atlas(l.world, l.far[i], at)
+            l.near.push(move a)
+            return
+        }
+    }
+}
+
+pub fn open_far(mut l: vein.Land, tile: vein.Realm) needs { vein.Pipeline } {
+    for a in l.far { if a.at == tile { return } }
+    let a = vein.Atlas.far(l.world, tile)
+    far_all(l.world, mut a)
+    l.far.push(move a)
+}
+
+/// Forgets the near atlases that lie farthest from a position until at most `most` are left.
+pub fn trim(mut l: vein.Land, x: i64, z: i64, most: u64) {
+    let realm = l.world.realm
+    while l.near.len() > most {
+        let worst: u64 = 0
+        let gap: i64 = -1
+        for i in 0..l.near.len() {
+            let dx = (l.near[i].at.x * realm - x) / 1024
+            let dz = (l.near[i].at.z * realm - z) / 1024
+            if dx * dx + dz * dz > gap {
+                gap = dx * dx + dz * dz
+                worst = i
+            }
+        }
+        let last = l.near.pop() catch { NotFound => return }
+        if worst < l.near.len() { l.near[worst] = move last }
+    }
+}
+
+priv fn home_tile(w: vein.World, at: vein.Realm) -> vein.Realm { w.tile_at(at.x * w.realm, at.z * w.realm) }
+
+priv fn tile_of(w: vein.World, cx: i64, cz: i64, step: i64) -> vein.Realm {
+    w.tile_at((cx * 32 + 16) * step, (cz * 32 + 16) * step)
+}
+
+/// The realms a square stands on, padding included, the one under its middle first.
+priv fn owners(w: vein.World, cx: i64, cz: i64, step: i64) -> Vec<vein.Realm> {
+    let own = owner_grid(w, cx, cz, step)
+    let out: Vec<vein.Realm> = [own[MIDDLE]]
+    for r in own { if !out.contains(r) { out.push(r) } }
+    out
+}
+
+priv const MIDDLE: u64 = 820
+
+priv fn owner_grid(w: vein.World, cx: i64, cz: i64, step: i64) -> [vein.Realm; 1600] {
+    let own = [vein.Realm { x: 0, z: 0 }; 1600]
+    let pad = vein.COLUMN_PAD.to_i64()
+    w.fill_owner(mut own, vein.COLUMN_SIDE, (cx * 32 - pad) * step, (cz * 32 - pad) * step, step)
+    own
+}
+
+/// A near atlas begins as a smooth close-up of the far one.
+priv fn near_atlas(w: vein.World, far: vein.Atlas, at: vein.Realm) -> vein.Atlas needs { vein.Pipeline } {
+    let a = vein.Atlas.near(w, at)
+    enlarge(far, far.land, mut a.land, a.side, a.x0, a.z0, a.cell)
+    enlarge(far, far.stress, mut a.stress, a.side, a.x0, a.z0, a.cell)
+    enlarge(far, far.uplift, mut a.uplift, a.side, a.x0, a.z0, a.cell)
+    enlarge(far, far.height, mut a.height, a.side, a.x0, a.z0, a.cell)
+    enlarge(far, far.temperature, mut a.temperature, a.side, a.x0, a.z0, a.cell)
+    enlarge(far, far.rain, mut a.rain, a.side, a.x0, a.z0, a.cell)
+    enlarge(far, far.wind_x, mut a.wind_x, a.side, a.x0, a.z0, a.cell)
+    enlarge(far, far.wind_z, mut a.wind_z, a.side, a.x0, a.z0, a.cell)
+    for name in far.extra.names() {
+        if far.extra.find(name) is .Some(g) {
+            let grid = std.Vec.filled<f32>(a.side * a.side, 0.0)
+            enlarge(far, g.view_of(), mut grid, a.side, a.x0, a.z0, a.cell)
+            a.extra.put(name, move grid)
+        }
+    }
+    for k in 0..a.side { for i in 0..a.side { a.plate[k * a.side + i] = far.plate[far.index(a.x(i), a.z(k))] } }
+    for g in far.gates { if g.from == at || g.to == at { a.gates.push(g) } }
+    atlas_all(w, mut a)
+    a
+}
+
+priv fn enlarge(from: vein.Atlas, grid: [f32], mut out: [f32], width: u64, x: i64, z: i64, step: i64) {
+    from.refine(grid, mut out, width, x, z, step)
+}

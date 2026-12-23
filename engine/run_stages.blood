@@ -20,6 +20,24 @@ priv fn declare_all(mut c: vein.Catalog) needs { vein.Pipeline } {
     vein.Structures.declare(mut c)
 }
 
+priv fn far_all(w: vein.World, mut a: vein.Atlas) needs { vein.Pipeline } {
+    vein.Planet.far(w, mut a)
+    vein.Tectonics.far(w, mut a)
+    vein.Geology.far(w, mut a)
+    vein.Terrain.far(w, mut a)
+    vein.Climate.far(w, mut a)
+    vein.Erosion.far(w, mut a)
+    vein.Hydrology.far(w, mut a)
+    vein.Soil.far(w, mut a)
+    vein.Biomes.far(w, mut a)
+    vein.Caves.far(w, mut a)
+    vein.Minerals.far(w, mut a)
+    vein.Vegetation.far(w, mut a)
+    vein.Ecosystems.far(w, mut a)
+    vein.Civilizations.far(w, mut a)
+    vein.Structures.far(w, mut a)
+}
+
 priv fn atlas_all(w: vein.World, mut a: vein.Atlas) needs { vein.Pipeline } {
     vein.Planet.atlas(w, mut a)
     vein.Tectonics.atlas(w, mut a)

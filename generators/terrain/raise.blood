@@ -1,0 +1,63 @@
+namespace vein.terrain
+
+/// Height in blocks from land, plates and the border of realms, which stands a little higher so that rivers rise there.
+priv fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
+    let peak = w.knob("terrain.peak_height")
+    let deep = w.knob("terrain.ocean_depth")
+    let plateaus = w.knob("terrain.plateaus")
+    let bend = vein.Noise { stream: w.stream("terrain.bend"), period: 9000.0, octaves: 4 }
+    let ridges = vein.Noise { stream: w.stream("terrain.ridges"), period: 7600.0, octaves: 8, shape: .Ridged }
+    let hills = vein.Noise { stream: w.stream("terrain.hills"), period: 5200.0, octaves: 7 }
+    let steps = vein.Noise { stream: w.stream("terrain.steps"), period: 52000.0, octaves: 7 }
+    let height = std.mem.take(mut a.height)
+    std.tasks.par_for_chunks_mut(mut height, a.side) { k, mut row =>
+        let n = a.side
+        let dx = std.Vec.filled<f32>(n, 0.0)
+        let dz = std.Vec.filled<f32>(n, 0.0)
+        let hill = std.Vec.filled<f32>(n, 0.0)
+        let step = std.Vec.filled<f32>(n, 0.0)
+        bend.fill2(mut dx, n, a.x0, a.z(k), a.cell)
+        bend.fill2(mut dz, n, a.x0 + 500000, a.z(k) - 500000, a.cell)
+        for i in 0..n {
+            dx[i] = dx[i] * 2600.0 + (i.to_i64() * a.cell).to_f32()
+            dz[i] *= 2600.0
+        }
+        ridges.warp2(mut row, dx, dz, a.x0, a.z(k), a.cell)
+        hills.fill2(mut hill, n, a.x0, a.z(k), a.cell)
+        steps.fill2(mut step, n, a.x0, a.z(k), a.cell)
+        for i in 0..n {
+            let at = k * n + i
+            let land = a.land[at]
+            row[i] = if land > 0.0 {
+                let rise = (land * 3.0).min(1.0)
+                let shield = ease(0.0, 9000.0, 9000.0 - a.edge[at].abs())
+                let roll = (hill[i] * 0.8 + 0.4).max(0.0)
+                let low = 6.0 + land * 90.0 + rise * (roll * roll * 150.0 + shield * 45.0)
+                let bench = terrace(step[i] * 2.4 - 0.75 + plateaus * 0.4, 0.3) * 520.0 * rise
+                let belt = a.stress[at].max(0.0)
+                let crest = (row[i] * 1.05).max(0.0)
+                let range = belt * (0.12 + crest * crest) * peak * ease(0.0, 0.35, land)
+                let rift = (0.0 - a.stress[at]).max(0.0) * 260.0 * rise
+                (low + bench + range - rift).max(1.0 - rift * 0.6)
+            } else {
+                0.0 - deep * sea_floor(0.0 - land) + (hill[i] * 60.0 + a.stress[at] * 380.0) * ease(0.1, 0.6, 0.0 - land)
+            }
+        }
+    }
+    a.height = move height
+}
+
+/// A shelf, a steep slope and a flat abyss, 0 to 1 for sea 0 to 1 from the coast.
+priv fn sea_floor(d: f32) -> f32 { d * 0.12 + ease(0.28, 0.8, d) * 0.88 }
+
+/// Flat benches with steep risers, `size` apart, from 0 up.
+priv fn terrace(v: f32, size: f32) -> f32 {
+    let at = v.max(0.0) / size
+    let whole = at.floor()
+    whole * size + ease(0.62, 1.0, at - whole) * size
+}
+
+priv fn ease(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}

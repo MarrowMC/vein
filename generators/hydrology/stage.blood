@@ -1,4 +1,6 @@
 namespace vein.hydrology
 
-/// Does nothing yet.
-pub layer Stage: vein.Hydrology {}
+/// Decides which way whole realms drain and where their rivers cross from one to the next.
+pub layer Stage: vein.Hydrology {
+    fn far(w: vein.World, mut a: vein.Atlas) { a.gates = place_gates(w, a) }
+}

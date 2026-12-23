@@ -8,82 +8,13 @@ pub fn open(id: str, seed: u64, settings: Map<str, f32>) -> vein.World needs { v
     vein.World.new(id, seed, move c, settings)
 }
 
-pub fn atlas(w: vein.World, rx: i64, rz: i64) -> vein.Atlas needs { vein.Pipeline } {
-    let a = vein.Atlas.new(w, rx, rz)
-    atlas_all(w, mut a)
-    a
-}
-
-/// Works out every realm that touches the box, unless the land already has it.
-pub fn reach(mut l: vein.Land, x0: i64, z0: i64, x1: i64, z1: i64) needs { vein.Pipeline } {
-    for rz in l.world.realm_of(z0)..=l.world.realm_of(z1) {
-        for rx in l.world.realm_of(x0)..=l.world.realm_of(x1) {
-            if !holds(l, rx, rz) {
-                let a = atlas(l.world, rx, rz)
-                l.atlases.push(move a)
-            }
-        }
-    }
-}
-
-priv fn holds(l: vein.Land, rx: i64, rz: i64) -> bool {
-    for a in l.atlases { if a.rx == rx && a.rz == rz { return true } }
-    false
-}
-
-/// The surface of one 32 x 32 square. `reach` must have covered it.
-pub fn column(l: vein.Land, cx: i64, cz: i64, step: i64) -> vein.Column needs { vein.Pipeline } fails { vein.Unloaded } {
-    let a = l.atlas_at(cx * 32 * step, cz * 32 * step)?
-    let c = vein.Column.new(cx, cz, step)
-    soften(a, a.height, mut c.height, c.x0, c.z0, step)
-    soften(a, a.temperature, mut c.temperature, c.x0, c.z0, step)
-    soften(a, a.rain, mut c.rain, c.x0, c.z0, step)
-    soften(a, a.hardness, mut c.hardness, c.x0, c.z0, step)
-    soften(a, a.sediment, mut c.sediment, c.x0, c.z0, step)
-    soften(a, a.soil, mut c.soil, c.x0, c.z0, step)
-    soften(a, a.fertility, mut c.fertility, c.x0, c.z0, step)
-    for k in 0..vein.COLUMN_SIDE {
-        for i in 0..vein.COLUMN_SIDE {
-            let at = k * vein.COLUMN_SIDE + i
-            let from = a.index(c.x0 + i.to_i64() * step, c.z0 + k.to_i64() * step)
-            c.bedrock[at] = a.bedrock[from]
-            c.biome[at] = a.biome[from]
-            c.water[at] = a.water[from]
-        }
-    }
-    ground_all(l.world, a, mut c)
-    for i in 0..c.water.len() { if c.water[i] < 0.0 && c.height[i] < 0.0 { c.water[i] = 0.0 } }
-    measure_slope(mut c)
-    cover_all(l.world, a, mut c)
-    c
-}
-
-priv fn soften(a: vein.Atlas, grid: [f32], mut out: [f32], x: i64, z: i64, step: i64) {
-    a.refine(grid, mut out, vein.COLUMN_SIDE, x, z, step)
-}
-
-priv fn measure_slope(mut c: vein.Column) {
-    let side = vein.COLUMN_SIDE
-    let inv = 0.5 / c.step.to_f32()
-    for k in 0..side {
-        for i in 0..side {
-            let ix = std.num.clamp(i, 1, side - 2)
-            let kz = std.num.clamp(k, 1, side - 2)
-            let at = kz * side + ix
-            let dx = (c.height[at + 1] - c.height[at - 1]) * inv
-            let dz = (c.height[at + side] - c.height[at - side]) * inv
-            c.slope[k * side + i] = (dx * dx + dz * dz).sqrt()
-        }
-    }
-}
-
 /// One cube, or nothing when it is all air or outside the world. `near` holds the features of the column and the eight around it.
 pub fn cube(l: vein.Land, c: vein.Column, near: [vein.Feature], cy: i64) -> Option<vein.Cube>
     needs { vein.Pipeline } fails { vein.Unloaded } {
     let y0 = cy * 32 * c.step
     let y1 = y0 + 32 * c.step
     if y1 <= l.world.floor || y0 >= l.world.ceiling || y0 > top_of(c, near) { return .None }
-    let a = l.atlas_at(c.cx * 32 * c.step, c.cz * 32 * c.step)?
+    let a = home(l, c.cx, c.cz, c.step)?
     let out = vein.Cube.new(c.cx, cy, c.cz, c.step)
     raise(c, mut out)
     density_all(l.world, a, c, mut out)

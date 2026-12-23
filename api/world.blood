@@ -5,8 +5,10 @@ pub struct World {
     pub id: str
     pub seed: u64
     pub catalog: Catalog
+    /// Blocks between two points of a near atlas.
     pub cell: i64
-    pub cells: u64
+    /// Usual width of a realm in blocks, a multiple of 2048.
+    pub realm: i64
     pub floor: i64
     pub ceiling: i64
     priv settings: Map<str, f32>
@@ -25,7 +27,7 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
         seed
         catalog: move catalog
         cell: read(values, "world.cell").to_i64()
-        cells: read(values, "world.cells").to_u64()
+        realm: std.num.max(read(values, "world.realm").to_i64() / 2048, 1) * 2048
         floor: read(values, "world.floor").to_i64()
         ceiling: read(values, "world.ceiling").to_i64()
         settings: move values
@@ -47,8 +49,10 @@ pub fn World.material(w: World, name: str) -> u16 { w.catalog.find_material(name
 /// Random numbers that belong to one use, such as `caves.shafts`.
 pub fn World.stream(w: World, name: str) -> Stream { Stream.named(w.seed, name) }
 
-/// The width of a realm in blocks.
-pub fn World.realm(w: World) -> i64 { w.cell * w.cells.to_i64() }
+/// The width in blocks of the square that one far atlas answers for.
+pub fn World.tile(w: World) -> i64 { w.realm * 16 }
 
-/// Which realm a coordinate falls in, on either axis. Position 0 is the middle of realm 0.
-pub fn World.realm_of(w: World, v: i64) -> i64 { (v + w.realm() / 2).div_floor(w.realm()) }
+/// Which far atlas answers for a position.
+pub fn World.tile_at(w: World, x: i64, z: i64) -> Realm {
+    Realm { x: (x + w.realm * 8).div_floor(w.tile()), z: (z + w.realm * 8).div_floor(w.tile()) }
+}

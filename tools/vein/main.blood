@@ -6,7 +6,7 @@ vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the wo
 vein knobs                                                  every setting, with its range
 Common: seed=1 profile=profiles/standard.toml out=out/vein.png, and any knob, such as terrain.peak_height=3000.
 Views: relief, biome, height, water, temperature, rain, hardness, sediment, soil, fertility, slope, or a named layer.
-size is in pixels, step is blocks per pixel: 1, 2, 4, 8, 16, 32 or 64.
+size is in pixels, step is blocks per pixel, a power of 2 up to 4096. Above 64 the picture comes from the far atlas.
 """
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
@@ -37,29 +37,32 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
     match o.verb {
         "map" => {
             let half = o.size.to_i64() * o.step / 2
-            let t0 = std.perf.now_ns()
-            let land = vein.Land { world: move w, atlases: [] }
-            vein.engine.reach(mut land, o.x - half - 256, o.z - half - 256, o.x + half + 256, o.z + half + 256)
-            let t1 = std.perf.now_ns()
+            let wide = 32 * o.step
+            let cx = (o.x - half).div_floor(wide)
+            let cz = (o.z - half).div_floor(wide)
             let n = o.size / 32
+            let t0 = std.perf.now_ns()
+            let land = vein.Land.new(move w)
+            vein.engine.reach(mut land, cx, cz, n, n, o.step)
+            let t1 = std.perf.now_ns()
             let kind = match o.view_as {
                 "relief" => vein.render.View.Relief
                 "biome" => vein.render.View.Biome
                 _ => vein.render.View.Field { name: o.view_as.clone() }
             }
-            let wide = 32 * o.step
-            let pic = vein.render.map(land, kind, (o.x - half).div_floor(wide), (o.z - half).div_floor(wide), n, n, o.step)?
+            let pic = vein.render.map(land, kind, cx, cz, n, n, o.step)?
             save(o.out, pic, t0, t1)?
         }
         "slice" => {
-            let half = o.size.to_i64() * o.step / 2
+            let wide = 32 * o.step
+            let cx = (o.x - o.size.to_i64() * o.step / 2).div_floor(wide)
             let t0 = std.perf.now_ns()
             let low = w.floor
             let high = w.ceiling
-            let land = vein.Land { world: move w, atlases: [] }
-            vein.engine.reach(mut land, o.x - half - 4096, o.z - 4096, o.x + half + 4096, o.z + 4096)
+            let land = vein.Land.new(move w)
+            vein.engine.reach(mut land, cx, o.z.div_floor(wide), o.size / 32, 1, o.step)
             let t1 = std.perf.now_ns()
-            let pic = vein.render.slice(land, (o.x - half).div_floor(32 * o.step), o.size / 32, o.z, o.step, low, high)?
+            let pic = vein.render.slice(land, cx, o.size / 32, o.z, o.step, low, high)?
             save(o.out, pic, t0, t1)?
         }
         "knobs" => for k in w.catalog.knobs {
