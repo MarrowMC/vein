@@ -3,21 +3,41 @@ namespace vein.engine
 /// How far from the middle of the world to look for a start, in squares of 32 far points.
 pub const SPAWN_RINGS: i64 = 16
 
-/// Where a player starts: dry, gentle and mild land near the middle of the world, checked block by block. A world
-/// with no such land starts in its middle.
+/// Players are set down around the corner of a square this wide, in blocks.
+pub const SPAWN_SQUARE: i64 = 16
+
+/// How far around a start nothing may hang over the ground, in blocks.
+pub const SPAWN_CLEARING: i64 = 12
+
+/// How many places to try for a start in the open before one under trees will do.
+const SPAWN_TRIES: u64 = 256
+
+/// Where a player starts: dry, gentle and mild land near the middle of the world, out in the open, checked block by
+/// block. A world with no such land starts in its middle.
 pub fn spawn(mut l: vein.Land) -> vein.Spot needs { vein.Pipeline } fails { vein.Unloaded } {
     let step = l.world.cell * 2
+    let wooded: Option<vein.Spot> = .None
+    let tries: u64 = 0
     for ring in 0..SPAWN_RINGS {
         let wide = (ring * 2 + 2).to_u64()
         reach(mut l, 0 - ring - 1, 0 - ring - 1, wide, wide, step)
         for s in likely_spawns(l, ring)? {
-            // The one square that covers the ground this far point stands for, then the blocks around its best spot.
-            if closer(mut l, s, step / 32)? is .Some(near) {
-                if closer(mut l, near, 1)? is .Some(found) { return found }
+            // The one square that covers the ground this far point stands for.
+            for c in corners(mut l, s, step / 32)? {
+                if !c.open && wooded.is_some() { break }
+                for e in corners(mut l, c.at, 1)? {
+                    if e.at.x != c.at.x || e.at.z != c.at.z { continue }
+                    if c.open && in_the_open(l, e.at)? { return e.at }
+                    if wooded.is_none() { wooded = .Some(e.at) }
+                }
+            }
+            if wooded is .Some(w) {
+                tries += 1
+                if tries >= SPAWN_TRIES { return w }
             }
         }
     }
-    vein.Spot { x: 0, y: 1, z: 0 }
+    wooded ?? vein.Spot { x: 0, y: 1, z: 0 }
 }
 
 /// Every point of a ring that is dry, gentle and mild as the far atlas sees it, the nearest to the middle first.
@@ -26,32 +46,59 @@ pub fn likely_spawns(l: vein.Land, ring: i64) -> Vec<vein.Spot> needs { vein.Pip
     for cz in 0 - ring - 1..ring + 1 {
         for cx in 0 - ring - 1..ring + 1 {
             if cx != 0 - ring - 1 && cx != ring && cz != 0 - ring - 1 && cz != ring { continue }
-            push_mild(l, cx, cz, l.world.cell * 2, mut out)?
+            push_mild(column(l, cx, cz, l.world.cell * 2)?, mut out)
         }
     }
     out.sort_by { a, b => a.away().cmp(b.away()) }
     out
 }
 
-/// The best spot of the square around `s`, seen in finer steps.
-priv fn closer(mut l: vein.Land, s: vein.Spot, step: i64) -> Option<vein.Spot> needs { vein.Pipeline } fails { vein.Unloaded } {
+priv struct Corner { at: vein.Spot, open: bool }
+
+/// The dry, gentle and mild corners of squares in the 32 by 32 points around `s`, those in the open first, then the
+/// nearest to the middle.
+priv fn corners(mut l: vein.Land, s: vein.Spot, step: i64) -> Vec<Corner> needs { vein.Pipeline } fails { vein.Unloaded } {
     let cx = s.x.div_floor(32 * step)
     let cz = s.z.div_floor(32 * step)
     reach(mut l, cx, cz, 1, 1, step)
-    let found: Vec<vein.Spot> = []
-    push_mild(l, cx, cz, step, mut found)?
-    found.sort_by { a, b => a.away().cmp(b.away()) }
-    found.get_cloned(0)
+    let c = column(l, cx, cz, step)?
+    let mild: Vec<vein.Spot> = []
+    push_mild(c, mut mild)
+    let out: Vec<Corner> = []
+    for m in mild {
+        if m.x.rem_floor(SPAWN_SQUARE) == 0 && m.z.rem_floor(SPAWN_SQUARE) == 0 { out.push(Corner { at: m, open: !shaded(c, m) }) }
+    }
+    out.sort_by { a, b =>
+        if a.open == b.open { a.at.away().cmp(b.at.away()) } else if a.open { std.Ordering.Less } else { std.Ordering.Greater }
+    }
+    out
 }
 
-priv fn push_mild(l: vein.Land, cx: i64, cz: i64, step: i64, mut out: Vec<vein.Spot>) needs { vein.Pipeline } fails { vein.Unloaded } {
-    let c = column(l, cx, cz, step)?
+/// Whether nothing that stands on the land hangs over the ground around `s`.
+pub fn in_the_open(l: vein.Land, s: vein.Spot) -> bool needs { vein.Pipeline } fails { vein.Unloaded } {
+    let cx = s.x.div_floor(32)
+    let cz = s.z.div_floor(32)
+    for z in cz - 1..=cz + 1 {
+        for x in cx - 1..=cx + 1 { if shaded(column(l, x, z, 1)?, s) { return false } }
+    }
+    true
+}
+
+priv fn shaded(c: vein.Column, s: vein.Spot) -> bool {
+    for f in c.features {
+        let room = f.reach + SPAWN_CLEARING
+        if f.high >= s.y && (f.x - s.x).abs() <= room && (f.z - s.z).abs() <= room { return true }
+    }
+    false
+}
+
+priv fn push_mild(c: vein.Column, mut out: Vec<vein.Spot>) {
     for k in 0..32 {
         for i in 0..32 {
             let at = c.at(i, k)
             if c.height[at] < 3.0 || c.water[at] > c.height[at] || c.slope[at] > 0.35 || c.temperature[at] < 0.0 { continue }
             let y = c.height[at].ceil().to_i64() + 1
-            out.push(vein.Spot { x: (cx * 32 + i.to_i64()) * step, y, z: (cz * 32 + k.to_i64()) * step })
+            out.push(vein.Spot { x: (c.cx * 32 + i.to_i64()) * c.step, y, z: (c.cz * 32 + k.to_i64()) * c.step })
         }
     }
 }

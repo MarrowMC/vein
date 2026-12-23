@@ -80,7 +80,7 @@ test "a cut and the spawn agree with the land" {
     }
 }
 
-test "every world starts on dry, gentle ground" {
+test "every world starts on dry, gentle ground in the open" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let seeds = [1u64, 2, 3, 12, 25, 58]
         let good = std.tasks.par_map_dynamic(seeds, 1) { seed => (try starts_well(seed)).ok().unwrap_or(false) }
@@ -93,5 +93,5 @@ priv fn starts_well(seed: u64) -> bool needs { vein.Pipeline } fails { vein.Unlo
     let s = vein.engine.spawn(mut l)?
     let c = vein.engine.column(l, s.x.div_floor(32), s.z.div_floor(32), 1)?
     let at = c.at(s.x.rem_floor(32).to_u64(), s.z.rem_floor(32).to_u64())
-    c.height[at] >= 3.0 && c.water[at] <= c.height[at] && c.slope[at] <= 0.35 && s.y == c.height[at].ceil().to_i64() + 1
+    vein.engine.in_the_open(l, s)? && c.height[at] >= 3.0 && c.water[at] <= c.height[at] && c.slope[at] <= 0.35 && s.y == c.height[at].ceil().to_i64() + 1
 }
