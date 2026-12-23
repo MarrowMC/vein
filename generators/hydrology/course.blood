@@ -22,7 +22,7 @@ priv fn lay_rivers(w: vein.World, a: vein.Atlas, net: Network) -> Vec<vein.River
         let before = if net.main[i] == NONE { ahead(next.at, from.at) } else { nodes[net.main[i].to_u64()].at }
         let beyond = a.down[to].to_u64()
         let after = if beyond == to { ahead(from.at, next.at) } else { nodes[beyond].at }
-        lay_reach(mut out, before, from, next, after, a.flow[i])
+        lay_reach(mut out, before, from, next, after, a.flow[i], net.least)
     }
     for d in net.doors { out.push(crossing(a, d.gate)) }
     out
@@ -114,10 +114,11 @@ priv fn curve(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
     p1 + 0.5 * t * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
 }
 
-priv fn lay_reach(mut out: Vec<vein.River>, before: Point, a: Node, b: Node, after: Point, flow: f32) {
+/// Lays one step of a river. A stream takes a steep step in one fall, a dry gully as a slope.
+priv fn lay_reach(mut out: Vec<vein.River>, before: Point, a: Node, b: Node, after: Point, flow: f32, least: f32) {
     let parts = std.num.clamp((between(a.at, b.at) / 14.0).to_u64(), 2, 8)
     let drop = a.level - b.level
-    let lip = if drop > 7.0 { parts / 2 } else { parts }
+    let lip = if drop > 7.0 && flow >= least { parts / 2 } else { parts }
     let last = Point { x: a.at.x + a.nx * a.swing * a.phase.sin(), z: a.at.z + a.nz * a.swing * a.phase.sin() }
     let level = a.level
     for j in 1..=parts {
