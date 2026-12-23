@@ -16,6 +16,8 @@ pub struct Cube {
     pub density: Vec<f32>
     /// Numbers of the world's materials.
     pub blocks: Vec<u16>
+    /// What reaches into it, from its own column or one beside it.
+    pub features: Vec<Feature>
 }
 
 pub const CUBE_SIDE: u64 = 32
@@ -34,7 +36,21 @@ pub fn Cube.new(cx: i64, cy: i64, cz: i64, step: i64) -> Cube {
         z: cz * wide
         density: blank(CUBE_SIDE * CUBE_SIDE * (CUBE_SIDE + CUBE_HEAD), 0.0)
         blocks: std.Vec.filled<u16>(CUBE_VOLUME, AIR)
+        features: []
     }
+}
+
+/// Makes an old cube stand somewhere else and keeps its memory. Its density and blocks are stale until they are filled again.
+pub fn Cube.move_to(mut c: Cube, cx: i64, cy: i64, cz: i64, step: i64) {
+    let wide = 32 * step
+    c.cx = cx
+    c.cy = cy
+    c.cz = cz
+    c.step = step
+    c.x = cx * wide
+    c.y = cy * wide
+    c.z = cz * wide
+    c.features.clear()
 }
 
 @inline

@@ -49,11 +49,8 @@ priv fn stack(l: vein.Land, around: [vein.Column], wide: u64, at: u64, low: i64,
     let from = std.num.max(low, l.world.floor).div_floor(tall)
     let to = std.num.min(std.num.min(high, l.world.ceiling - 1), top_of(c, near)).div_floor(tall)
     for cy in from..=to {
-        let made = cube(l, c, near, cy)?
-        match move made {
-            .Some(b) => cubes.push(move b)
-            .None => {}
-        }
+        let out = vein.Cube.new(c.cx, cy, c.cz, c.step)
+        if cube(l, c, near, cy, mut out)? { cubes.push(move out) }
     }
     Stack { column: move c, cubes }
 }

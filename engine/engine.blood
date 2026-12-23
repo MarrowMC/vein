@@ -8,20 +8,23 @@ pub fn open(id: str, seed: u64, settings: Map<str, f32>) -> vein.World needs { v
     vein.World.new(id, seed, move c, settings)
 }
 
-/// One cube, or nothing when it is all air or outside the world. `near` holds the features of the column and the eight around it.
-pub fn cube(l: vein.Land, c: vein.Column, near: [vein.Feature], cy: i64) -> Option<vein.Cube>
+/// Makes `out` the cube at `cy`, or returns false when that is all air or outside the world. Give the same `out` again
+/// and nothing is allocated. `near` holds the features of the column and the eight around it.
+pub fn cube(l: vein.Land, c: vein.Column, near: [vein.Feature], cy: i64, mut out: vein.Cube) -> bool
     needs { vein.Pipeline } fails { vein.Unloaded } {
     let y0 = cy * 32 * c.step
     let y1 = y0 + 32 * c.step
-    if y1 <= l.world.floor || y0 >= l.world.ceiling || y0 > top_of(c, near) { return .None }
+    if y1 <= l.world.floor || y0 >= l.world.ceiling || y0 > top_of(c, near) { return false }
     let a = home(l, c)?
-    let out = vein.Cube.new(c.cx, cy, c.cz, c.step)
+    out.move_to(c.cx, cy, c.cz, c.step)
     raise(c, mut out)
     density_all(l.world, a, c, mut out)
     fill(c, mut out)
-    let inside = [f for f in near if f.high >= y0 && f.low < y1 && touches(f, out)]
+    let inside = std.mem.take(mut out.features)
+    for f in near { if f.high >= y0 && f.low < y1 && touches(f, out) { inside.push(f) } }
     blocks_all(l.world, a, c, inside, mut out)
-    .Some(move out)
+    out.features = move inside
+    true
 }
 
 priv fn home(l: vein.Land, c: vein.Column) -> view vein.Atlas fails { vein.Unloaded } {
@@ -50,29 +53,45 @@ priv fn touches(f: vein.Feature, c: vein.Cube) -> bool {
 
 priv fn raise(c: vein.Column, mut cube: vein.Cube) {
     for y in 0..vein.CUBE_SIDE + vein.CUBE_HEAD {
-        let level = (cube.y + y.to_i64() * cube.step).to_f32() + 0.5
+        let level = std.simd.f32x8.splat(level_of(cube, y))
         for z in 0..vein.CUBE_SIDE {
             let row = (y * vein.CUBE_SIDE + z) * vein.CUBE_SIDE
             let from = c.at(0, z)
-            for x in 0..vein.CUBE_SIDE { cube.density[row + x] = c.height[from + x] - level }
+            for k in 0..4 {
+                let ground = std.simd.f32x8.load_slice(c.height, from + k * 8)
+                std.simd.f32x8.store_slice(ground - level, mut cube.density, row + k * 8)
+            }
         }
     }
 }
 
+/// The middle of a layer of blocks.
+@inline priv fn level_of(c: vein.Cube, y: u64) -> f32 { (c.y + y.to_i64() * c.step).to_f32() + 0.5 }
+
 /// Rock where the density is above 0. Water fills open space above the ground and under the water level, not caves.
 priv fn fill(c: vein.Column, mut cube: vein.Cube) {
+    let zero = std.simd.f32x8.splat(0.0)
     for y in 0..vein.CUBE_SIDE {
-        let level = (cube.y + y.to_i64() * cube.step).to_f32() + 0.5
+        let level = std.simd.f32x8.splat(level_of(cube, y))
         for z in 0..vein.CUBE_SIDE {
             let row = (y * vein.CUBE_SIDE + z) * vein.CUBE_SIDE
             let from = c.at(0, z)
-            for x in 0..vein.CUBE_SIDE {
-                cube.blocks[row + x] = if cube.density[row + x] > 0.0 {
-                    vein.ROCK
-                } else if level < c.water[from + x] && level > c.height[from + x] {
-                    vein.WATER
-                } else {
-                    vein.AIR
+            let rock: u32 = 0
+            let wet: u32 = 0
+            for k in 0..4 {
+                let shift = (k * 8).to_u32()
+                let water = std.simd.f32x8.load_slice(c.water, from + k * 8)
+                let ground = std.simd.f32x8.load_slice(c.height, from + k * 8)
+                rock |= std.simd.boolx8.bitmask(std.simd.f32x8.load_slice(cube.density, row + k * 8) > zero) << shift
+                wet |= (std.simd.boolx8.bitmask(level < water) & std.simd.boolx8.bitmask(level > ground)) << shift
+            }
+            let line = cube.blocks.items.slice_mut(row, row + vein.CUBE_SIDE)
+            if rock == std.u32.MAX {
+                for b in mut line { b = vein.ROCK }
+            } else {
+                for x in 0..vein.CUBE_SIDE {
+                    let bit = 1u32 << x.to_u32()
+                    line[x] = if rock & bit != 0 { vein.ROCK } else if wet & bit != 0 { vein.WATER } else { vein.AIR }
                 }
             }
         }

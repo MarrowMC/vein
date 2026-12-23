@@ -4,7 +4,7 @@ namespace vein.bench
 pub struct Timing { pub name: str, pub runs: u64, pub each_us: f64, pub budget_us: Option<f64> }
 
 /// Times every scale of the pipeline on a mountainous place, so changes can be compared.
-pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { vein.Pipeline } fails { vein.Unloaded } {
+pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
     let out: Vec<Timing> = []
     let w = l.world.clone()
     let fresh = vein.Land.new(move w)
@@ -27,13 +27,24 @@ pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { vein.Pipelin
     parts(fresh, ground, mut out)?
     let made: u64 = 0
     let t5 = std.perf.now_ns()
-    for c in ground {
-        let top = vein.engine.top_of(c, c.features).div_floor(32)
-        for cy in top - 7..=top { if vein.engine.cube(fresh, c, c.features, cy)? is .Some(_) { made += 1 } }
-    }
+    for c in ground { made += surface_cubes(fresh, c)? }
     let t6 = std.perf.now_ns()
-    out.push(timing("cube near the surface", made, t5, t6, .Some(1000.0)))
+    let counts = std.tasks.par_map_dynamic(ground, 1) { c => (try surface_cubes(fresh, c)).ok().unwrap_or(0) }
+    let t7 = std.perf.now_ns()
+    let shared: u64 = 0
+    for n in counts { shared += n }
+    out.push(timing("cube near the surface", made, t5, t6, .Some(500.0)))
+    out.push(timing("cube with every core at work", shared, t6, t7, .None))
     out
+}
+
+/// Makes the top eight cubes of a column, one after another in the same memory, and counts them.
+priv fn surface_cubes(l: vein.Land, c: vein.Column) -> u64 needs { vein.Pipeline } fails { vein.Unloaded } {
+    let room = vein.Cube.new(c.cx, 0, c.cz, c.step)
+    let top = vein.engine.top_of(c, c.features).div_floor(32)
+    let made: u64 = 0
+    for cy in top - 7..=top { if vein.engine.cube(l, c, c.features, cy, mut room)? { made += 1 } }
+    made
 }
 
 priv fn parts(l: vein.Land, ground: [vein.Column], mut out: Vec<Timing>) needs { vein.Pipeline } fails { vein.Unloaded } {
