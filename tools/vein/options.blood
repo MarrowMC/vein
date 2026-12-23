@@ -13,6 +13,9 @@ pub struct Options {
     pub step: i64
     pub camera: vein.render.Camera
     pub settings: Map<str, f32>
+    /// Minecraft mods to take biomes from, and the guides that say where those belong.
+    pub mods: Vec<str>
+    pub guides: Vec<str>
 }
 
 pub struct BadOption { pub text: str }
@@ -30,6 +33,8 @@ pub fn Options.read(args: [str]) -> Options fails { BadOption } {
         step: 64
         camera: vein.render.Camera { x: 0, z: 0 }
         settings: Map.new()
+        mods: []
+        guides: []
     }
     for i in 1..args.len() { o.set(args[i])? }
     o
@@ -42,6 +47,8 @@ priv fn Options.set(mut o: Options, text: str) fails { BadOption } {
     let v = text[cut + 1..].clone()
     match name {
         "out" => o.out = v
+        "mod" => o.mods.push(v)
+        "guide" => o.guides.push(v)
         "profile" => o.profile = v
         "view" => o.view_as = v
         "seed" => o.seed = std.num.parse_u64(v) catch { _ => fail bad }

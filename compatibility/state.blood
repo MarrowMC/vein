@@ -1,0 +1,46 @@
+namespace vein.compatibility
+
+/// The name Vein gives a block state: `mod:log[axis=y]`. The game's own blocks get plain names, such as `podzol`.
+priv fn state_name(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    let name = c.field("Name")?.as_str()?
+    let traits: Vec<str> = []
+    if c.opt_field("Properties")? is .Some(all) {
+        while all.next_field()? is .Some(f) { traits.push("${f.key_str()?}=${f.value.as_str()?}") }
+    }
+    traits.sort()
+    named(name, traits)
+}
+
+priv fn named(block: str, traits: Vec<str>) -> str {
+    let (space, name) = split_id(block)
+    if space == "minecraft" { return own_name(name, traits) }
+    if traits.is_empty() { block.clone() } else { "$block[${std.text.join(traits, ",")}]" }
+}
+
+/// Vein's names for the game's blocks differ in a few places, and leave out what every one of them has.
+priv fn own_name(name: str, traits: Vec<str>) -> str {
+    match name {
+        "stone" => return "rock"
+        "grass_block" => return "grass"
+        "snow_block" => return "snow"
+        "snow" => return "snow_layer"
+        _ => {}
+    }
+    let told = traits.filter { t => t != "snowy=false" && t != "axis=y" && t != "level=0" && t != "distance=7" && t != "persistent=false" && t != "waterlogged=false" }
+    if told.is_empty() { name.clone() } else { "$name[${std.text.join(told, ",")}]" }
+}
+
+/// The block of a state name, without its traits.
+priv fn block_of(state: str) -> str {
+    let at = state.find("[") catch { NotFound => return state.clone() }
+    state[..at].clone()
+}
+
+/// A list of strings, or one alone.
+priv fn strings(c: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    if c.kind()? is .Str { return [c.as_str()?] }
+    let out: Vec<str> = []
+    let all = c
+    while all.next_elem()? is .Some(v) { out.push(v.as_str()?) }
+    out
+}
