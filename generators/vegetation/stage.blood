@@ -1,0 +1,4 @@
+namespace vein.vegetation
+
+/// Does nothing yet.
+pub layer Stage: vein.Vegetation {}

@@ -1,0 +1,4 @@
+namespace vein.structures
+
+/// Does nothing yet.
+pub layer Stage: vein.Structures {}

@@ -1,0 +1,22 @@
+Workspace {
+    members: [
+        "api"
+        "engine"
+        "generators"
+        "generators/planet"
+        "generators/tectonics"
+        "generators/geology"
+        "generators/terrain"
+        "generators/climate"
+        "generators/erosion"
+        "generators/hydrology"
+        "generators/soil"
+        "generators/biomes"
+        "generators/caves"
+        "generators/minerals"
+        "generators/vegetation"
+        "generators/ecosystems"
+        "generators/civilizations"
+        "generators/structures"
+    ]
+}

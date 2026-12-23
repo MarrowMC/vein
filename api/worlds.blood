@@ -1,0 +1,35 @@
+namespace vein
+
+/// Managing many worlds at once: what `/vein world` and the preview both use. Mods may use it too.
+/// `id` is lower case letters, digits, `-` and `_`.
+pub struct WorldInfo {
+    pub id: str
+    pub seed: u64
+    pub profile: str
+    pub settings: Map<str, f32>
+    pub spawn: Spot
+    pub state: WorldState
+    pub created: u64
+}
+
+@derive(Copy, Eq) pub struct Spot { pub x: i64, pub y: i64, pub z: i64 }
+
+@derive(Copy, Eq) pub enum WorldState { Unloaded, Generating { done: u64, total: u64 }, Ready }
+
+pub struct WorldOrder { pub id: str, pub seed: Option<u64> = .None, pub profile: str = "standard", pub settings: Map<str, f32> }
+
+pub enum WorldError { Unknown { id: str }, Taken { id: str }, BadName { id: str }, NoProfile { name: str }, NotConfirmed, Broken { why: str } }
+
+pub service Worlds {
+    fn create(order: WorldOrder) -> WorldInfo fails { WorldError };
+    fn list() -> Vec<WorldInfo>;
+    fn info(id: str) -> WorldInfo fails { WorldError };
+    /// A copy under a new name. Without a seed it is the same world again.
+    fn clone_as(id: str, new_id: str, seed: Option<u64>) -> WorldInfo fails { WorldError };
+    fn set_spawn(id: str, spot: Spot) -> () fails { WorldError };
+    fn unload(id: str) -> () fails { WorldError };
+    /// `confirm` must repeat the id.
+    fn delete(id: str, confirm: str) -> () fails { WorldError };
+    /// Starts working out everything within `radius` blocks of spawn. `info` shows how far it is.
+    fn pregenerate(id: str, radius: u64) -> () fails { WorldError };
+}

@@ -1,0 +1,21 @@
+namespace vein.climate
+
+/// Colder with height and toward one side of the world.
+pub layer Stage: vein.Climate {
+    fn declare(mut c: vein.Catalog) {
+        c.knob("climate.warmth", 14.0, -20.0, 40.0, "Mean temperature at sea level in °C.")
+        c.knob("climate.lapse", 1.6, 0.0, 10.0, "Cooling in °C for every 100 blocks of height.")
+    }
+    fn atlas(w: vein.World, mut a: vein.Atlas) {
+        let warmth = w.knob("climate.warmth")
+        let lapse = w.knob("climate.lapse") / 100.0
+        let broad = vein.Noise { stream: w.stream("climate.warmth"), period: 24000.0, octaves: 3 }
+        let wet = vein.Noise { stream: w.stream("climate.rain"), period: 16000.0, octaves: 4 }
+        broad.fill2(mut a.temperature, a.side, a.x0, a.z0, a.cell)
+        wet.fill2(mut a.rain, a.side, a.x0, a.z0, a.cell)
+        for i in 0..a.height.len() {
+            a.temperature[i] = warmth + a.temperature[i] * 22.0 - a.height[i].max(0.0) * lapse
+            a.rain[i] = (900.0 + a.rain[i] * 1100.0).max(20.0)
+        }
+    }
+}

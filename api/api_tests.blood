@@ -1,0 +1,49 @@
+namespace vein
+
+priv fn tiny() -> World {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.cells", 128.0)
+    s.insert("world.cell", 1.0)
+    World.new("tiny", 5, Catalog.new(), s)
+}
+
+test "settings change knobs and stay in range" {
+    let w = tiny()
+    assert w.cells == 128
+    assert w.cell == 16
+    assert w.knob("world.ceiling") == 2032.0
+}
+
+test "sampling passes through grid points and is smooth between them" {
+    let w = tiny()
+    let a = Atlas.new(w, 0, 0)
+    for k in 0..a.side { for i in 0..a.side { a.height[k * a.side + i] = i.to_f32() * 2.0 + k.to_f32() } }
+    assert (a.sample(a.height, a.x(20), a.z(30)) - 70.0).abs() < 0.001
+    assert (a.sample(a.height, a.x(20) + 8, a.z(30)) - 71.0).abs() < 0.001
+}
+
+test "neighbouring realms sample alike where they meet" {
+    let w = tiny()
+    let left = Atlas.new(w, 0, 0)
+    let right = Atlas.new(w, 1, 0)
+    let n = Noise { stream: w.stream("test"), period: 200.0 }
+    n.fill2(mut left.height, left.side, left.x0, left.z0, left.cell)
+    n.fill2(mut right.height, right.side, right.x0, right.z0, right.cell)
+    let x = w.realm()
+    assert (left.sample(left.height, x, 500) - right.sample(right.height, x, 500)).abs() < 0.001
+    assert left.rim(x, 500, 100.0) == 0.0
+    assert left.rim(500, 500, 100.0) == 1.0
+}
+
+test "land answers for realms it holds and refuses others" {
+    let w = tiny()
+    let a = Atlas.new(w, 0, 0)
+    a.rivers.push(River { ax: 0.0, az: 0.0, bx: 100.0, bz: 0.0, level_a: 10.0, level_b: 0.0, width: 4.0, depth: 2.0, discharge: 1.0 })
+    let l = Land { world: move w, atlases: [] }
+    l.atlases.push(move a)
+    let near = l.nearest_river(50, 30)?
+    assert near.is_some()
+    if near is .Some(n) { assert n.distance == 30.0 && n.level == 5.0 }
+    let gone = try { l.climate_at(-1, 0)?; false } catch { Unloaded { rx, .. } => rx == -1 }
+    assert gone
+}

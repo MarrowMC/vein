@@ -1,0 +1,4 @@
+namespace vein.erosion
+
+/// Does nothing yet.
+pub layer Stage: vein.Erosion {}

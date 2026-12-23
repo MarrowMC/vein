@@ -1,0 +1,76 @@
+namespace vein
+
+priv fn slow_corner(key: u32, x: u32, z: u32, dx: f32, dz: f32) -> f32 {
+    let h = slow_hash(key, x, z)
+    ((h & 0xffff).to_f32() / 32768.0 - 1.0) * dx + ((h >> 16).to_f32() / 32768.0 - 1.0) * dz
+}
+
+@overflow(wrap)
+priv fn slow_hash(key: u32, x: u32, z: u32) -> u32 {
+    let h = (x * 0x9e3779b1) ^ (z * 0x85ebca77) ^ key
+    h = (h ^ (h >> 15)) * 0x2c1b3c6d
+    h = (h ^ (h >> 12)) * 0x297a2d39
+    h ^ (h >> 15)
+}
+
+/// One octave of smooth noise, written plainly.
+priv fn slow2(n: Noise, x: i64, z: i64) -> f32 {
+    let key = (n.stream.fork(0).key >> 32).to_u32()
+    let bx = x.to_f64() / n.period.to_f64()
+    let bz = z.to_f64() / n.period.to_f64()
+    let fx = (bx - bx.floor()).to_f32()
+    let fz = (bz - bz.floor()).to_f32()
+    let ix = (bx.floor().to_i64() & 0xffffffff).to_u32()
+    let iz = (bz.floor().to_i64() & 0xffffffff).to_u32()
+    let jx = ix.wrapping_add(1)
+    let jz = iz.wrapping_add(1)
+    let u = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0)
+    let w = fz * fz * fz * (fz * (fz * 6.0 - 15.0) + 10.0)
+    let near = slow_corner(key, ix, iz, fx, fz) * (1.0 - u) + slow_corner(key, jx, iz, fx - 1.0, fz) * u
+    let far = slow_corner(key, ix, jz, fx, fz - 1.0) * (1.0 - u) + slow_corner(key, jx, jz, fx - 1.0, fz - 1.0) * u
+    (near * (1.0 - w) + far * w) * 1.5
+}
+
+test "eight at a time matches one at a time" {
+    let n = Noise { stream: Stream.named(7, "noise"), period: 37.0 }
+    let out = std.Vec.filled<f32>(64 * 64, 0.0)
+    n.fill2(mut out, 64, -91, 30000017, 3)
+    for k in 0..64 {
+        for i in 0..64 {
+            let want = slow2(n, -91 + i.to_i64() * 3, 30000017 + k.to_i64() * 3)
+            assert (out[k * 64 + i] - want).abs() < 0.0005
+        }
+    }
+}
+
+test "a single position gives what a fill gives" {
+    let n = Noise { stream: Stream.named(7, "noise"), period: 90.0, octaves: 5, shape: .Ridged }
+    let out = std.Vec.filled<f32>(32 * 8 * 4, 0.0)
+    n.fill3(mut out, 32, 8, -5, 100, 9, 1)
+    assert (out[(2 * 8 + 3) * 32 + 17] - n.at3(12, 102, 12)).abs() < 0.0005
+}
+
+test "noise fills its range and centers near zero" {
+    let n = Noise { stream: Stream.named(1, "noise"), period: 20.0, octaves: 3 }
+    let out = std.Vec.filled<f32>(256 * 256, 0.0)
+    n.fill2(mut out, 256, 0, 0, 1)
+    let lo: f32 = 0.0
+    let hi: f32 = 0.0
+    let sum: f32 = 0.0
+    for v in out {
+        lo = lo.min(v)
+        hi = hi.max(v)
+        sum += v
+    }
+    assert lo < -0.6 && lo > -1.5
+    assert hi > 0.6 && hi < 1.5
+    assert (sum / 65536.0).abs() < 0.08
+}
+
+test "streams with different names or positions differ" {
+    let a = Stream.named(1, "tectonics")
+    let b = Stream.named(1, "caves")
+    assert a.key != b.key
+    assert a.at2(4, 5) != a.at2(5, 4)
+    assert a.at2(4, 5) == Stream.named(1, "tectonics").at2(4, 5)
+}

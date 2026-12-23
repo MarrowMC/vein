@@ -1,0 +1,4 @@
+namespace vein.hydrology
+
+/// Does nothing yet.
+pub layer Stage: vein.Hydrology {}

@@ -1,0 +1,1 @@
+Package { name: "vein.minerals", deps: [Dep { name: "vein" }] }

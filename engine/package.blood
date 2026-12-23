@@ -1,0 +1,7 @@
+Package {
+    name: "vein.engine"
+    deps: [
+        Dep { name: "vein" }
+        Dep { name: "toml", source: .Blood }
+    ]
+}

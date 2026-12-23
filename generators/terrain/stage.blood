@@ -1,0 +1,36 @@
+namespace vein.terrain
+
+/// Plain hills and mountains: land mass plus belts, with noise for detail.
+pub layer Stage: vein.Terrain needs { std.tasks.Tasks } {
+    fn declare(mut c: vein.Catalog) {
+        c.knob("terrain.peak_height", 1800.0, 50.0, 20000.0, "Height of the tallest mountains above the sea, in blocks.")
+        c.knob("terrain.ocean_depth", 1200.0, 20.0, 20000.0, "Depth of the deepest open ocean, in blocks.")
+        c.knob("terrain.roughness", 1.0, 0.0, 4.0, "Strength of hills and crags too small for the regional simulation.")
+    }
+    fn atlas(w: vein.World, mut a: vein.Atlas) {
+        let peak = w.knob("terrain.peak_height")
+        let deep = w.knob("terrain.ocean_depth")
+        let hills = vein.Noise { stream: w.stream("terrain.hills"), period: 3000.0, octaves: 5 }
+        let height = std.mem.take(mut a.height)
+        std.tasks.par_for_chunks_mut(mut height, a.side) { k, mut row =>
+            hills.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
+            for i in 0..a.side {
+                let at = k * a.side + i
+                let land = a.land[at]
+                let belt = a.stress[at].max(0.0) * land.max(0.0)
+                row[i] = if land > 0.0 { land * 120.0 + (row[i] * 0.5 + 0.5) * 160.0 * land + belt * belt * peak } else { land * deep }
+            }
+        }
+        a.height = move height
+    }
+    fn column(w: vein.World, _: vein.Atlas, mut c: vein.Column) {
+        let rough = w.knob("terrain.roughness")
+        let crags = vein.Noise { stream: w.stream("terrain.crags"), period: 180.0, octaves: 6, shape: .Ridged }
+        let detail = [0.0f32; 1600]
+        crags.fill2(mut detail, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+        for i in 0..c.height.len() {
+            let h = c.height[i]
+            c.height[i] = h + detail[i] * rough * (4.0 + h.max(0.0) * 0.06)
+        }
+    }
+}

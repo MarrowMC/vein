@@ -1,0 +1,17 @@
+namespace vein.tectonics
+
+/// Mountain belts along the creases of one ridged noise.
+pub layer Stage: vein.Tectonics needs { std.tasks.Tasks } {
+    fn declare(mut c: vein.Catalog) {
+        c.knob("tectonics.belt_spacing", 9000.0, 1000.0, 40000.0, "Usual distance between mountain belts in blocks.")
+    }
+    fn atlas(w: vein.World, mut a: vein.Atlas) {
+        let belts = vein.Noise { stream: w.stream("tectonics.belts"), period: w.knob("tectonics.belt_spacing"), octaves: 4, shape: .Ridged }
+        let stress = std.mem.take(mut a.stress)
+        std.tasks.par_for_chunks_mut(mut stress, a.side) { k, mut row =>
+            belts.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
+            for i in 0..a.side { row[i] = row[i].max(-1.0).min(1.0) * a.rim(a.x(i), a.z(k), 4000.0) }
+        }
+        a.stress = move stress
+    }
+}

@@ -1,0 +1,59 @@
+namespace vein.engine
+
+/// A column and every cube in it that holds something, from the lowest up.
+pub struct Stack { pub column: vein.Column, pub cubes: Vec<vein.Cube> }
+
+/// The surfaces of `nx` x `nz` squares starting at (`cx`, `cz`), row by row, worked out in parallel.
+pub fn columns(l: vein.Land, cx: i64, cz: i64, nx: u64, nz: u64, step: i64) -> Vec<vein.Column>
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let jobs = [i for i in 0..nx * nz]
+    let made = std.tasks.par_map_dynamic(jobs, 1) { i =>
+        try column(l, cx + (i % nx).to_i64(), cz + (i / nx).to_i64(), step)
+    }
+    settle(move made)?
+}
+
+/// Whole stacks of cubes for `nx` x `nz` squares, with everything their neighbours drop into them.
+/// `low` and `high` bound the heights to work out, in blocks.
+pub fn stacks(l: vein.Land, cx: i64, cz: i64, nx: u64, nz: u64, step: i64, low: i64, high: i64) -> Vec<Stack>
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let wide = nx + 2
+    let around = columns(l, cx - 1, cz - 1, wide, nz + 2, step)?
+    let jobs = [i for i in 0..nx * nz]
+    let made = std.tasks.par_map_dynamic(jobs, 1) { i =>
+        try stack(l, around, wide, (i / nx + 1) * wide + i % nx + 1, low, high)
+    }
+    settle(move made)?
+}
+
+priv fn settle<T>(move made: Vec<Result<T, vein.Unloaded>>) -> Vec<T> fails { vein.Unloaded } {
+    let out: Vec<T> = []
+    for r in move made {
+        match move r {
+            .Ok(v) => out.push(move v)
+            .Err(e) => fail e
+        }
+    }
+    out
+}
+
+priv fn stack(l: vein.Land, around: [vein.Column], wide: u64, at: u64, low: i64, high: i64) -> Stack
+    needs { vein.Pipeline } fails { vein.Unloaded } {
+    let near: Vec<vein.Feature> = []
+    for k in 0..3 {
+        for i in 0..3 { near.append_copy(around[at + k * wide + i - wide - 1].features) }
+    }
+    let c = around[at].clone()
+    let tall = 32 * c.step
+    let cubes: Vec<vein.Cube> = []
+    let from = std.num.max(low, l.world.floor).div_floor(tall)
+    let to = std.num.min(std.num.min(high, l.world.ceiling - 1), top_of(c, near)).div_floor(tall)
+    for cy in from..=to {
+        let made = cube(l, c, near, cy)?
+        match move made {
+            .Some(b) => cubes.push(move b)
+            .None => {}
+        }
+    }
+    Stack { column: move c, cubes }
+}

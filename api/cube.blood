@@ -1,0 +1,41 @@
+namespace vein
+
+/// 32 x 32 x 32 blocks. There is no top or bottom to the stack of them except what the world sets.
+/// Blocks are stored layer by layer from the bottom, each layer row by row, x first.
+pub struct Cube {
+    pub cx: i64
+    pub cy: i64
+    pub cz: i64
+    pub step: i64
+    /// Position of its lowest corner.
+    pub x: i64
+    pub y: i64
+    pub z: i64
+    /// Above 0 is solid. Roughly the distance in blocks to the nearest surface. It holds `CUBE_HEAD` more layers on
+    /// top of the cube, so a stage can see how deep a block lies under open air.
+    pub density: Vec<f32>
+    /// Numbers of the world's materials.
+    pub blocks: Vec<u16>
+}
+
+pub const CUBE_SIDE: u64 = 32
+pub const CUBE_VOLUME: u64 = 32768
+pub const CUBE_HEAD: u64 = 16
+
+pub fn Cube.new(cx: i64, cy: i64, cz: i64, step: i64) -> Cube {
+    let wide = 32 * step
+    Cube {
+        cx
+        cy
+        cz
+        step
+        x: cx * wide
+        y: cy * wide
+        z: cz * wide
+        density: blank(CUBE_SIDE * CUBE_SIDE * (CUBE_SIDE + CUBE_HEAD), 0.0)
+        blocks: std.Vec.filled<u16>(CUBE_VOLUME, AIR)
+    }
+}
+
+@inline
+pub fn Cube.at(_: Cube, x: u64, y: u64, z: u64) -> u64 { (y * CUBE_SIDE + z) * CUBE_SIDE + x }

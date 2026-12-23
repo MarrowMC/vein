@@ -1,0 +1,162 @@
+// Every stage has the same five steps, each optional and each at one scale:
+//   declare  add settings, materials, biomes, ores, plants or structures before the world opens
+//   atlas    simulate a whole realm; may use std.tasks.Tasks to split its work
+//   column   shape the surface of a 32 x 32 square, given smooth values from the atlas
+//   density  carve or add solid shape in a cube
+//   blocks   choose the blocks of a cube; gets the features that reach into it, sorted the same way every time
+// Within one scale, stages run in the order they appear here. A mod wraps a stage with a layer that needs the
+// service it provides, and so runs before, after or instead of it.
+namespace vein
+
+/// Where land and ocean lie.
+pub shareable service Planet {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Plates, and the ranges, rifts and arcs where they meet.
+pub shareable service Tectonics {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Which rock lies where, and its strata.
+pub shareable service Geology {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// The shape of the ground.
+pub shareable service Terrain {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Temperature, wind and rain.
+pub shareable service Climate {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Wears the ground down with water and slides, and lays sediment.
+pub shareable service Erosion {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Rivers, lakes, falls and water underground.
+pub shareable service Hydrology {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Depth and fertility, and the skin of the ground.
+pub shareable service Soil {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Names each place by its climate and ground.
+pub shareable service Biomes {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Open space underground.
+pub shareable service Caves {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Ores in the rock.
+pub shareable service Minerals {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Trees and plants.
+pub shareable service Vegetation {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Which creatures live where.
+pub shareable service Ecosystems {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Settlements, roads and what became of them.
+pub shareable service Civilizations {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+/// Buildings and ruins.
+pub shareable service Structures {
+    fn declare(mut _: Catalog) -> () {}
+    fn atlas(_: World, mut _: Atlas) -> () {}
+    fn column(_: World, _: Atlas, mut _: Column) -> () {}
+    fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
+    fn blocks(_: World, _: Atlas, _: Column, _: [Feature], mut _: Cube) -> () {}
+}
+
+pub bundle Pipeline = {
+    Planet,
+    Tectonics,
+    Geology,
+    Terrain,
+    Climate,
+    Erosion,
+    Hydrology,
+    Soil,
+    Biomes,
+    Caves,
+    Minerals,
+    Vegetation,
+    Ecosystems,
+    Civilizations,
+    Structures,
+}

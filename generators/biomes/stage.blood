@@ -1,0 +1,53 @@
+namespace vein.biomes
+
+/// Picks the biome whose climate fits best.
+pub layer Stage: vein.Biomes {
+    fn declare(mut c: vein.Catalog) {
+        c.material("grass", .Soil, 0x6a9b4b)
+        c.material("dirt", .Soil, 0x7a5a3c)
+        c.material("sand", .Loose, 0xd9cc94)
+        c.material("snow", .Loose, 0xf2f6fa)
+        c.material("gravel", .Loose, 0x8a8583)
+        let sky = vein.Span { lo: 2.0, hi: 100000.0 }
+        plain(mut c, "ocean", 0x1f4a86, -5.0, 40.0, 0.0, 9000.0, vein.Span { lo: -100000.0, hi: 2.0 }, "gravel", "gravel")
+        plain(mut c, "grassland", 0x86b058, 3.0, 24.0, 300.0, 1100.0, sky, "grass", "dirt")
+        plain(mut c, "forest", 0x3f7a3a, 3.0, 24.0, 1100.0, 9000.0, sky, "grass", "dirt")
+        plain(mut c, "desert", 0xe0cf8e, 15.0, 60.0, 0.0, 300.0, sky, "sand", "sand")
+        plain(mut c, "jungle", 0x2f8f3f, 24.0, 60.0, 1100.0, 9000.0, sky, "grass", "dirt")
+        plain(mut c, "savanna", 0xb8b04f, 24.0, 60.0, 300.0, 1100.0, sky, "grass", "dirt")
+        plain(mut c, "tundra", 0xa9b8a0, -6.0, 3.0, 0.0, 9000.0, sky, "grass", "dirt")
+        plain(mut c, "ice", 0xe8f0f5, -100.0, -6.0, 0.0, 9000.0, sky, "snow", "snow")
+    }
+    fn atlas(w: vein.World, mut a: vein.Atlas) {
+        for i in 0..a.biome.len() { a.biome[i] = choose(w, a.temperature[i], a.rain[i], a.height[i]) }
+    }
+    fn column(w: vein.World, _: vein.Atlas, mut c: vein.Column) {
+        for i in 0..c.biome.len() { c.biome[i] = choose(w, c.temperature[i], c.rain[i], c.height[i]) }
+    }
+}
+
+priv fn plain(mut c: vein.Catalog, name: str, color: u32, cold: f32, warm: f32, dry: f32, wet: f32, height: vein.Span, surface: str, filler: str) {
+    c.biomes.push(vein.Biome {
+        name: name.clone()
+        color
+        temperature: vein.Span { lo: cold, hi: warm }
+        rain: vein.Span { lo: dry, hi: wet }
+        height
+        surface: surface.clone()
+        filler: filler.clone()
+    })
+}
+
+priv fn choose(w: vein.World, temperature: f32, rain: f32, height: f32) -> u16 {
+    let best: u64 = 0
+    let score: f32 = -1.0
+    for i in 0..w.catalog.biomes.len() {
+        let b = w.catalog.biomes[i]
+        let fit = b.temperature.fit(temperature, 12.0) * b.rain.fit(rain, 500.0) * b.height.fit(height, 4.0) * b.weight
+        if fit > score {
+            score = fit
+            best = i
+        }
+    }
+    best.to_u16()
+}

@@ -1,0 +1,4 @@
+namespace vein.minerals
+
+/// Does nothing yet.
+pub layer Stage: vein.Minerals {}

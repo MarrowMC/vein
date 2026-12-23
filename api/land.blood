@@ -1,0 +1,49 @@
+namespace vein
+
+/// A world with some of its realms worked out. This is what other mods ask questions of.
+pub struct Land { pub world: World, pub atlases: Vec<Atlas> }
+
+/// Nothing has been worked out there yet. Ask the engine to open that realm first.
+@derive(Copy) pub struct Unloaded { pub rx: i64, pub rz: i64 }
+
+@derive(Copy) pub struct Weather { pub temperature: f32, pub rain: f32, pub wind_x: f32, pub wind_z: f32 }
+
+/// `stress` is above 0 where plates collide and below 0 where they part. `depth` is how far under the ground the spot is.
+@derive(Copy) pub struct Rocks { pub material: u16, pub hardness: f32, pub plate: u16, pub stress: f32, pub depth: f32 }
+
+@derive(Copy) pub struct RiverNear { pub x: f32, pub z: f32, pub distance: f32, pub level: f32, pub river: River }
+@derive(Copy) pub struct Earth { pub depth: f32, pub fertility: f32, pub sediment: f32 }
+
+/// The closest settlement, how far away its middle is, and roads that pass within `HISTORY_REACH`.
+pub struct Past { pub site: Option<Site>, pub distance: f32, pub routes: Vec<Route> }
+
+pub const RIVER_REACH: f32 = 2048.0
+pub const HISTORY_REACH: f32 = 4096.0
+
+pub fn Land.atlas_at(l: Land, x: i64, z: i64) -> view Atlas fails { Unloaded } {
+    let rx = x.div_floor(l.world.realm())
+    let rz = z.div_floor(l.world.realm())
+    for i in 0..l.atlases.len() {
+        if l.atlases[i].rx == rx && l.atlases[i].rz == rz { return l.atlases[i] }
+    }
+    fail Unloaded { rx, rz }
+}
+
+pub fn Land.climate_at(l: Land, x: i64, z: i64) -> Weather fails { Unloaded } { l.atlas_at(x, z)?.climate_at(x, z) }
+pub fn Land.geology_at(l: Land, x: i64, y: i64, z: i64) -> Rocks fails { Unloaded } { l.atlas_at(x, z)?.geology_at(x, y, z) }
+pub fn Land.soil_at(l: Land, x: i64, z: i64) -> Earth fails { Unloaded } { l.atlas_at(x, z)?.soil_at(x, z) }
+pub fn Land.history_at(l: Land, x: i64, z: i64) -> Past fails { Unloaded } { l.atlas_at(x, z)?.history_at(x, z) }
+pub fn Land.nearest_river(l: Land, x: i64, z: i64) -> Option<RiverNear> fails { Unloaded } {
+    l.atlas_at(x, z)?.nearest_river(x, z)
+}
+
+/// Ground height at regional detail. A column gives the exact block.
+pub fn Land.height_at(l: Land, x: i64, z: i64) -> f32 fails { Unloaded } {
+    let a = l.atlas_at(x, z)?
+    a.sample(a.height, x, z)
+}
+
+pub fn Land.biome_at(l: Land, x: i64, z: i64) -> u16 fails { Unloaded } {
+    let a = l.atlas_at(x, z)?
+    a.biome[a.index(x, z)]
+}

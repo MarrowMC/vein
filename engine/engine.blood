@@ -1,0 +1,145 @@
+namespace vein.engine
+
+/// Prepares a world: stages declare what they add, then the owner's settings are checked and applied.
+pub fn open(id: str, seed: u64, settings: Map<str, f32>) -> vein.World needs { vein.Pipeline } fails { BadSetting } {
+    let c = vein.Catalog.new()
+    declare_all(mut c)
+    check_settings(c, settings)?
+    vein.World.new(id, seed, move c, settings)
+}
+
+pub fn atlas(w: vein.World, rx: i64, rz: i64) -> vein.Atlas needs { vein.Pipeline } {
+    let a = vein.Atlas.new(w, rx, rz)
+    atlas_all(w, mut a)
+    a
+}
+
+/// Works out every realm that touches the box, unless the land already has it.
+pub fn reach(mut l: vein.Land, x0: i64, z0: i64, x1: i64, z1: i64) needs { vein.Pipeline } {
+    let wide = l.world.realm()
+    for rz in z0.div_floor(wide)..=z1.div_floor(wide) {
+        for rx in x0.div_floor(wide)..=x1.div_floor(wide) {
+            if !holds(l, rx, rz) {
+                let a = atlas(l.world, rx, rz)
+                l.atlases.push(move a)
+            }
+        }
+    }
+}
+
+priv fn holds(l: vein.Land, rx: i64, rz: i64) -> bool {
+    for a in l.atlases { if a.rx == rx && a.rz == rz { return true } }
+    false
+}
+
+/// The surface of one 32 x 32 square. `reach` must have covered it.
+pub fn column(l: vein.Land, cx: i64, cz: i64, step: i64) -> vein.Column needs { vein.Pipeline } fails { vein.Unloaded } {
+    let a = l.atlas_at(cx * 32 * step, cz * 32 * step)?
+    let c = vein.Column.new(cx, cz, step)
+    soften(a, a.height, mut c.height, c.x0, c.z0, step)
+    soften(a, a.temperature, mut c.temperature, c.x0, c.z0, step)
+    soften(a, a.rain, mut c.rain, c.x0, c.z0, step)
+    soften(a, a.hardness, mut c.hardness, c.x0, c.z0, step)
+    soften(a, a.sediment, mut c.sediment, c.x0, c.z0, step)
+    soften(a, a.soil, mut c.soil, c.x0, c.z0, step)
+    soften(a, a.fertility, mut c.fertility, c.x0, c.z0, step)
+    for k in 0..vein.COLUMN_SIDE {
+        for i in 0..vein.COLUMN_SIDE {
+            let at = k * vein.COLUMN_SIDE + i
+            let from = a.index(c.x0 + i.to_i64() * step, c.z0 + k.to_i64() * step)
+            c.bedrock[at] = a.bedrock[from]
+            c.biome[at] = a.biome[from]
+            c.water[at] = a.water[from]
+        }
+    }
+    ground_all(l.world, a, mut c)
+    for i in 0..c.water.len() { if c.water[i] < 0.0 && c.height[i] < 0.0 { c.water[i] = 0.0 } }
+    measure_slope(mut c)
+    cover_all(l.world, a, mut c)
+    c
+}
+
+priv fn soften(a: vein.Atlas, grid: [f32], mut out: [f32], x: i64, z: i64, step: i64) {
+    a.refine(grid, mut out, vein.COLUMN_SIDE, x, z, step)
+}
+
+priv fn measure_slope(mut c: vein.Column) {
+    let side = vein.COLUMN_SIDE
+    let inv = 0.5 / c.step.to_f32()
+    for k in 0..side {
+        for i in 0..side {
+            let ix = std.num.clamp(i, 1, side - 2)
+            let kz = std.num.clamp(k, 1, side - 2)
+            let at = kz * side + ix
+            let dx = (c.height[at + 1] - c.height[at - 1]) * inv
+            let dz = (c.height[at + side] - c.height[at - side]) * inv
+            c.slope[k * side + i] = (dx * dx + dz * dz).sqrt()
+        }
+    }
+}
+
+/// One cube, or nothing when it is all air or outside the world. `near` holds the features of the column and the eight around it.
+pub fn cube(l: vein.Land, c: vein.Column, near: [vein.Feature], cy: i64) -> Option<vein.Cube>
+    needs { vein.Pipeline } fails { vein.Unloaded } {
+    let y0 = cy * 32 * c.step
+    let y1 = y0 + 32 * c.step
+    if y1 <= l.world.floor || y0 >= l.world.ceiling || y0 > top_of(c, near) { return .None }
+    let a = l.atlas_at(c.cx * 32 * c.step, c.cz * 32 * c.step)?
+    let out = vein.Cube.new(c.cx, cy, c.cz, c.step)
+    raise(c, mut out)
+    density_all(l.world, a, c, mut out)
+    fill(c, mut out)
+    let inside = [f for f in near if f.high >= y0 && f.low < y1 && touches(f, out)]
+    blocks_all(l.world, a, c, inside, mut out)
+    .Some(move out)
+}
+
+/// The highest block that can be anything but air.
+pub fn top_of(c: vein.Column, near: [vein.Feature]) -> i64 {
+    let top: f32 = vein.DRY
+    for z in 0..32 {
+        for x in 0..32 {
+            let at = c.at(x, z)
+            top = top.max(c.height[at] + c.above).max(c.water[at])
+        }
+    }
+    let high = top.ceil().to_i64()
+    for f in near { high = std.num.max(high, f.high) }
+    high
+}
+
+priv fn touches(f: vein.Feature, c: vein.Cube) -> bool {
+    let wide = 32 * c.step
+    f.x + f.reach >= c.x && f.x - f.reach < c.x + wide && f.z + f.reach >= c.z && f.z - f.reach < c.z + wide
+}
+
+priv fn raise(c: vein.Column, mut cube: vein.Cube) {
+    for y in 0..vein.CUBE_SIDE + vein.CUBE_HEAD {
+        let level = (cube.y + y.to_i64() * cube.step).to_f32() + 0.5
+        for z in 0..vein.CUBE_SIDE {
+            let row = (y * vein.CUBE_SIDE + z) * vein.CUBE_SIDE
+            let from = c.at(0, z)
+            for x in 0..vein.CUBE_SIDE { cube.density[row + x] = c.height[from + x] - level }
+        }
+    }
+}
+
+/// Rock where the density is above 0. Water fills open space above the ground and under the water level, not caves.
+priv fn fill(c: vein.Column, mut cube: vein.Cube) {
+    for y in 0..vein.CUBE_SIDE {
+        let level = (cube.y + y.to_i64() * cube.step).to_f32() + 0.5
+        for z in 0..vein.CUBE_SIDE {
+            let row = (y * vein.CUBE_SIDE + z) * vein.CUBE_SIDE
+            let from = c.at(0, z)
+            for x in 0..vein.CUBE_SIDE {
+                cube.blocks[row + x] = if cube.density[row + x] > 0.0 {
+                    vein.ROCK
+                } else if level < c.water[from + x] && level > c.height[from + x] {
+                    vein.WATER
+                } else {
+                    vein.AIR
+                }
+            }
+        }
+    }
+}

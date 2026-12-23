@@ -1,0 +1,24 @@
+namespace vein
+
+/// Named grids a mod adds beside the built-in ones, such as `magic.leyline`. They match the size of whatever holds them.
+pub struct Layers { priv names: Vec<str>, priv grids: Vec<Vec<f32>> }
+
+pub fn Layers.new() -> Layers { Layers { names: [], grids: [] } }
+
+pub fn Layers.put(mut l: Layers, name: str, move grid: Vec<f32>) {
+    for i in 0..l.names.len() {
+        if l.names[i] == name {
+            l.grids[i] = move grid
+            return
+        }
+    }
+    l.names.push(name.clone())
+    l.grids.push(move grid)
+}
+
+pub fn Layers.find(l: Layers, name: str) -> Option<view Vec<f32>> {
+    for i in 0..l.names.len() { if l.names[i] == name { return l.grids.get_view(i) } }
+    .None
+}
+
+pub fn Layers.names(l: Layers) -> [str] { l.names.view_of() }

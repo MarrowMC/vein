@@ -1,0 +1,22 @@
+namespace vein.planet
+
+/// Land and ocean from one broad noise, falling away to deep ocean at the rim of a realm.
+pub layer Stage: vein.Planet needs { std.tasks.Tasks } {
+    fn declare(mut c: vein.Catalog) {
+        c.knob("planet.land_share", 0.5, 0.0, 1.0, "How much of a realm is land.")
+        c.knob("planet.continent_size", 14000.0, 1000.0, 60000.0, "Usual width of a landmass in blocks.")
+    }
+    fn atlas(w: vein.World, mut a: vein.Atlas) {
+        let share = w.knob("planet.land_share")
+        let shape = vein.Noise { stream: w.stream("planet.land"), period: w.knob("planet.continent_size") * 2.0, octaves: 6, gain: 0.5 }
+        let land = std.mem.take(mut a.land)
+        std.tasks.par_for_chunks_mut(mut land, a.side) { k, mut row =>
+            shape.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
+            for i in 0..a.side {
+                let rim = a.rim(a.x(i), a.z(k), w.realm().to_f32() * 0.2)
+                row[i] = ((row[i] * 1.6 + share * 2.0 - 0.6) * rim - (1.0 - rim)).max(-1.0).min(1.0)
+            }
+        }
+        a.land = move land
+    }
+}
