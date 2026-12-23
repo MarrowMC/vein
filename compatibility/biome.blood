@@ -129,6 +129,7 @@ priv fn span(v: toml.Value, key: str) -> Option<vein.Span> {
 priv fn lay_ground(mut c: vein.Catalog, mut p: Pack, roots: [str], mut b: vein.Biome) {
     let top = layers_of(mut p, roots, b.name, 0)
     let below = layers_of(mut p, roots, b.name, 2)
+    let usual = usual_of(top.layers) ?? top.layers.len()
     let made: Vec<vein.Cover> = []
     for i in 0..top.layers.len() {
         let l = top.layers[i]
@@ -139,15 +140,16 @@ priv fn lay_ground(mut c: vein.Catalog, mut p: Pack, roots: [str], mut b: vein.B
         } }
         add_material(mut c, mut p, l.block)
         add_material(mut c, mut p, under)
-        if top.whole && i + 1 == top.layers.len() {
+        if i == usual {
             b.surface = l.block.clone()
             b.filler = under
-            break
+            continue
         }
         let v = vein.Cover { top: l.block.clone(), under, biomes: [b.name.clone()], slope: l.at.slope, temperature: l.at.temperature }
         v.over_water = l.at.over_water
         v.patch = l.at.patch
-        made.push(move v)
+        if i > usual { v.over_water.hi = v.over_water.hi.min(top.layers[usual].at.over_water.lo) }
+        if v.over_water.lo < v.over_water.hi { made.push(move v) }
     }
     while !made.is_empty() { c.covers.push(made.pop() catch { NotFound => return }) }
 }

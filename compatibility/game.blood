@@ -46,6 +46,7 @@ priv fn game_block(name: str) -> Known {
         "red_tulip" => wood(0x597f20)
         "white_tulip" => wood(0x5da447)
         "rose_bush" => wood(0x834f25)
+        "water" => ground(.Fluid, 0x2f5fb0)
         "rock" => ground(.Rock, 0x7d7d7d)
         "basalt" => ground(.Rock, 0x504f54)
         "smooth_basalt" => ground(.Rock, 0x48484e)

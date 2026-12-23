@@ -15,10 +15,11 @@ priv struct Place {
 /// A condition cuts a place in two. A part that is `.None` is empty.
 priv struct Cut { yes: Option<Place>, no: Option<Place> }
 
-/// One reading of the rules: for one biome, at one depth in blocks below the top. `whole` when they leave no ground open, so
-/// that the last layer is the usual ground.
-priv struct Reading { biome: str, depth: i64, layers: Vec<Layer> = [], whole: bool = false }
+/// One reading of the rules: for one biome, at one depth in blocks below the top.
+priv struct Reading { biome: str, depth: i64, layers: Vec<Layer> = [] }
 
+/// Further from the water than any ground.
+const HIGH: f32 = 100000.0
 /// Blocks from the bottom of a Minecraft world to its sea.
 const SEA: f32 = 63.0
 /// Usual depth of soil in Minecraft, in blocks.
@@ -32,11 +33,23 @@ const STEEP: f32 = 0.75
 priv fn layers_of(mut p: Pack, roots: [str], biome: str, depth: i64) -> Reading {
     let r = Reading { biome: biome.clone(), depth }
     let at = Place {}
-    for root in roots { if p.follow(root, mut r, mut at) {
-        r.whole = true
-        break
-    } }
+    for root in roots { if p.follow(root, mut r, mut at) { break } }
     r
+}
+
+/// The layer that leaves no dry ground open together with those before it: the usual ground of the biome.
+priv fn usual_of(layers: [Layer]) -> Option<u64> {
+    for i in 0..layers.len() {
+        let open: f32 = 1.0
+        for _ in 0..=i { for l in layers[..i + 1] { if l.at.is_usual() && l.at.patch.hi >= open { open = open.min(l.at.patch.lo) } } }
+        if open <= 0.0 { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether nothing but a noise keeps this place from all dry land.
+priv fn Place.is_usual(at: Place) -> bool {
+    at.slope.lo <= 0.0 && at.over_water.lo <= 1.0 && at.over_water.hi >= HIGH && at.temperature.hi >= 1000.0
 }
 
 /// Follows a rule by its id. True when nothing of the place is left for the next rule.
