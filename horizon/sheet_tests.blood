@@ -57,8 +57,8 @@ test "a far point has the height of the near one" {
             if step <= l.world.cell {
                 assert sum / n <= wide * 0.1 && worst <= wide * 2.0
             } else {
-                // Coarser squares stand on the wide land, which no river has cut yet.
-                assert sum / n <= wide * 2.0
+                // Coarser squares stand on the wide land, where rivers and rain have cut nothing yet.
+                assert sum / n <= 128.0
             }
             step *= 2
         }
