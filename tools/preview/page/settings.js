@@ -102,7 +102,7 @@ export class Settings {
     const v = this.changed.get(name) ?? this.now(name).value;
     row.classList.toggle('changed', this.changed.has(name));
     if (document.activeElement !== slide) slide.value = place(v);
-    type.value = plain(v);
+    type.value = this.changed.has(name) ? plain(v) : plain(+v.toPrecision(4));
   }
 
   fill() {
