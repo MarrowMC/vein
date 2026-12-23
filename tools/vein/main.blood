@@ -56,7 +56,8 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
     let base = vein.profiles.read_settings(std.sys.Fs.read_text(o.profile)?)?
     let w = vein.engine.open("tool", o.seed, vein.engine.merge(move base, o.settings))?
     if w.catalog.biomes.is_empty() { fail BadOption { text: "only=${o.only}, no biome has that name" } }
-    for m in w.missing { std.sys.Stdio.eprintln("no material or biome named ${m.name}, wanted by ${m.by}") }
+    // With one biome kept, every name of another is missing on purpose.
+    if o.only.is_empty() { for m in w.missing { std.sys.Stdio.eprintln("no material or biome named ${m.name}, wanted by ${m.by}") } }
     match o.verb {
         "map" => {
             let half = o.size.to_i64() * o.step / 2
