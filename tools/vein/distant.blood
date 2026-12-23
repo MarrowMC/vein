@@ -7,7 +7,7 @@ priv struct Cost { name: str, took: f64, budget: f64, unit: str }
 priv struct Distant { sheets: Map<u64, vein.horizon.Sheet>, top: i64, camera: vein.render.Camera, costs: Vec<Cost>, notes: str }
 
 const TURN: f32 = 0.017453293
-const TAKES: u64 = 64
+const TAKES: u64 = 256
 
 /// Stands still and looks a thousand times a second until the land is as fine as it gets.
 priv fn distant(w: vein.World, c: vein.render.Camera) -> Distant needs { vein.Pipeline, std.tasks.Tasks } fails { vein.engine.BadSetting } {

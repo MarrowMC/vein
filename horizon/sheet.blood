@@ -38,10 +38,8 @@ priv fn Scale.pack(s: Scale, height: f32) -> u16 {
 /// Works out a square whose realms are there.
 pub fn make(l: vein.Land, colors: [u32], q: Square) -> Sheet needs { vein.Pipeline } fails { vein.Unloaded } {
     let c = vein.engine.column(l, q.cx, q.cz, q.step)?
-    // The same patches as `vein.look.ground` paints, reaching over the edge.
-    let patch = std.Vec.filled<f32>(vein.COLUMN_AREA, 0.0)
-    let mottle = vein.Noise { stream: l.world.stream("render.mottle"), period: (c.step.to_f32() * 24.0).max(140.0), octaves: 3 }
-    mottle.fill2(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    // Two points past each side, so the first row and column go unused.
+    let paint = vein.look.ground(l.world, colors, c, 2)
     let s = Scale.of(l.world)
     let b = std.bytes.Bytes.with_capacity(HEAD + LAYERS * SIDE * SIDE * POINT)
     b.push_u64_le((q.cx * q.wide()).to_u64())
@@ -53,11 +51,12 @@ pub fn make(l: vein.Land, colors: [u32], q: Square) -> Sheet needs { vein.Pipeli
     b.push_u16_le(LAYERS.to_u16())
     for k in 0..SIDE {
         let row = (k + vein.COLUMN_PAD - PAD) * vein.COLUMN_SIDE + vein.COLUMN_PAD - PAD
-        for at in row..row + SIDE {
+        for i in 0..SIDE {
+            let at = row + i
             let wet = c.water[at] > c.height[at]
             b.push_u16_le(s.pack(c.height[at]))
             b.push_u16_le(if wet { s.pack(c.water[at]) } else { 0 })
-            let color = vein.look.cover(l.world, colors, c, patch, at)
+            let color = paint[(k + 1) * (SIDE + 1) + i + 1]
             b.push_u32_le(((color >> 16) & 255) | (color & 0xff00) | ((color & 255) << 16))
         }
     }

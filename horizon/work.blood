@@ -49,17 +49,12 @@ pub fn Horizon.work(h: Horizon, link: Mutex<Board>) needs { vein.Pipeline, std.t
         let did = m.tick(h, link, land, 0)
         let asks = m.choose(h, link, mut land)
         if asks.len() > 0 {
-            let at = std.perf.now_ns()
-            dbg("round")
-            for a in asks { dbg("  far ${a.far} ${a.at.x} ${a.at.z}") }
             let made = m.round(h, link, land, asks)
             for a in move made {
                 m.shelf.grain = std.num.max(m.shelf.grain, weigh(a) / (a.side * a.side) + 1)
                 if a.far { land.far.push(move a) } else { land.near.push(move a) }
             }
             m.idle = false
-            let t = link.with { mut b => b.tally }
-            dbg("took ${(std.perf.now_ns() - at) / 1000000} load ${load(land) >> 20} sheets ${t.sheets} held ${link.with { mut b => b.held }} ns ${t.sheets_ns / 1000000} detail ${m.range.detail} moves ${m.moves.len()}")
         } else if !did && !m.stale {
             link.with { mut b => b.calm = true }
             nap()
@@ -109,7 +104,7 @@ priv fn Maker.choose(mut m: Maker, h: Horizon, link: Mutex<Board>, mut l: vein.L
     let c = m.shelf.choose(l, m.tree, m.moves, room, spare)
     let coming: u64 = 0
     for a in c.make { coming += m.shelf.size(l, a) }
-    shed(mut l, c.keep, room.saturating_sub(coming + spare))
+    if shed(mut l, c.keep, room.saturating_sub(coming + spare)) { m.idle = false }
     if c.tight && c.make.is_empty() && m.idle && m.range.detail > DULL {
         m.range.detail = (m.range.detail * 0.9).max(DULL)
         m.sunk = .Some(m.ground())
@@ -134,7 +129,7 @@ priv fn Maker.tick(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, c
     if e != m.eye { m.follow(h.range, e) }
     if waiting > BACKLOG { return false }
     let out = Outbox { adds: [], drops: [], steps: [] }
-    if m.stale { m.scan(link, mut out) }
+    if m.stale { m.scan(h.world, link, mut out) }
     let taken = load(l) + coming + held * SHEET
     let batch: Vec<Move> = []
     let jobs: Vec<Job> = []
@@ -167,13 +162,14 @@ priv fn Maker.follow(mut m: Maker, wanted: Range, e: Eye) {
 }
 
 /// Finds the moves again, and lets go of land the eye has left behind.
-priv fn Maker.scan(mut m: Maker, link: Mutex<Board>, mut out: Outbox) {
+priv fn Maker.scan(mut m: Maker, w: vein.World, link: Mutex<Board>, mut out: Outbox) needs { std.tasks.Tasks } {
     for q in m.tree.left(m.range, m.eye) {
         let gone: Vec<u64> = []
         m.tree.uproot(q, mut gone)
         for id in gone { out.drop_one(id) }
     }
     m.tree.moves(m.range, m.eye, mut m.moves)
+    m.shelf.study(w, m.moves)
     m.stale = false
     m.idle = false
     let holes = m.moves.len() > 0 && m.moves[0].kind is .Plant

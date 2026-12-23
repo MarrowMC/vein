@@ -205,27 +205,36 @@ test "distant land stays under its memory limit" {
             std.tasks.Task.join_ok(move job)
         }
         let t = tally(link)
-        dbg("peak ${t.peak} made ${t.made}")
         assert t.made > 2 * (64 << 20)
         assert t.peak <= 64 << 20
         let _ = Mutex.into_inner(move link)
     }
 }
 
+/// Why a full-size world with `limit` MB of memory is refused, or nothing.
+priv fn refused(limit: u64) -> str needs { vein.Pipeline } fails { vein.engine.BadSetting } {
+    let s: Map<str, f32> = Map.new()
+    s.insert("horizon.memory", limit.to_f32())
+    let w = vein.engine.open("big", 1, s)?
+    let colors = vein.look.colors(w.catalog)
+    let opened = try Horizon.open(move w, move colors)
+    match move opened {
+        .Ok(_) => ""
+        .Err(e) => {
+            assert e.key == "horizon.memory"
+            e.why.clone()
+        }
+    }
+}
+
 test "a limit too small for the world is refused with the smallest that works" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
-        let s: Map<str, f32> = Map.new()
-        s.insert("horizon.memory", 64.0)
-        let w = vein.engine.open("big", 1, s)?
-        let colors = vein.look.colors(w.catalog)
-        let opened = try Horizon.open(move w, move colors)
-        match move opened {
-            .Ok(_) => { assert false }
-            .Err(e) => {
-                dbg(e.why)
-                assert e.key == "horizon.memory" && e.why.starts_with("this world needs at least 1")
-            }
-        }
+        let start = "this world needs at least "
+        let why = refused(64)?
+        assert why.starts_with(start)
+        let least = std.num.parse_u64(why[start.len()..why.len()].to_str())?
+        assert refused(least - 1)? == why
+        assert refused(least)?.is_empty()
     }
 }
 
