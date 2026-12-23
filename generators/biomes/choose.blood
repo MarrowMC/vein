@@ -1,0 +1,32 @@
+namespace vein.biomes
+
+priv fn choose(biomes: [vein.Biome], temperature: [f32], rain: [f32], height: [f32], mut out: [u16])
+    requires out.len() % 8 == 0 {
+    let picks = [0u32; 8]
+    let i: u64 = 0
+    while i < out.len() {
+        let t = std.simd.f32x8.load_slice(temperature, i)
+        let r = std.simd.f32x8.load_slice(rain, i)
+        let h = std.simd.f32x8.load_slice(height, i)
+        let best = std.simd.f32x8.splat(-1.0)
+        let pick = std.simd.u32x8.splat(0)
+        for n in 0..biomes.len() {
+            let fit = fit8(biomes[n].temperature, t, 12.0) * fit8(biomes[n].rain, r, 500.0) * fit8(biomes[n].height, h, 4.0)
+                * std.simd.f32x8.splat(biomes[n].weight)
+            let better = fit > best
+            best = std.simd.f32x8.select(better, fit, best)
+            pick = std.simd.u32x8.select(better, std.simd.u32x8.splat(n.to_u32()), pick)
+        }
+        std.simd.u32x8.store_slice(pick, mut picks, 0)
+        for k in 0..8 { out[i + k] = picks[k].to_u16() }
+        i += 8
+    }
+}
+
+@inline priv fn fit8(s: vein.Span, x: simd<f32, 8>, soft: f32) -> simd<f32, 8> {
+    let zero = std.simd.f32x8.splat(0.0)
+    let below = std.simd.f32x8.splat(s.lo) - x
+    let above = x - std.simd.f32x8.splat(s.hi)
+    let over = std.simd.f32x8.max(std.simd.f32x8.max(below, above), zero)
+    std.simd.f32x8.max(std.simd.f32x8.splat(1.0) - over / std.simd.f32x8.splat(soft), zero)
+}

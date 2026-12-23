@@ -66,3 +66,44 @@ test "land answers for realms it holds and refuses others" {
     let gone = try { l.climate_at(l.world.realm * 3, 0)?; false } catch { Unloaded { at } => at.x > 1 }
     assert gone
 }
+
+test "a cell size is rounded to a power of two" {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.cell", 100.0)
+    assert World.new("odd", 5, Catalog.new(), s).cell == 64
+}
+
+test "a grid of owners matches single positions near borders and far from them" {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 8192.0)
+    let w = World.new("owners", 5, Catalog.new(), s)
+    let own = std.Vec.filled<Realm>(COLUMN_AREA, HOME)
+    let mixed: u64 = 0
+    for n in 0..400i64 {
+        let x = (n % 20) * 611 - 6000
+        let z = n / 20 * 611 - 6000
+        w.fill_owner(mut own, COLUMN_SIDE, x, z, 4)
+        let whole = true
+        for i in 0..own.len() {
+            let there = w.realm_at(x + (i % COLUMN_SIDE).to_i64() * 4, z + (i / COLUMN_SIDE).to_i64() * 4)
+            assert own[i] == there
+            if own[i] != own[0] { whole = false }
+        }
+        if !whole { mixed += 1 }
+    }
+    assert mixed > 10 && mixed < 200
+}
+
+test "a fine grid is the same in one piece and point by point, at any step" {
+    let w = tiny()
+    let a = Atlas.near(w, HOME)
+    let n = Noise { stream: w.stream("test"), period: 200.0 }
+    n.fill2(mut a.height, a.side, a.x0, a.z0, a.cell)
+    let out = std.Vec.filled<f32>(600 * 3, 0.0)
+    for step in [1i64, 3, 64] {
+        a.refine(a.height, mut out, 600, -900, 40, step)
+        for i in 0..out.len() {
+            assert out[i] == a.sample(a.height, -900 + (i % 600).to_i64() * step, 40 + (i / 600).to_i64() * step)
+        }
+    }
+}

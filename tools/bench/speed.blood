@@ -1,7 +1,7 @@
 namespace vein.bench
 
 /// How long one kind of work took: `runs` times in a row, on one thread unless it splits itself.
-pub struct Timing { pub name: str, pub runs: u64, pub each_us: f64, pub budget_us: f64 }
+pub struct Timing { pub name: str, pub runs: u64, pub each_us: f64, pub budget_us: Option<f64> }
 
 /// Times every scale of the pipeline on a mountainous place, so changes can be compared.
 pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { vein.Pipeline } fails { vein.Unloaded } {
@@ -14,8 +14,8 @@ pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { vein.Pipelin
     let t1 = std.perf.now_ns()
     vein.engine.open_near(mut fresh, home)
     let t2 = std.perf.now_ns()
-    out.push(timing("wide land", 1, t0, t1, 2000000.0))
-    out.push(timing("realm", 1, t1, t2, 3000000.0))
+    out.push(timing("wide land", 1, t0, t1, .Some(2000000.0)))
+    out.push(timing("realm", 1, t1, t2, .Some(3000000.0)))
     let cx = x.div_floor(32)
     let cz = z.div_floor(32)
     vein.engine.reach(mut fresh, cx, cz, 16, 16, 1)
@@ -23,7 +23,8 @@ pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { vein.Pipelin
     let ground: Vec<vein.Column> = []
     for i in 0..256i64 { ground.push(vein.engine.column(fresh, cx + i % 16, cz + i / 16, 1)?) }
     let t4 = std.perf.now_ns()
-    out.push(timing("column", 256, t3, t4, 1000.0))
+    out.push(timing("column", 256, t3, t4, .Some(1000.0)))
+    parts(fresh, ground, mut out)?
     let made: u64 = 0
     let t5 = std.perf.now_ns()
     for c in ground {
@@ -31,10 +32,44 @@ pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { vein.Pipelin
         for cy in top - 7..=top { if vein.engine.cube(fresh, c, c.features, cy)? is .Some(_) { made += 1 } }
     }
     let t6 = std.perf.now_ns()
-    out.push(timing("cube near the surface", made, t5, t6, 1000.0))
+    out.push(timing("cube near the surface", made, t5, t6, .Some(1000.0)))
     out
 }
 
-priv fn timing(name: str, runs: u64, from: u64, to: u64, budget_us: f64) -> Timing {
+priv fn parts(l: vein.Land, ground: [vein.Column], mut out: Vec<Timing>) needs { vein.Pipeline } fails { vein.Unloaded } {
+    let w = l.world
+    let grid = [0.0f32; 1600]
+    let own = [vein.Realm { x: 0, z: 0 }; 1600]
+    let tries = [c.clone() for c in ground]
+    let a = l.near_atlas(w.realm_at(ground[0].x0, ground[0].z0))?
+    let t0 = std.perf.now_ns()
+    for c in ground { a.refine(a.height, mut grid, vein.COLUMN_SIDE, c.x0, c.z0, c.step) }
+    let t1 = std.perf.now_ns()
+    for c in ground { w.fill_owner(mut own, vein.COLUMN_SIDE, c.x0, c.z0, c.step) }
+    let t2 = std.perf.now_ns()
+    for c in mut tries { vein.Terrain.column(w, a, mut c) }
+    let t3 = std.perf.now_ns()
+    for c in mut tries { vein.Hydrology.column(w, a, mut c) }
+    let t4 = std.perf.now_ns()
+    for c in mut tries { vein.Biomes.column(w, a, mut c) }
+    let t5 = std.perf.now_ns()
+    let n = vein.Noise { stream: w.stream("bench"), period: 64.0, octaves: 3 }
+    let spot = vein.Cube.new(ground[0].cx, 0, ground[0].cz, 1)
+    let room = spot.density.clone()
+    let t6 = std.perf.now_ns()
+    for _ in 0..64 { n.fill_cube(mut room, spot) }
+    let t7 = std.perf.now_ns()
+    for _ in 0..64 { n.fill3(mut room, vein.CUBE_SIDE, vein.CUBE_SIDE, spot.x, spot.y, spot.z, 1) }
+    let t8 = std.perf.now_ns()
+    out.push(timing("  one smooth grid", 256, t0, t1, .None))
+    out.push(timing("  whose realm it is", 256, t1, t2, .None))
+    out.push(timing("  terrain", 256, t2, t3, .None))
+    out.push(timing("  hydrology", 256, t3, t4, .None))
+    out.push(timing("  biomes", 256, t4, t5, .None))
+    out.push(timing("  cheap noise for a cube", 64, t6, t7, .None))
+    out.push(timing("  exact noise for a cube", 64, t7, t8, .None))
+}
+
+priv fn timing(name: str, runs: u64, from: u64, to: u64, budget_us: Option<f64>) -> Timing {
     Timing { name: name.clone(), runs, each_us: (to - from).to_f64() / 1000.0 / runs.to_f64(), budget_us }
 }

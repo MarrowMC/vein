@@ -162,19 +162,42 @@ pub fn Atlas.sample(a: Atlas, grid: [f32], x: i64, z: i64) -> f32 {
 
 /// Fills a finer grid with smooth values: `width` per row, starting at (`x`, `z`), `step` blocks apart.
 pub fn Atlas.refine(a: Atlas, grid: [f32], mut out: [f32], width: u64, x: i64, z: i64, step: i64) {
-    let rows = out.len() / width
-    for k in 0..rows {
-        let tz = a.place(z + k.to_i64() * step - a.z0)
-        let wz = tz.weights()
-        for i in 0..width {
-            let tx = a.place(x + i.to_i64() * step - a.x0)
-            let wx = tx.weights()
-            let v: f32 = 0.0
-            for r in 0..4 {
-                let at = (tz.cell + r) * a.side + tx.cell
-                v += wz[r] * (wx[0] * grid[at] + wx[1] * grid[at + 1] + wx[2] * grid[at + 2] + wx[3] * grid[at + 3])
-            }
-            out[k * width + i] = v
+    let most = std.num.clamp(STRIP.to_i64() * a.cell / step, 1, STRIP.to_i64()).to_u64()
+    let from: u64 = 0
+    while from < width {
+        let count = std.num.min(width - from, most)
+        a.refine_strip(grid, mut out, width, from, count, x + from.to_i64() * step, z, step)
+        from += count
+    }
+}
+
+/// The most points, and the most cells, one strip crosses.
+const STRIP: u64 = 256
+
+priv fn Atlas.refine_strip(a: Atlas, grid: [f32], mut out: [f32], width: u64, left: u64, count: u64, x: i64, z: i64, step: i64) {
+    let cells = [0u64; 256]
+    let across = [[0.0f32; 4]; 256]
+    for i in 0..count {
+        let p = a.place(x + i.to_i64() * step - a.x0)
+        cells[i] = p.cell
+        across[i] = p.weights()
+    }
+    let first = cells[0]
+    let span = cells[count - 1] + 4 - first
+    let row = [0.0f32; 264]
+    for k in 0..out.len() / width {
+        let p = a.place(z + k.to_i64() * step - a.z0)
+        let w = p.weights()
+        let r0 = grid[p.cell * a.side + first..p.cell * a.side + first + span]
+        let r1 = grid[(p.cell + 1) * a.side + first..(p.cell + 1) * a.side + first + span]
+        let r2 = grid[(p.cell + 2) * a.side + first..(p.cell + 2) * a.side + first + span]
+        let r3 = grid[(p.cell + 3) * a.side + first..(p.cell + 3) * a.side + first + span]
+        for j in 0..span { row[j] = w[0] * r0[j] + w[1] * r1[j] + w[2] * r2[j] + w[3] * r3[j] }
+        let line = k * width + left
+        for i in 0..count {
+            let c = cells[i] - first
+            let v = across[i]
+            out[line + i] = v[0] * row[c] + v[1] * row[c + 1] + v[2] * row[c + 2] + v[3] * row[c + 3]
         }
     }
 }

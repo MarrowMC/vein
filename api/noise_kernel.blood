@@ -3,16 +3,26 @@
 // Test: api/noise_tests.blood#eight at a time matches one at a time
 namespace vein
 
-priv fn f8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
-priv fn u8x(x: u32) -> simd<u32, 8> { std.simd.u32x8.splat(x) }
+@inline priv fn f8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+@inline priv fn u8x(x: u32) -> simd<u32, 8> { std.simd.u32x8.splat(x) }
 
-priv fn floor8(v: simd<f32, 8>) -> simd<i32, 8> {
-    let t = std.simd.f32x8.to_i32(v)
-    let above = std.simd.i32x8.to_f32(t) > v
-    std.simd.i32x8.select(above, std.simd.i32x8.wrapping_sub(t, std.simd.i32x8.splat(1)), t)
+// std.simd converts between floats and integers one lane at a time, so these go through the bits of a float instead.
+const SNAP: f32 = 12582912.0
+const SNAP_BITS: u32 = 0x4b400000
+
+@inline priv fn bits8(v: simd<f32, 8>) -> simd<u32, 8> {
+    let b = [0u8; 32]
+    std.simd.f32x8.store(v, mut b, 0)
+    std.simd.u32x8.load(b, 0)
 }
 
-@overflow(wrap)
+@inline priv fn float8(v: simd<u32, 8>) -> simd<f32, 8> {
+    let b = [0u8; 32]
+    std.simd.u32x8.store(v | u8x(0x4b000000), mut b, 0)
+    std.simd.f32x8.load(b, 0) - f8(8388608.0)
+}
+
+@inline @overflow(wrap)
 priv fn hash8(x: simd<u32, 8>, z: simd<u32, 8>, key: u32) -> simd<u32, 8> {
     let h = (x * u8x(0x9e3779b1)) ^ (z * u8x(0x85ebca77)) ^ u8x(key)
     h = (h ^ (h >> u8x(15))) * u8x(0x2c1b3c6d)
@@ -29,41 +39,39 @@ priv fn base_of(x: i64, period: f64) -> Base {
     Base { cell: cell.to_i64(), part: (at - cell).to_f32() }
 }
 
-@overflow(wrap)
-priv fn lattice(cell: simd<i32, 8>, base: i64) -> simd<u32, 8> {
-    let bits = [0u32; 8]
-    std.simd.u32x8.store_slice(as_u32(cell), mut bits, 0)
-    std.simd.u32x8.load_slice(bits, 0) + u8x((base & 0xffffffff).to_u32())
+@inline priv fn floor8(v: simd<f32, 8>) -> simd<f32, 8> {
+    let near = (v + f8(SNAP)) - f8(SNAP)
+    std.simd.f32x8.select(near > v, near - f8(1.0), near)
 }
 
-@overflow(wrap)
-priv fn as_u32(v: simd<i32, 8>) -> simd<u32, 8> {
-    let shifted = std.simd.i32x8.to_f32(std.simd.i32x8.wrapping_add(v, std.simd.i32x8.splat(4194304)))
-    std.simd.f32x8.to_u32(shifted) - u8x(4194304)
+@inline @overflow(wrap)
+priv fn lattice(whole: simd<f32, 8>, base: i64) -> simd<u32, 8> {
+    bits8(whole + f8(SNAP)) - u8x(SNAP_BITS) + u8x((base & 0xffffffff).to_u32())
 }
 
-priv fn fade8(t: simd<f32, 8>) -> simd<f32, 8> { t * t * t * (t * (t * f8(6.0) - f8(15.0)) + f8(10.0)) }
-priv fn lerp8(a: simd<f32, 8>, b: simd<f32, 8>, t: simd<f32, 8>) -> simd<f32, 8> { a + (b - a) * t }
+@inline priv fn fade8(t: simd<f32, 8>) -> simd<f32, 8> { t * t * t * (t * (t * f8(6.0) - f8(15.0)) + f8(10.0)) }
+@inline priv fn abs8(v: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.max(v, -v) }
+@inline priv fn lerp8(a: simd<f32, 8>, b: simd<f32, 8>, t: simd<f32, 8>) -> simd<f32, 8> { a + (b - a) * t }
 
 /// The slope a corner's hash gives, dotted with the way from that corner to the point.
-priv fn corner2(h: simd<u32, 8>, dx: simd<f32, 8>, dz: simd<f32, 8>) -> simd<f32, 8> {
-    let gx = std.simd.u32x8.to_f32(h & u8x(0xffff)) * f8(0.000030517578125) - f8(1.0)
-    let gz = std.simd.u32x8.to_f32(h >> u8x(16)) * f8(0.000030517578125) - f8(1.0)
+@inline priv fn corner2(h: simd<u32, 8>, dx: simd<f32, 8>, dz: simd<f32, 8>) -> simd<f32, 8> {
+    let gx = float8(h & u8x(0xffff)) * f8(0.000030517578125) - f8(1.0)
+    let gz = float8(h >> u8x(16)) * f8(0.000030517578125) - f8(1.0)
     gx * dx + gz * dz
 }
 
-priv fn corner3(h: simd<u32, 8>, dx: simd<f32, 8>, dy: simd<f32, 8>, dz: simd<f32, 8>) -> simd<f32, 8> {
-    let gx = std.simd.u32x8.to_f32(h & u8x(0x3ff)) * f8(0.001953125) - f8(1.0)
-    let gy = std.simd.u32x8.to_f32((h >> u8x(10)) & u8x(0x3ff)) * f8(0.001953125) - f8(1.0)
-    let gz = std.simd.u32x8.to_f32((h >> u8x(20)) & u8x(0x3ff)) * f8(0.001953125) - f8(1.0)
+@inline priv fn corner3(h: simd<u32, 8>, dx: simd<f32, 8>, dy: simd<f32, 8>, dz: simd<f32, 8>) -> simd<f32, 8> {
+    let gx = float8(h & u8x(0x3ff)) * f8(0.001953125) - f8(1.0)
+    let gy = float8((h >> u8x(10)) & u8x(0x3ff)) * f8(0.001953125) - f8(1.0)
+    let gz = float8((h >> u8x(20)) & u8x(0x3ff)) * f8(0.001953125) - f8(1.0)
     gx * dx + gy * dy + gz * dz
 }
 
-priv fn shaped(shape: NoiseShape, v: simd<f32, 8>) -> simd<f32, 8> {
+@inline priv fn shaped(shape: NoiseShape, v: simd<f32, 8>) -> simd<f32, 8> {
     match shape {
         .Smooth => v
-        .Ridged => f8(0.5) - std.simd.f32x8.abs(v)
-        .Billow => std.simd.f32x8.abs(v) - f8(0.5)
+        .Ridged => f8(0.5) - abs8(v)
+        .Billow => abs8(v) - f8(0.5)
     }
 }
 
@@ -79,8 +87,8 @@ priv fn add2(o: Octave, shape: NoiseShape, mut out: [f32], dx: [f32], dz: [f32],
         let pz = std.simd.f32x8.load_slice(dz, i) * inv + f8(bz.part)
         let cx = floor8(px)
         let cz = floor8(pz)
-        let fx = px - std.simd.i32x8.to_f32(cx)
-        let fz = pz - std.simd.i32x8.to_f32(cz)
+        let fx = px - cx
+        let fz = pz - cz
         let ix = lattice(cx, bx.cell)
         let iz = lattice(cz, bz.cell)
         let jx = std.simd.u32x8.wrapping_add(ix, u8x(1))
@@ -94,7 +102,7 @@ priv fn add2(o: Octave, shape: NoiseShape, mut out: [f32], dx: [f32], dz: [f32],
     }
 }
 
-@overflow(wrap)
+@inline @overflow(wrap)
 priv fn layer8(h: simd<u32, 8>, y: simd<u32, 8>) -> simd<u32, 8> {
     let m = (h ^ (y * u8x(0xc2b2ae3d))) * u8x(0x27d4eb2f)
     m ^ (m >> u8x(15))
@@ -115,9 +123,9 @@ priv fn add3(o: Octave, shape: NoiseShape, mut out: [f32], dx: [f32], dy: [f32],
         let cx = floor8(px)
         let cy = floor8(py)
         let cz = floor8(pz)
-        let fx = px - std.simd.i32x8.to_f32(cx)
-        let fy = py - std.simd.i32x8.to_f32(cy)
-        let fz = pz - std.simd.i32x8.to_f32(cz)
+        let fx = px - cx
+        let fy = py - cy
+        let fz = pz - cz
         let ix = lattice(cx, bx.cell)
         let iy = lattice(cy, by.cell)
         let iz = lattice(cz, bz.cell)

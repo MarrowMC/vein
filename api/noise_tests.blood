@@ -84,3 +84,27 @@ test "a long row matches single points" {
         assert((out[1032 + i] - n.at2(-5000 + i.to_i64(), 78)).abs() < 0.002)
     }
 }
+
+test "a cube of cheap noise stays close to the exact one and meets its neighbours" {
+    let n = Noise { stream: Stream.named(9, "cube"), period: 64.0, octaves: 2 }
+    let low = Cube.new(3, -2, 5, 1)
+    let high = Cube.new(3, -1, 5, 1)
+    let east = Cube.new(4, -2, 5, 1)
+    let size = CUBE_SIDE * CUBE_SIDE * (CUBE_SIDE + CUBE_HEAD)
+    let a = std.Vec.filled<f32>(size, 0.0)
+    let b = a.clone()
+    let c = a.clone()
+    let exact = a.clone()
+    n.fill_cube(mut a, low)
+    n.fill_cube(mut b, high)
+    n.fill_cube(mut c, east)
+    n.fill3(mut exact, CUBE_SIDE, CUBE_SIDE, low.x, low.y, low.z, 1)
+    for i in 0..size { assert (a[i] - exact[i]).abs() < 0.03 }
+    for z in 0..CUBE_SIDE {
+        for x in 0..CUBE_SIDE { assert (a[low.at(x, 32, z)] - b[low.at(x, 0, z)]).abs() < 0.0001 }
+        for y in 0..CUBE_SIDE {
+            let ahead = a[low.at(31, y, z)] * 2.0 - a[low.at(30, y, z)]
+            assert (ahead - c[low.at(0, y, z)]).abs() < 0.0001
+        }
+    }
+}
