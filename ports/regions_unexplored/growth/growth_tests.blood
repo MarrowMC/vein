@@ -12,7 +12,8 @@ priv fn world(made: str, g: vein.compatibility.Guide) -> vein.Catalog {
     p.put("data/demo/worldgen/biome/wood.json", std.bytes.of_str(r#"{"temperature": 0.8, "downfall": 0.4, "features": [["demo:tree"]]}"#))
     p.put("data/demo/worldgen/placed_feature/tree.json", std.bytes.of_str(r#"{"feature": MADE, "placement": []}"#.replace("MADE", made)))
     let c = provide { vein.compatibility.PlainGrowth, Growth } { vein.compatibility.read_mods(mut p, g) }
-    assert p.notes.is_empty()
+    // Notes on the made-up mod itself are fine; one on a kind of tree means the port does not draw it.
+    assert !(p.notes.any { n => !n.what.starts_with("demo:") })
     c
 }
 

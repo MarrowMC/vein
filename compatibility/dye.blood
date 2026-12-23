@@ -36,7 +36,9 @@ priv fn tones(p: Pack, biome: str) -> (u32, u32) {
     let .Some(file) = file_of(p, "worldgen/biome", biome) else { return usual }
     let told = (std.json.Cursor.new(file).opt_field("effects") catch { std.json.Bad { .. } => return usual })
     let .Some(e) = told else { return usual }
-    let leaf = color_text(e, "foliage_color", "") catch { std.json.Bad { .. } => "" }
-    let grass = color_text(e, "grass_color", "") catch { std.json.Bad { .. } => "" }
-    (hex(leaf, usual.0), hex(grass, usual.1))
+    (tone(e, "foliage_color", usual.0), tone(e, "grass_color", usual.1))
+}
+
+priv fn tone(effects: std.json.Cursor, key: str, usual: u32) -> u32 {
+    hex(color_text(effects, key, "") catch { std.json.Bad { .. } => return usual }, usual)
 }
