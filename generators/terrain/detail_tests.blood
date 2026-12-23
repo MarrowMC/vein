@@ -56,9 +56,16 @@ test "columns and cubes are shaped without the heap" {
     let a = slope_atlas(w)
     for step in [1i64, 8, 64] {
         let steep = column_at(w, a, 8 / step, 0, step)
-        cube_of(w, steep, 13 / step)
-        column_at(w, a, -20 / step, 0, step)
+        let towers = column_at(w, a, -20 / step, 0, step)
+        let cube = cube_of(w, steep, 13 / step)
+        for h in steep.height { assert h > 0.0 && h < w.ceiling.to_f32() }
+        for h in towers.height { assert h > 0.0 && h < w.ceiling.to_f32() }
+        for d in cube.density { assert d.abs() < 8192.0 }
     }
+    let shaped = column_at(w, a, 8, 0, 1)
+    let plain = vein.Column.new(8, 0, 1)
+    a.refine(a.height, mut plain.height, vein.COLUMN_SIDE, plain.x0, plain.z0, 1)
+    assert shaped.height[820] != plain.height[820]
 }
 
 /// Rock in the column at (8, 0), 384 blocks tall, from 256 up.
