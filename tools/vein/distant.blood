@@ -13,7 +13,7 @@ const TAKES: u64 = 256
 priv fn distant(w: vein.World, c: vein.render.Camera) -> Distant needs { vein.Pipeline, std.tasks.Tasks } fails { vein.engine.BadSetting } {
     let far = w.knob("horizon.distance").to_f64()
     let room = w.knob("horizon.memory").to_f64()
-    let h = vein.horizon.Horizon.open(w.clone(), vein.look.colors(w.catalog))?
+    let h = vein.horizon.Horizon.open(w.clone(), vein.horizon.Paint.Look { colors: vein.look.colors(w.catalog) })?
     let link = h.link()
     let e = vein.horizon.Eye { x: c.x, z: c.z, up: c.up, look: c.look * TURN, half: c.fov * 0.5 * TURN }
     let change = vein.horizon.Change.new(TAKES)

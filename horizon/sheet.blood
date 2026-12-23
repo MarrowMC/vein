@@ -6,10 +6,10 @@ namespace vein.horizon
 ///
 /// The head: `x` and `z` of the square's corner in whole blocks (i64), `step` (i32), the height in blocks that a stored 0
 /// stands for (i32), blocks for each 1 above it (f32), `SIDE` (u16), `layers` (u16).
-/// A point: height (u16), water level (u16, 0 where dry), red, green, blue, and how much grows there (u8 each, 0 for now).
+/// A point: height (u16), water level (u16, 0 where dry), red, green, blue, and how many blocks the plants there rise above the ground (u8 each).
 ///
 /// Point (0, 0) lies `PAD` steps before the corner, so slopes can be worked out right up to the edge. Squares side by side
-/// hold the same points along the edge they share.
+/// hold the same points along the edge they share, but for single trees, which end at the edge.
 ///
 /// `id` belongs to this sheet alone. The same square made again gets another.
 pub struct Sheet { pub id: u64, pub at: Square, pub data: Vec<u8> }
@@ -19,6 +19,10 @@ pub const POINT: u64 = 8
 pub const PAD: u64 = 1
 pub const SIDE: u64 = 33 + 2 * PAD
 const LAYERS: u64 = 1
+
+/// Stands for the land that this build makes, so that two builds can tell whether theirs is the same. Whoever changes
+/// the land changes this too: a test says to what.
+pub const LAND: u64 = 3103027583266046874
 
 /// How heights of a world become whole numbers. One scale serves the whole world, so that edges meet exactly.
 @derive(Copy) pub struct Scale { pub low: i64, pub unit: f32 }
@@ -36,10 +40,10 @@ priv fn Scale.pack(s: Scale, height: f32) -> u16 {
 }
 
 /// Works out a square whose realms are there.
-pub fn make(l: vein.Land, colors: [u32], q: Square) -> Sheet needs { vein.Pipeline } fails { vein.Unloaded } {
+pub fn make(l: vein.Land, brush: Brush, q: Square) -> Sheet needs { vein.Pipeline } fails { vein.Unloaded } {
     let c = vein.engine.column(l, q.cx, q.cz, q.step)?
     // Two points past each side, so the first row and column go unused.
-    let paint = vein.look.ground(l.world, colors, c, 2)
+    let cover = brush.cover(l.world, c)
     let s = Scale.of(l.world)
     let b = std.bytes.Bytes.with_capacity(HEAD + LAYERS * SIDE * SIDE * POINT)
     b.push_u64_le((q.cx * q.wide()).to_u64())
@@ -56,8 +60,9 @@ pub fn make(l: vein.Land, colors: [u32], q: Square) -> Sheet needs { vein.Pipeli
             let wet = c.water[at] > c.height[at]
             b.push_u16_le(s.pack(c.height[at]))
             b.push_u16_le(if wet { s.pack(c.water[at]) } else { 0 })
-            let color = paint[(k + 1) * (SIDE + 1) + i + 1]
-            b.push_u32_le(((color >> 16) & 255) | (color & 0xff00) | ((color & 255) << 16))
+            let n = (k + 1) * PAINTED + i + 1
+            let color = cover.color[n]
+            b.push_u32_le(((color >> 16) & 255) | (color & 0xff00) | ((color & 255) << 16) | (cover.rise[n].to_u32() << 24))
         }
     }
     Sheet { id: 0, at: q, data: std.bytes.Bytes.into_vec(move b) }
@@ -70,6 +75,18 @@ pub fn Sheet.height(s: Sheet, i: u64, k: u64) -> f32 { s.level(HEAD + (k * SIDE 
 pub fn Sheet.water(s: Sheet, i: u64, k: u64) -> f32 {
     let at = HEAD + (k * SIDE + i) * POINT + 2
     if s.data[at] == 0 && s.data[at + 1] == 0 { vein.DRY } else { s.level(at) }
+}
+
+/// How many blocks the plants at a point rise above the ground.
+pub fn Sheet.rise(s: Sheet, i: u64, k: u64) -> f32 { s.data[HEAD + (k * SIDE + i) * POINT + 7].to_f32() }
+
+/// What stands highest at a point: ground, plants or water.
+pub fn Sheet.top(s: Sheet, i: u64, k: u64) -> f32 { (s.height(i, k) + s.rise(i, k)).max(s.water(i, k)) }
+
+/// Colour of the ground at a point as 0xRRGGBB, without light.
+pub fn Sheet.color(s: Sheet, i: u64, k: u64) -> u32 {
+    let at = HEAD + (k * SIDE + i) * POINT + 4
+    (s.data[at].to_u32() << 16) | (s.data[at + 1].to_u32() << 8) | s.data[at + 2].to_u32()
 }
 
 /// Reads a whole number of eight bytes, such as `x` at 0 and `z` at 8 in the head.

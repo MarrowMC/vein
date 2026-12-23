@@ -74,10 +74,10 @@ priv fn lit(s: vein.horizon.Sheet, u: f32, v: f32) -> Spot {
     let k = v.max(1.0).min(32.9).to_u64()
     let fu = u - i.to_f32()
     let fv = v - k.to_f32()
-    let a = top(s, i, k)
-    let b = top(s, i + 1, k)
-    let c = top(s, i, k + 1)
-    let e = top(s, i + 1, k + 1)
+    let a = s.top(i, k)
+    let b = s.top(i + 1, k)
+    let c = s.top(i, k + 1)
+    let e = s.top(i + 1, k + 1)
     let step = s.at.step.to_f32()
     let east = (b - a) * (1.0 - fv) + (e - c) * fv
     let south = (c - a) * (1.0 - fu) + (e - b) * fu
@@ -88,5 +88,3 @@ priv fn lit(s: vein.horizon.Sheet, u: f32, v: f32) -> Spot {
     let y = (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + e * fu) * fv
     Spot { y, color: vein.look.shade(color, 0.35 + 1.15 * sun.max(0.0)), step }
 }
-
-priv fn top(s: vein.horizon.Sheet, i: u64, k: u64) -> f32 { s.height(i, k).max(s.water(i, k)) }

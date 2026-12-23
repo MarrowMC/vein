@@ -130,7 +130,7 @@ priv fn Maker.tick(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, c
     let spent: u64 = 0
     if jobs.len() > 0 {
         let from = std.perf.now_ns()
-        let made = std.tasks.par_map_dynamic(jobs, 4) { j => try make(l, h.colors, j.at) }
+        let made = std.tasks.par_map_dynamic(jobs, 4) { j => try make(l, h.brush, j.at) }
         m.apply(l.world, batch, jobs, move made, mut out)
         spent = std.perf.now_ns() - from
     }

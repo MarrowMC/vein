@@ -118,8 +118,8 @@ test "the view is covered exactly once on any walk of the eye" {
 test "the sheets handed over keep the land whole while the eye moves" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let w = small(Map.new())?
-        let colors = vein.look.colors(w.catalog)
-        let h = Horizon.open(move w, move colors)?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
         let link = h.link()
         let v = Viewer.new()
         scope {
@@ -142,7 +142,7 @@ test "the sheets handed over keep the land whole while the eye moves" {
         let _ = Mutex.into_inner(move link)
         // What came from many threads and trimmed atlases is what one thread makes from whole ones.
         let l = vein.Land.new(h.world.clone())
-        let colors = vein.look.colors(l.world.catalog)
+        let brush = Brush.new(l.world, Paint.Look { colors: vein.look.colors(l.world.catalog) })
         let n: u64 = 0
         for q in v.shown.values_view() {
             n += 1
@@ -150,7 +150,7 @@ test "the sheets handed over keep the land whole while the eye moves" {
                 vein.engine.reach(mut l, q.cx, q.cz, 1, 1, q.step)
                 vein.engine.trim(mut l, q.cx * q.wide(), q.cz * q.wide(), 12)
                 assert v.sheets.contains(q)
-                if v.sheets.get_view(q) is .Some(s) { assert make(l, colors, q)?.data == s.data }
+                if v.sheets.get_view(q) is .Some(s) { assert make(l, brush, q)?.data == s.data }
             }
         }
         assert n > 200
@@ -162,8 +162,8 @@ test "distant land stays under its memory limit" {
         let more: Map<str, f32> = Map.new()
         more.insert("horizon.memory", 76.0)
         let w = small(more)?
-        let colors = vein.look.colors(w.catalog)
-        let h = Horizon.open(move w, move colors)?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
         let link = h.link()
         let v = Viewer.new()
         scope {
@@ -193,8 +193,8 @@ priv fn refused(limit: u64) -> str needs { vein.Pipeline } fails { vein.engine.B
     let s: Map<str, f32> = Map.new()
     s.insert("horizon.memory", limit.to_f32())
     let w = vein.engine.open("big", 1, s)?
-    let colors = vein.look.colors(w.catalog)
-    let opened = try Horizon.open(move w, move colors)
+    let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+    let opened = try Horizon.open(move w, move paint)
     match move opened {
         .Ok(_) => ""
         .Err(e) => {
@@ -243,8 +243,8 @@ test "a view too sharp for its memory settles with less detail, the same every t
         more.insert("horizon.detail", 1600.0)
         more.insert("horizon.memory", 72.0)
         let w = small(more)?
-        let colors = vein.look.colors(w.catalog)
-        let h = Horizon.open(move w, move colors)?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
         assert h.range.detail < 1600.0 && h.range.detail > DULL
         let e = Eye { x: 0, z: 0 }
         let first: Set<Square> = Set.new()

@@ -9,8 +9,7 @@ pub struct Horizon {
     pub world: vein.World
     /// With the detail that memory allows, which may be less than what was asked for.
     pub range: Range
-    /// One colour for each material.
-    priv colors: Vec<u32>
+    priv brush: Brush
     /// Most bytes for sheets and atlases together.
     priv limit: u64
     /// Once this many sheets are held, land gets no finer until some go.
@@ -73,8 +72,8 @@ pub fn Change.new(most: u64) -> Change {
     Change { add: Vec.with_capacity(most + 4), drop: Vec.with_capacity(most * 4 + 16), covered: false, settled: false, most }
 }
 
-/// `colors` holds one colour for each material of the world, such as `vein.look.colors`.
-pub fn Horizon.open(move w: vein.World, move colors: Vec<u32>) -> Horizon fails { vein.engine.BadSetting } {
+/// Distant land of `w`, coloured with `paint`.
+pub fn Horizon.open(move w: vein.World, move paint: Paint) -> Horizon fails { vein.engine.BadSetting } {
     let limit = w.knob("horizon.memory").to_u64() << 20
     let dull = Range.of(w, DULL).sheets() * SHEET
     let atlases = least_atlases(w) + LEAST_SHEETS
@@ -84,7 +83,7 @@ pub fn Horizon.open(move w: vein.World, move colors: Vec<u32>) -> Horizon fails 
     }
     // The rest is for atlases. With too little of it the same ones are worked out again and again.
     let most = std.num.min(std.num.max(limit / 2, dull), limit - atlases) / SHEET
-    Horizon { range: Range.fit(w, most), world: move w, colors: move colors, limit, most }
+    Horizon { range: Range.fit(w, most), brush: Brush.new(w, move paint), world: move w, limit, most }
 }
 
 /// What `work` and `look` share. Release it with `Mutex.into_inner` once `work` has returned.

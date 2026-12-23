@@ -1,0 +1,64 @@
+namespace vein.marrow
+
+const CHANNEL: str = "vein:greeting"
+
+/// The server tells who joins which world this is.
+pub fn on_player_join() needs { marrow.Core, marrow.Net } {
+    let g = Greeting { land: vein.horizon.LAND, seed: marrow.Core.rng_seed(), settings: settings(FLOOR, CEILING) }
+    if !marrow.Net.send_player(marrow.Core.event_context().player_id, marrow.channel_hash(CHANNEL), g.write()) {
+        marrow.Core.log(.Warn, "a player was not told which world this is, and will see no distant land")
+    }
+}
+
+/// The client learns which world it is in. Asked every tick, since a game that is its own server calls no hook for it.
+pub fn on_client_tick() needs { marrow.Core, marrow.Net } {
+    let bytes = std.Vec.filled<u8>(GREETING_MOST, 0)
+    while marrow.Net.recv(marrow.channel_hash(CHANNEL), mut bytes) is .Some((_, long)) {
+        let g: Option<Greeting> = if long.to_u64() <= GREETING_MOST { Greeting.read(bytes[0..long.to_u64()]) } else { .None }
+        match move g {
+            .Some(g) => if g.land == vein.horizon.LAND { meet(move g) } else { part() }
+            .None => part()
+        }
+    }
+}
+
+priv fn meet(move g: Greeting) needs { marrow.Core } {
+    let state = marrow.Core.state_handle_get()
+    if state != 0 {
+        let _ = with_far(state) { mut f => f.meet(.Some(g.clone())) }
+        return
+    }
+    match std.hot.try_box_new_shared(Far.new(move g)) {
+        .Ok(state) => marrow.Core.state_handle_set(state)
+        .Err(f) => f.release()
+    }
+}
+
+/// Shows no distant land here, since this build would make another land than the server's.
+priv fn part() needs { marrow.Core } {
+    marrow.Core.log(.Warn, "no distant land: this server runs another version of Vein, so yours would show land that is not there")
+    let state = marrow.Core.state_handle_get()
+    if state != 0 { let _ = with_far(state) { mut f => f.meet(.None) } }
+}
+
+/// Makes distant land for as long as the client stays in the world.
+pub fn on_background() needs { marrow.Background, std.tasks.Tasks } {
+    let state = marrow.Background.state()
+    if state != 0 { provide { vein.standard.Stages } { work(state) } }
+}
+
+/// Draws the distant land.
+pub fn on_world_render_instanced() needs { marrow.Core, marrow.GpuV2, marrow.WorldRead } {
+    let state = marrow.Core.state_handle_get()
+    if state != 0 { let _ = with_far(state) { mut f => f.show() } }
+}
+
+pub fn on_shutdown() needs { marrow.Core, marrow.GpuV2 } {
+    let state = marrow.Core.state_handle_get()
+    if state == 0 { return }
+    marrow.Core.state_handle_set(0)
+    if std.hot.try_box_into_inner<Far>(state) is .Some(f) {
+        f.clear()
+        f.release()
+    }
+}

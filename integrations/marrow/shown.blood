@@ -1,0 +1,110 @@
+namespace vein.marrow
+
+/// The sheets that are on the graphics card.
+pub struct Shown {
+    priv tiles: Vec<Tile>
+    /// What the horizon said last.
+    pub change: vein.horizon.Change
+    priv mold: Mold
+    /// The palette's texture, 0 until there is one.
+    priv palette: u32
+    /// The tile whose chunks are looked at next.
+    priv next: u64
+    /// The turn of the world these are of.
+    priv of: u64
+}
+
+@derive(Copy) priv struct Tile {
+    id: u64
+    at: vein.horizon.Square
+    mesh: u32
+    /// The game shows all of this land itself.
+    covered: bool
+}
+
+/// Most sheets sent to the graphics card in a frame.
+const SENDS: u64 = 4
+/// Tiles whose chunks are looked at in a frame.
+const CHECKS: u64 = 64
+/// The game's own chunks never reach further than this many blocks.
+const CHUNKS_REACH: f64 = 1024.0
+/// The eye counts as this high, because the game draws what lies nearer.
+const LEAST_GAP: f32 = 128.0
+
+/// Nothing yet.
+pub fn Shown.new() -> Shown {
+    Shown { tiles: [], change: vein.horizon.Change.new(SENDS), mold: Mold.new(), palette: 0, next: 0, of: 0 }
+}
+
+/// Tells the horizon where the eye is, and puts what it hands over on the graphics card. Land of an earlier turn goes.
+pub fn Shown.take(mut s: Shown, turn: u64, link: std.sync.Shared<std.sync.Mutex<vein.horizon.Board>>, pose: marrow.CameraPose) needs { marrow.GpuV2, marrow.WorldRead } {
+    if s.of != turn { s.clear() }
+    s.of = turn
+    // Whole chunks, so that the horizon need not think again for every small step.
+    let e = vein.horizon.Eye { x: pose.x.floor().to_i64() & -16, z: pose.z.floor().to_i64() & -16, up: LEAST_GAP }
+    std.sync.Shared.with(link) { l => vein.horizon.look(l, e, mut s.change) }
+    if s.change.add.is_empty() && s.change.drop.is_empty() { return }
+    if s.palette == 0 { s.palette = marrow.GpuV2.texture_upload_rgba8(PALETTE_SIDE, PALETTE_SIDE, palette(), 0) }
+    for sheet in s.change.add {
+        s.mold.cast(sheet)
+        let mesh = marrow.GpuV2.mesh_upload_v32(marrow.channel_hash("vein:far") ^ sheet.id, s.mold.verts, s.mold.indices, 0)
+        let _ = marrow.GpuV2.mesh_set_texture(mesh, s.palette)
+        s.tiles.push(Tile { id: sheet.id, at: sheet.at, mesh, covered: covered(sheet.at, pose) })
+    }
+    for id in s.change.drop {
+        for n in 0..s.tiles.len() {
+            if s.tiles[n].id == id {
+                let _ = marrow.GpuV2.mesh_unregister(s.tiles[n].mesh)
+                s.tiles[n] = s.tiles[s.tiles.len() - 1]
+                s.tiles.truncate(s.tiles.len() - 1)
+                break
+            }
+        }
+    }
+}
+
+/// Draws all that the game does not show itself.
+pub fn Shown.draw(mut s: Shown, pose: marrow.CameraPose) needs { marrow.GpuV2, marrow.WorldRead } {
+    for _ in 0..std.num.min(CHECKS, s.tiles.len()) {
+        s.next = (s.next + 1) % s.tiles.len()
+        s.tiles[s.next].covered = covered(s.tiles[s.next].at, pose)
+    }
+    let one = marrow.MeshInstance {
+        rel_pos_sx: [0.0, (0.0 - pose.y).to_f32(), 0.0, 1.0], quat: [0.0, 0.0, 0.0, 1.0], scale_yz: [1.0, 1.0]
+        uv_rect: [0, 0, 65535, 65535], rgba_le: 0xffffffff, light_mat: [0, 240, 0, 255], meta: [0, 0, FLAGS, 0]
+    }
+    for t in s.tiles {
+        if t.covered { continue }
+        one.rel_pos_sx[0] = ((t.at.cx * t.at.wide()).to_f64() - pose.x).to_f32()
+        one.rel_pos_sx[2] = ((t.at.cz * t.at.wide()).to_f64() - pose.z).to_f32()
+        marrow.GpuV2.mesh_draw_instanced(t.mesh, [one])
+    }
+}
+
+/// Without the game's shading, because the colours have the sun on them, and as land beyond the game's own view.
+const FLAGS: u16 = 16 | marrow.MESH_FLAG_FAR
+
+/// Whether the client has all chunks of a square. It has them for a square around the player, so the corners tell.
+priv fn covered(q: vein.horizon.Square, pose: marrow.CameraPose) -> bool needs { marrow.WorldRead } {
+    if q.gap(pose.x.to_i64(), pose.z.to_i64()) > CHUNKS_REACH { return false }
+    let x = q.cx * q.wide()
+    let z = q.cz * q.wide()
+    let last = q.wide() - 1
+    loaded(x, z) && loaded(x + last, z) && loaded(x, z + last) && loaded(x + last, z + last)
+}
+
+priv fn loaded(x: i64, z: i64) -> bool needs { marrow.WorldRead } {
+    marrow.WorldRead.is_loaded(OVERWORLD, (x >> 4).to_i32(), (z >> 4).to_i32())
+}
+
+/// Lets go of the land.
+pub fn Shown.clear(mut s: Shown) needs { marrow.GpuV2 } {
+    for t in s.tiles { let _ = marrow.GpuV2.mesh_unregister(t.mesh) }
+    s.tiles.clear()
+}
+
+/// Lets go of the colours, which outlast any one world.
+pub fn Shown.forget_palette(mut s: Shown) needs { marrow.GpuV2 } {
+    if s.palette != 0 { let _ = marrow.GpuV2.texture_delete(s.palette) }
+    s.palette = 0
+}
