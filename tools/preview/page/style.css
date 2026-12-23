@@ -53,6 +53,13 @@ nav { display: flex; gap: 2px; }
 #panel label input { grid-column: 1 / -1; }
 output { color: var(--soft); font-variant-numeric: tabular-nums; }
 .layers { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 0 -8px; }
+.sizes { display: flex; margin: 0 -8px 6px; }
+.sizes button { flex: 1; padding: 3px 0; }
+#panel .name { margin: 0; }
+#panel label.check { grid-template-columns: auto 1fr; gap: 8px; }
+#panel label.check input { grid-column: auto; accent-color: var(--mark); }
+#legend .bar b { position: absolute; top: 100%; font-weight: 400; transform: translateX(-50%); padding-top: 5px; white-space: nowrap; }
+#legend .bar b::before { content: ""; position: absolute; left: 50%; bottom: 100%; width: 2px; height: 16px; background: var(--ink); transform: translate(-50%, 3px); }
 .layers button { text-align: left; padding: 3px 8px; }
 #panel summary { color: var(--soft); cursor: pointer; padding: 4px 0; }
 #legend { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
@@ -69,6 +76,9 @@ output { color: var(--soft); font-variant-numeric: tabular-nums; }
 #facts dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 8px; }
 #facts dt { color: var(--soft); }
 #facts dd { margin: 0; }
+#stage:has(#block:not([hidden])) { background: radial-gradient(120% 90% at 40% 30%, #35402f, var(--ground)); }
+#title { position: absolute; top: 14px; left: 18px; color: var(--soft); pointer-events: none; }
+#title h2 { margin: 0; font-size: 20px; font-weight: 650; color: var(--ink); }
 footer { position: absolute; bottom: 12px; left: 12px; padding: 5px 14px; display: flex; gap: 18px; font-variant-numeric: tabular-nums; }
 #status { color: var(--soft); }
 #scale { position: absolute; bottom: 12px; right: 12px; padding: 4px 10px; }

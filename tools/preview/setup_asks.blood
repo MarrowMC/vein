@@ -21,6 +21,16 @@ priv fn side(l: vein.Land, line: vein.setup.Line, wide: u64, high: u64) -> Vec<u
     out
 }
 
+/// The lowest and highest block in the pictures, and then the four of them.
+priv fn cut(l: vein.Land, b: vein.setup.Block, low: i64, high: i64) -> Vec<u8> needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let f = vein.setup.faces(l, b, low, high)?
+    let out = std.Vec.filled<u8>(8, 0)
+    out.put_u32_le(0, std.f32.to_bits(f.low.to_f32()))
+    out.put_u32_le(4, std.f32.to_bits(f.high.to_f32()))
+    out.append_copy(f.px)
+    out
+}
+
 @derive(std.Json) priv struct Place { x: i64, y: i64, z: i64 }
 
 priv fn spawn(l: vein.Land) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {

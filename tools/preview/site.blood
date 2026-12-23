@@ -12,6 +12,7 @@ const SPAWN: u32 = 9
 const CHANGE: u32 = 10
 const SAVE: u32 = 11
 const UNFILLED: u32 = 12
+const CUT: u32 = 13
 
 /// Where presets are read and saved.
 const PROFILES: str = "profiles"
@@ -30,6 +31,7 @@ pub layer Site: http.Exchange {
         b.add_with_plan(.Get, "/facts", FACTS, .Worker {})?
         b.add_with_plan(.Get, "/value", VALUE, .Worker {})?
         b.add_with_plan(.Get, "/side", SIDE, .Worker {})?
+        b.add_with_plan(.Get, "/cut", CUT, .Worker {})?
         b.add_with_plan(.Get, "/spawn", SPAWN, .Worker {})?
         b.add_with_plan(.Get, "/unfilled", UNFILLED, .Worker {})?
         b.add_with_plan(.Post, "/world", CHANGE, .Worker {})?
@@ -87,6 +89,12 @@ priv fn reply(desk: std.sync.Shared<std.sync.Mutex<Desk>>, req: http.Request) ->
             line: vein.setup.Line { ax: number(q, "ax")?, az: number(q, "az")?, bx: number(q, "bx")?, bz: number(q, "bz")? }
             wide: between(number(q, "wide")?, 2, 4096)?
             high: between(number(q, "high")?, 2, 1024)?
+        }
+        CUT => {
+            let low = number(q, "low")?
+            let block = vein.setup.Block { step: step(number(q, "step")?)?, cx: number(q, "x")?, cz: number(q, "z")?, across: between(number(q, "across")?, 1, 32)? }
+            let _ = between(number(q, "high")? - low, 1, 4096 * block.step)?
+            .Cut { block, low, high: number(q, "high")? }
         }
         SPAWN => .Spawn
         UNFILLED => .Unfilled

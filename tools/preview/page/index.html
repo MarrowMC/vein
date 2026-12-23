@@ -9,6 +9,7 @@
     <h1>Vein</h1>
     <nav>
       <button data-view="map">Map</button>
+      <button data-view="block">Cut-out</button>
       <button data-view="fly">Fly</button>
     </nav>
   </header>
@@ -20,8 +21,10 @@
 <main>
   <section id="stage">
     <canvas id="fly" tabindex="0" aria-label="The world from an eye you can fly"></canvas>
+    <canvas id="block" tabindex="0" aria-label="A square of land cut out of the world" hidden></canvas>
     <canvas id="map" tabindex="0" aria-label="Map of the world" hidden></canvas>
     <svg id="marks"></svg>
+    <div id="title"></div>
     <div id="panels">
       <section id="panel"></section>
       <section id="facts" hidden></section>
