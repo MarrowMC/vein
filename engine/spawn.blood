@@ -1,7 +1,19 @@
 namespace vein.engine
 
-/// How far from the middle of the world to look for a start, in squares of 32 far points.
-pub const SPAWN_RINGS: i64 = 16
+/// How many times to widen the search for a start.
+pub const SPAWN_BANDS: i64 = 4
+
+/// How much each widening adds on every side, in squares of 32 far points.
+const BAND: i64 = 4
+
+/// How many patches lie along one side of a square. Each patch offers one start.
+const PATCHES: i64 = 4
+
+/// How many patches away high land still fills the view.
+const SIGHT: i64 = 2
+
+/// How many blocks farther out a start may lie for each block of higher land in sight.
+const WALK: f32 = 24.0
 
 /// Players are set down around the corner of a square this wide, in blocks.
 pub const SPAWN_SQUARE: i64 = 16
@@ -12,16 +24,16 @@ pub const SPAWN_CLEARING: i64 = 12
 /// How many places to try for a start in the open before one under trees will do.
 const SPAWN_TRIES: u64 = 256
 
-/// Where a player starts: dry, gentle and mild land near the middle of the world, out in the open, checked block by
-/// block. A world with no such land starts in its middle.
+/// Where a player starts: dry, gentle and mild land out in the open, checked block by block, with the highest land in
+/// sight that is not too far from the middle. A world with no such land starts in its middle.
 pub fn spawn(mut l: vein.Land) -> vein.Spot needs { vein.Pipeline } fails { vein.Unloaded } {
     let step = l.world.cell * 2
     let wooded: Option<vein.Spot> = .None
     let tries: u64 = 0
-    for ring in 0..SPAWN_RINGS {
-        let wide = (ring * 2 + 2).to_u64()
-        reach(mut l, 0 - ring - 1, 0 - ring - 1, wide, wide, step)
-        for s in likely_spawns(l, ring)? {
+    for band in 0..SPAWN_BANDS {
+        let out = (band + 1) * BAND
+        reach(mut l, 0 - out, 0 - out, (out * 2).to_u64(), (out * 2).to_u64(), step)
+        for s in likely_spawns(l, band)? {
             // The one square that covers the ground this far point stands for.
             for c in corners(mut l, s, step / 32)? {
                 if !c.open && wooded.is_some() { break }
@@ -40,17 +52,74 @@ pub fn spawn(mut l: vein.Land) -> vein.Spot needs { vein.Pipeline } fails { vein
     wooded ?? vein.Spot { x: 0, y: 1, z: 0 }
 }
 
-/// Every point of a ring that is dry, gentle and mild as the far atlas sees it, the nearest to the middle first.
-pub fn likely_spawns(l: vein.Land, ring: i64) -> Vec<vein.Spot> needs { vein.Pipeline } fails { vein.Unloaded } {
-    let out: Vec<vein.Spot> = []
-    for cz in 0 - ring - 1..ring + 1 {
-        for cx in 0 - ring - 1..ring + 1 {
-            if cx != 0 - ring - 1 && cx != ring && cz != 0 - ring - 1 && cz != ring { continue }
-            push_mild(column(l, cx, cz, l.world.cell * 2)?, mut out)
+priv struct Patch { high: f32, start: Option<vein.Spot> }
+
+priv struct Offer { at: vein.Spot, worth: f32 }
+
+/// One start for each patch of a band that is dry, gentle and mild as the far atlas sees it, the best first.
+pub fn likely_spawns(l: vein.Land, band: i64) -> Vec<vein.Spot> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let patches = survey(l, band * BAND, (band + 1) * BAND)?
+    let across = (band + 1) * BAND * 2 * PATCHES
+    let offers: Vec<Offer> = []
+    for z in 0..across {
+        for x in 0..across {
+            let .Some(s) = patches[(z * across + x).to_u64()].start else { continue }
+            let high = high_near(patches, across, x, z)
+            offers.push(Offer { at: s, worth: high - s.y.to_f32() - s.away().to_f32().sqrt() / WALK })
         }
     }
-    out.sort_by { a, b => a.away().cmp(b.away()) }
-    out
+    offers.sort_by { a, b =>
+        if a.worth > b.worth { std.Ordering.Less } else if a.worth < b.worth { std.Ordering.Greater } else { a.at.away().cmp(b.at.away()) }
+    }
+    let best: Vec<vein.Spot> = []
+    for o in offers { best.push(o.at) }
+    best
+}
+
+/// The patches of every square up to `out` squares from the middle. Those nearer than `inner` offer no start.
+priv fn survey(l: vein.Land, inner: i64, out: i64) -> Vec<Patch> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let across = out * 2 * PATCHES
+    let patches: Vec<Patch> = []
+    for _ in 0..across * across { patches.push(Patch { high: 0.0, start: .None }) }
+    for cz in 0 - out..out {
+        for cx in 0 - out..out {
+            let c = column(l, cx, cz, l.world.cell * 2)?
+            let wide = c.step * 32 / PATCHES
+            let mild: Vec<vein.Spot> = []
+            if cx < 0 - inner || cx >= inner || cz < 0 - inner || cz >= inner { push_mild(c, mut mild) }
+            for m in mild {
+                let at = ((m.z.div_floor(wide) + across / 2) * across + m.x.div_floor(wide) + across / 2).to_u64()
+                if patches[at].start is .Some(s) && s.away() <= m.away() { continue }
+                patches[at].start = .Some(m)
+            }
+            for k in 0..PATCHES {
+                for i in 0..PATCHES {
+                    let at = (((cz + out) * PATCHES + k) * across + (cx + out) * PATCHES + i).to_u64()
+                    patches[at].high = highest(c, i.to_u64(), k.to_u64())
+                }
+            }
+        }
+    }
+    patches
+}
+
+priv fn highest(c: vein.Column, i: u64, k: u64) -> f32 {
+    let side: u64 = 32 / PATCHES.to_u64()
+    let high: f32 = 0.0
+    for z in k * side..(k + 1) * side {
+        for x in i * side..(i + 1) * side { high = high.max(c.height[c.at(x, z)]) }
+    }
+    high
+}
+
+priv fn high_near(patches: [Patch], across: i64, x: i64, z: i64) -> f32 {
+    let high: f32 = 0.0
+    for k in std.num.max(z - SIGHT, 0)..std.num.min(z + SIGHT + 1, across) {
+        for i in std.num.max(x - SIGHT, 0)..std.num.min(x + SIGHT + 1, across) {
+            high = high.max(patches[(k * across + i).to_u64()].high)
+        }
+    }
+    high
 }
 
 priv struct Corner { at: vein.Spot, open: bool }

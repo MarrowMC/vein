@@ -80,7 +80,7 @@ test "a cut and the spawn agree with the land" {
     }
 }
 
-test "every world starts on dry, gentle ground in the open" {
+test "every world starts on dry, gentle ground in the open with high land in sight" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let seeds = [1u64, 2, 3, 12, 25, 58]
         let good = std.tasks.par_map_dynamic(seeds, 1) { seed => (try starts_well(seed)).ok().unwrap_or(false) }
@@ -94,4 +94,14 @@ priv fn starts_well(seed: u64) -> bool needs { vein.Pipeline } fails { vein.Unlo
     let c = vein.engine.column(l, s.x.div_floor(32), s.z.div_floor(32), 1)?
     let at = c.at(s.x.rem_floor(32).to_u64(), s.z.rem_floor(32).to_u64())
     vein.engine.in_the_open(l, s)? && c.height[at] >= 3.0 && c.water[at] <= c.height[at] && c.slope[at] <= 0.35 && s.y == c.height[at].ceil().to_i64() + 1
+        && highest_near(l, s)? >= s.y.to_f32() + 200.0
+}
+
+priv fn highest_near(l: vein.Land, s: vein.Spot) -> f32 needs { vein.Pipeline } fails { vein.Unloaded } {
+    let what = vein.render.layer(l.world, "height")
+    let high: f32 = 0.0
+    for k in 0..15 {
+        for i in 0..15 { high = high.max(read(l, what, s.x + (i.to_i64() - 7) * 384, s.z + (k.to_i64() - 7) * 384, l.world.cell * 2)?.value) }
+    }
+    high
 }
