@@ -10,8 +10,10 @@ priv fn linear(c: u32) -> Vec3 {
 
 /// Amounts of light as a colour from 0 to 1, with bright parts eased towards white.
 priv fn tone_map(c: Vec3) -> Vec3 { Vec3 { x: film(c.x), y: film(c.y), z: film(c.z) } }
+
+const EXPOSURE: f32 = 0.42
 priv fn film(v: f32) -> f32 {
-    let x = v.max(0.0)
+    let x = v.max(0.0) * EXPOSURE
     (x * (x * 2.2 + 0.05) / (x * (x * 2.1 + 0.62) + 0.14)).min(1.0).sqrt()
 }
 
@@ -24,9 +26,9 @@ const GROUND_LIGHT: Vec3 = Vec3 { x: 0.2, y: 0.18, z: 0.15 }
 
 /// The sky in one direction: deep blue overhead, pale at the horizon, bright round the sun.
 priv fn sky(d: Vec3, sun: Vec3) -> Vec3 {
-    let high = d.y.max(0.0).sqrt()
-    let blue = Vec3 { x: 0.07, y: 0.24, z: 0.78 }
-    let pale = Vec3 { x: 0.72, y: 0.95, z: 1.2 }
+    let high = (d.y.max(0.0) * 1.6).sqrt()
+    let blue = Vec3 { x: 0.1, y: 0.36, z: 1.25 }
+    let pale = Vec3 { x: 0.95, y: 1.35, z: 1.9 }
     let near = d.dot(sun).max(0.0)
     pale.towards(blue, high.min(1.0)).plus(SUN.by(near.pow(8.0) * 0.06 + near.pow(900.0) * 6.0))
 }

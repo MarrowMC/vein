@@ -1,9 +1,9 @@
 namespace vein.render
 
-const STRAW: u32 = 0xb3a065
-const MEADOW: u32 = 0x6f8f43
-const LUSH: u32 = 0x3f6b35
-const HEATH: u32 = 0x7b7a55
+const STRAW: u32 = 0xa0924e
+const MEADOW: u32 = 0x66803f
+const LUSH: u32 = 0x426338
+const HEATH: u32 = 0x6d7248
 const SHORE: u32 = 0xcdbd93
 const SNOW: u32 = 0xf1f5fa
 
