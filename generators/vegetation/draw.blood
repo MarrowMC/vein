@@ -26,9 +26,20 @@ priv fn draw_large(w: vein.World, s: vein.Shape, f: vein.Feature, mut cube: vein
         let there = cube.blocks[at]
         let free = match w.catalog.materials[p.material.to_u64()].kind {
             .Leaf | .Plant | .Loose => there == vein.AIR
-            _ => there == vein.AIR || !(w.catalog.materials[there.to_u64()].kind is .Rock | .Ore)
+            _ => gives_way(w, there, p.y < 0)
         }
         if free { cube.blocks[at] = p.material }
+    }
+}
+
+/// Wood and stone push aside what is soft. Only below the ground they stand on do they push into soil.
+@inline
+priv fn gives_way(w: vein.World, there: u16, sunk: bool) -> bool {
+    if there == vein.AIR || there == vein.WATER { return true }
+    match w.catalog.materials[there.to_u64()].kind {
+        .Leaf | .Plant => true
+        .Soil | .Loose => sunk
+        _ => false
     }
 }
 
@@ -38,15 +49,17 @@ priv fn draw_small(w: vein.World, c: vein.Column, mut cube: vein.Cube) {
         for x in 0..32 {
             let at = c.at(x, z)
             if c.small[at] == 0 { continue }
-            let foot = c.stand(at) - cube.y
+            let shape = c.small[at].to_u64() - 1
+            let floats = w.catalog.shapes[shape].floats
+            let foot = c.stand(at, floats) - cube.y
             if foot >= 32 { continue }
             let into = if (foot + cube.y).to_f32() + 0.5 < c.water[at] { vein.WATER } else { vein.AIR }
             // Where a cave opens in the ground there is nothing to stand on.
             if foot > 0 {
                 let under = cube.blocks[cube.at(x, (foot - 1).to_u64(), z)]
-                if under == vein.AIR || under == vein.WATER { continue }
+                if under == vein.AIR || (under == vein.WATER && !floats) { continue }
             }
-            stalk(w.catalog.shapes[c.small[at].to_u64() - 1], x, foot, z, into, mut cube)
+            stalk(w.catalog.shapes[shape], x, foot, z, into, mut cube)
         }
     }
 }

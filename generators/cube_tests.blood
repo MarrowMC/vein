@@ -18,7 +18,7 @@ test "a cube is made without the heap and forgets the cube before it" {
         let c = vein.engine.column(l, 1, 1, 1)?
         let used = vein.Cube.new(0, 0, 0, 1)
         let top = vein.engine.top_of(c, c.features).div_floor(32)
-        refill(l, c, top, mut used)?
+        for cy in top - 5..=top { assert vein.engine.cube(l, c, c.features, cy, mut used)? }
         for cy in top - 5..=top {
             assert refill(l, c, cy, mut used)?
             let fresh = vein.Cube.new(1, cy, 1, 1)

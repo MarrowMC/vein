@@ -70,13 +70,41 @@ test "everything a plant names exists" {
 test "the tallest looks are as tall as asked" {
     let c = garden(5)
     let high: i64 = 0
-    let parts: u64 = 0
     for s in c.shapes {
         high = std.num.max(high, s.high)
-        parts += s.parts.len()
         assert s.reach <= vein.SHAPE_REACH
     }
-    dbg(c.shapes.len())
-    dbg(parts)
     assert high > 80 && high < 120
+}
+
+test "groves take the share of the land their plant asks for" {
+    for share in [0.02f32, 0.3, 0.8] {
+        let c = garden(5)
+        let first = c.plants.len()
+        for i in 0..12 { c.plants.push(vein.Plant { name: "patch $i", looks: [vein.Look { shape: 0 }], cover: 1.0, share }) }
+        let w = vein.World.new("garden", 5, move c, Map.new())
+        let held: f32 = 0.0
+        for n in 0..36i64 {
+            let c = vein.Column.new(n % 6 * 9, n / 6 * 9, 4)
+            let m = mood_of(w, c)
+            for i in 0..12 {
+                for at in 0..vein.COLUMN_AREA { if wanted(w, c, m, (first + i).to_u16(), at) > 0.0 { held += 1.0 } }
+            }
+        }
+        let part = held / (12 * 36 * vein.COLUMN_AREA).to_f32()
+        dbg(part)
+        assert part > share * 0.6 && part < share * 1.5
+    }
+}
+
+test "wood pushes aside leaves but never a hill or another trunk" {
+    let c = garden(5)
+    let wood = c.material("t_wood", .Wood, 0)
+    let leaf = c.material("t_leaf", .Leaf, 0)
+    let soil = c.material("t_soil", .Soil, 0)
+    let rock = c.material("t_rock", .Rock, 0)
+    let w = vein.World.new("garden", 5, move c, Map.new())
+    assert gives_way(w, vein.AIR, false) && gives_way(w, vein.WATER, false) && gives_way(w, leaf, false)
+    assert gives_way(w, soil, true) && !gives_way(w, soil, false)
+    assert !gives_way(w, wood, true) && !gives_way(w, rock, true)
 }

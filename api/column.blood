@@ -94,6 +94,8 @@ pub fn Column.new(cx: i64, cz: i64, step: i64) -> Column {
 @inline
 pub fn Column.at(_: Column, x: u64, z: u64) -> u64 { (z + COLUMN_PAD) * COLUMN_SIDE + x + COLUMN_PAD }
 
-/// The first open block above the ground at a grid point.
+/// The first open block above the ground at a grid point, or above the water for what floats.
 @inline
-pub fn Column.stand(c: Column, at: u64) -> i64 { (c.height[at] - 0.5).ceil().to_i64() }
+pub fn Column.stand(c: Column, at: u64, floats: bool) -> i64 {
+    ((if floats { c.height[at].max(c.water[at]) } else { c.height[at] }) - 0.5).ceil().to_i64()
+}

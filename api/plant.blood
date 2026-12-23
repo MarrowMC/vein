@@ -4,11 +4,13 @@ namespace vein
 @derive(Copy) pub struct Part { pub x: i8, pub y: i16, pub z: i8, pub material: u16 }
 
 /// One look of a plant, standing on `x` 0, `z` 0. `turns` lets it stand turned and mirrored, so a shape whose blocks
-/// have a direction of their own must not.
+/// have a direction of their own must not. One that `floats` stands on the water where there is some, so its part at `y` 0
+/// is the first block above the surface.
 pub struct Shape {
     /// From the lowest layer up.
     pub parts: Vec<Part>
     pub turns: bool
+    pub floats: bool = false
     pub reach: i64
     pub low: i64
     pub high: i64
@@ -38,8 +40,8 @@ pub struct Plant {
     pub over_water: Span = Span { lo: 0.6, hi: 100000.0 }
     /// How many grow in a 32 by 32 area at its best.
     pub cover: f32
-    /// 0 spreads it evenly. The closer to 1, the smaller and rarer the groves it keeps to.
-    pub grove: f32 = 0.0
+    /// The part of the land its groves take. 1 spreads it evenly, 0.02 makes it rare but as thick where it grows.
+    pub share: f32 = 1.0
     pub room: f32 = 1.0
     pub tags: Vec<str> = []
 }
@@ -106,6 +108,13 @@ priv fn lay_footing(c: Catalog, mut missing: Vec<Missing>) -> Vec<Vec<u16>> {
         out.push(move mine)
     }
     out
+}
+
+/// The same as `shape`, for a plant that lies on the water.
+pub fn Catalog.raft(mut c: Catalog, move parts: Vec<Part>, turns: bool) -> u16 {
+    let n = c.shape(move parts, turns)
+    c.shapes[n.to_u64()].floats = true
+    n
 }
 
 /// Whether every look of a plant is a single stalk.
