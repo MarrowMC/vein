@@ -42,12 +42,17 @@ pub fn Fields.new(w: vein.World, wide: u64) -> Fields {
     }
 }
 
+/// How far borders between regions wander, in blocks.
+const WIND: f32 = 34000.0
+
 /// Works out what `row` can use of the row that starts at (`x`, `z`), and leaves the rest as it was.
 pub fn Fields.fill(mut f: Fields, w: vein.World, p: Plan, row: [Place], x: i64, z: i64, step: i64) {
     let s = p.scale
     let wide = row.len()
     vein.Noise { stream: w.stream("terrain.bend_x"), period: 9000.0 * s, octaves: 5, gain: 0.5 }.fill2(mut f.dx, wide, x, z, step)
     vein.Noise { stream: w.stream("terrain.bend_z"), period: 9000.0 * s, octaves: 5, gain: 0.5 }.fill2(mut f.dz, wide, x, z, step)
+    vein.Noise { stream: w.stream("terrain.tallness"), period: 26000.0 * s, octaves: 2 }.fill2(mut f.tall, wide, x, z, step)
+    vein.Noise { stream: w.stream("terrain.broad"), period: 44000.0, octaves: 3 }.fill2(mut f.broad, wide, x, z, step)
     let land = false
     let belt = false
     let vent = false
@@ -59,7 +64,12 @@ pub fn Fields.fill(mut f: Fields, w: vein.World, p: Plan, row: [Place], x: i64, 
         f.dx[i] *= 5600.0 * s
         f.dz[i] *= 5600.0 * s
         let g = row[i]
-        if g.land > -0.2 { f.country[i] = f.regions.at((x + i.to_i64() * step).to_f64() + f.dx[i].to_f64(), z.to_f64() + f.dz[i].to_f64()) }
+        if g.land > -0.2 {
+            // Broad noise winds the borders between regions.
+            let east = (f.dx[i] + f.tall[i] * WIND).to_f64()
+            let south = (f.dz[i] + f.broad[i] * WIND).to_f64()
+            f.country[i] = f.regions.at((x + i.to_i64() * step).to_f64() + east, z.to_f64() + south)
+        }
         let c = f.country[i]
         land = land || g.land > 0.0
         belt = belt || (g.land > -0.12 && g.push.max(c.range) > 0.1)
@@ -75,9 +85,7 @@ pub fn Fields.fill(mut f: Fields, w: vein.World, p: Plan, row: [Place], x: i64, 
         vein.Noise { stream: w.stream("terrain.spurs"), period: 2200.0 * s }.bend2(mut f.spur, wide, f.dx, f.dz, x, z, step)
         vein.Noise { stream: w.stream("terrain.ribs"), period: 1050.0 * s }.bend2(mut f.rib, wide, f.dx, f.dz, x, z, step)
     }
-    if land || belt || vent { vein.Noise { stream: w.stream("terrain.tallness"), period: 26000.0 * s, octaves: 2 }.fill2(mut f.tall, wide, x, z, step) }
     if land { vein.Noise { stream: w.stream("terrain.hills"), period: 3600.0, octaves: 5, gain: 0.42 }.fill2(mut f.hill, wide, x, z, step) }
-    if land || belt { vein.Noise { stream: w.stream("terrain.broad"), period: 44000.0, octaves: 3 }.fill2(mut f.broad, wide, x, z, step) }
     if coast || vent { vein.Noise { stream: w.stream("terrain.odd"), period: 21000.0, octaves: 5, gain: 0.45 }.fill2(mut f.odd, wide, x, z, step) }
     if deep { vein.Noise { stream: w.stream("terrain.abyss"), period: 7000.0, octaves: 5 }.bend2(mut f.abyss, wide, f.dx, f.dz, x, z, step) }
     if stepped { vein.Noise { stream: w.stream("terrain.steps"), period: 24000.0 * s, octaves: 7, gain: 0.45 }.bend2(mut f.step, wide, f.dx, f.dz, x, z, step) }
