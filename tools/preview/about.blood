@@ -26,6 +26,7 @@ namespace vein.preview
     seed: str
     preset: str
     start: AboutSpot
+    floor: i64
     groups: Vec<AboutGroup>
     layers: Vec<AboutLayer>
     presets: Vec<AboutPreset>
@@ -73,6 +74,7 @@ pub fn Desk.about(d: Desk, id: str, presets: [vein.setup.Preset]) -> str fails {
         seed: "${w.seed}"
         preset: h.choice.preset.name.clone()
         start: AboutSpot { x: h.start.x, z: h.start.z, look: h.start.look, tilt: h.start.tilt }
+        floor: w.floor
         groups: move groups
         layers: move layers
         presets: [AboutPreset { name: p.name.clone(), help: p.help.clone(), wrong: p.wrong.clone() } for p in presets]

@@ -7,6 +7,7 @@ pub enum Ask {
     Facts { x: i64, z: i64 }
     Value { layer: str, x: i64, z: i64, step: i64 }
     Side { line: vein.setup.Line, wide: u64, high: u64 }
+    Cut { block: vein.setup.Block, low: i64, high: i64 }
     Spawn
     Unfilled
 }
@@ -29,6 +30,7 @@ pub fn Ask.run(a: Ask, l: vein.Land, turn: u64, mut missing: Vec<Plot>) -> Optio
         .Facts { x, z } => single(try facts(l, x, z), false, turn, mut missing)
         .Value { layer, x, z, step } => single(try value(l, layer, x, z, step), step > l.world.cell, turn, mut missing)
         .Side { line, wide, high } => single(try side(l, line, wide, high), line.step(wide) > l.world.cell, turn, mut missing)
+        .Cut { block, low, high } => single(try cut(l, block, low, high), block.step > l.world.cell, turn, mut missing)
         .Spawn => single(try spawn(l), true, turn, mut missing)
         .Unfilled => single(try unfilled(l), true, turn, mut missing)
     }

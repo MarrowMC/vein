@@ -1,13 +1,23 @@
 import { Feed } from './net.js';
 
 export const CELLS = 64;
-const HEIGHTS = CELLS + 3, COLORS = CELLS + 2;
-const BYTES = HEIGHTS * HEIGHTS * 8 + COLORS * COLORS * 4;
-const DRY = -100000;
+export const HEIGHTS = CELLS + 3, COLORS = CELLS + 2;
+export const BYTES = HEIGHTS * HEIGHTS * 8 + COLORS * COLORS * 4;
+export const DRY = -100000;
 /** How long a new tile takes to grow out of the coarser one, in milliseconds. */
 const GROW = 350;
 /** Land outside the picture is this much less sharp. It still casts shadows, and is there when the eye turns. */
 const UNSEEN = 0.35;
+
+/** Dry ground beside water takes its level, so the shore is where the land comes through it. */
+export function shore(water, i) {
+  const x = i % HEIGHTS, z = (i - x) / HEIGHTS;
+  for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) {
+    if (x + j < 0 || z + k < 0 || x + j >= HEIGHTS || z + k >= HEIGHTS) continue;
+    const w = water[i + k * HEIGHTS + j];
+    if (w > DRY) return w;
+  }
+}
 
 /** The land round the eye as a tree of tiles: fine near, coarse far. Coarse ones load first and stay under the finer ones. */
 export class Terrain {
@@ -136,7 +146,7 @@ export class Terrain {
     for (let i = 0; i < n; i++) {
       const h = height[i];
       let w = water[i];
-      if (w < DRY) w = this.shore(water, i) ?? h - 1; else if (w > h) t.wet = true;
+      if (w < DRY) w = shore(water, i) ?? h - 1; else if (w > h) t.wet = true;
       both[i * 2] = h; both[i * 2 + 1] = w;
       if (h < t.low) t.low = h;
       if (Math.max(h, w) > t.high) t.high = Math.max(h, w);
@@ -149,16 +159,6 @@ export class Terrain {
     t.layer = layer;
     t.height = height.slice();
     this.changes++;
-  }
-
-  /** Dry ground beside water takes its level, so the shore is where the land comes through it. */
-  shore(water, i) {
-    const x = i % HEIGHTS, z = (i - x) / HEIGHTS;
-    for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) {
-      if (x + j < 0 || z + k < 0 || x + j >= HEIGHTS || z + k >= HEIGHTS) continue;
-      const w = water[i + k * HEIGHTS + j];
-      if (w > DRY) return w;
-    }
   }
 
   evict() {

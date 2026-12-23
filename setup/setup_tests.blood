@@ -53,6 +53,19 @@ test "views that no stage fills are told apart from the rest" {
     }
 }
 
+test "the sides of a block of land meet at its corners, and show ground under air" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let l = vein.Land.new(vein.engine.open("a", 1, Map.new())?)
+        vein.engine.reach(mut l, -2, -2, 5, 5, 4)
+        let c = vein.engine.column(l, 0, 0, 4)?
+        let ground = c.height[0].floor().to_i64()
+        let f = faces(l, Block { step: 4, cx: 0, cz: 0, across: 1 }, ground - 200, ground + 100)?
+        let rows = ((f.high - f.low) / 4).to_u64()
+        assert f.low <= ground - 200 && f.high >= ground + 100 && f.px.len() == rows * 32 * 16
+        for row in 0..rows { assert f.px[row * 128] == f.px[(rows * 3 + row) * 128] }
+    }
+}
+
 test "a cut and the spawn agree with the land" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let l = vein.Land.new(vein.engine.open("a", 1, Map.new())?)

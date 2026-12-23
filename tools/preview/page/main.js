@@ -1,5 +1,7 @@
+import { BlockView, SIZES } from './block.js';
+import { BlockPanel } from './block_panel.js';
 import { FlyView } from './fly.js';
-import { count, latest, make } from './make.js';
+import { count, latest, make, slider } from './make.js';
 import { MapView } from './map.js';
 import { Marks } from './marks.js';
 import { world, loadWorld, ask } from './net.js';
@@ -8,57 +10,59 @@ import { Settings } from './settings.js';
 import { SideView } from './side.js';
 
 const $ = id => document.getElementById(id);
-const fly = new FlyView($('fly')), map = new MapView($('map'));
+const fly = new FlyView($('fly')), map = new MapView($('map')), block = new BlockView($('block'));
+const views = { fly, map, block };
 const marks = new Marks($('marks'), map, () => side.load());
 const side = new SideView($('side'), marks, () => marks.place());
 const legend = new MapPanel($('panel'), map, () => { stale = true; });
 const settings = new Settings({ choice: $('choice'), groups: $('groups'), help: $('help'), keep: $('keep') }, anew);
-window.vein = { fly, map, world };
+const about = new BlockPanel($('panel'), $('title'), block);
+window.vein = { ...views, world };
 let view = 'fly', stale = true, pinned = null;
 
-const NUMBERS = { fly: ['x', 'y', 'z', 'look', 'tilt', 'far', 'detail', 'sunLook', 'sunHeight', 'haze'], map: ['x', 'z', 'scale'] };
+const NUMBERS = { fly: ['x', 'y', 'z', 'look', 'tilt', 'far', 'detail', 'sunLook', 'sunHeight', 'haze'], map: ['x', 'z', 'scale'], block: ['x', 'z', 'size', 'stretch', 'look', 'tilt', 'zoom'] };
 
 function readAddress() {
   const q = new URLSearchParams(location.search);
   if (q.has('world')) world.id = q.get('world');
-  view = q.get('view') === 'map' ? 'map' : 'fly';
-  const target = view === 'map' ? map : fly;
+  view = q.get('view') in views ? q.get('view') : 'fly';
+  const target = views[view];
   for (const name of NUMBERS[view]) if (q.has(name) && Number.isFinite(+q.get(name))) target[name] = +q.get(name);
   if (q.has('layer')) map.show(q.get('layer'));
+  block.real = q.has('real');
+  if (!SIZES.includes(block.size)) block.size = 2048;
   const wish = q.has('preset') ? { preset: q.get('preset'), seed: q.get('seed') ?? '1', set: q.get('set') ?? '' } : null;
   return { placed: q.has('x') && q.has('z'), wish };
 }
 
 function writeAddress() {
-  const target = view === 'map' ? map : fly, q = new URLSearchParams({ world: world.id, view });
+  const target = views[view], q = new URLSearchParams({ world: world.id, view });
   for (const name of NUMBERS[view]) q.set(name, +target[name].toFixed(name === 'scale' ? 4 : 1));
   if (view === 'map') q.set('layer', map.layer);
+  if (view === 'block' && block.real) q.set('real', 1);
   for (const [k, v] of Object.entries(settings.asked())) if (v) q.set(k, v);
   history.replaceState(null, '', `?${q}`);
 }
 
 function show(next) {
-  if (next === 'map' && view === 'fly') { map.x = fly.x; map.z = fly.z; }
-  if (next === 'fly' && view === 'map') { fly.x = map.x; fly.z = map.z; fly.rest = 60; }
+  if (next === view) return;
+  const { x, z } = views[view];
+  Object.assign(views[next], { x, z });
+  if (next === 'fly') fly.rest = 60;
+  if (next === 'block') block.reset();
   open(next);
 }
 
 function open(next) {
   view = next;
-  $('fly').hidden = view !== 'fly';
-  for (const id of ['map', 'marks', 'side', 'scale']) $(id).toggleAttribute('hidden', view !== 'map');
+  for (const id in views) $(id).hidden = view !== id;
+  for (const id of ['marks', 'side', 'scale']) $(id).toggleAttribute('hidden', view !== 'map');
+  $('title').hidden = view !== 'block';
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-pressed', b.dataset.view === view);
-  map.stale = stale = true;
+  map.stale = block.stale = stale = true;
   fly.keys.clear();
-  if (view === 'map') { legend.build(); side.load(); } else flyPanel();
+  if (view === 'map') { legend.build(); side.load(); } else if (view === 'block') about.build(); else flyPanel();
   $(view).focus();
-}
-
-function slider(title, min, max, step, get, set, say = count) {
-  const out = make('output', { value: say(get()) });
-  const input = make('input', { type: 'range', min, max, step, value: get() });
-  input.oninput = () => { set(+input.value); out.value = say(get()); stale = true; };
-  return make('label', {}, title, out, input);
 }
 
 function flyPanel() {
@@ -88,8 +92,8 @@ async function facts(x, z) {
   if (pinned?.x !== x || pinned.z !== z) return;
   const rows = make('dl');
   for (const f of list) if (!legend.empty.includes(f.view)) rows.append(make('dt', {}, f.name), make('dd', {}, f.value));
-  const go = view === 'map'
-    ? make('button', { className: 'plain', textContent: 'Fly here', onclick: () => { map.x = x; map.z = z; show('fly'); } })
+  const go = view !== 'fly'
+    ? make('button', { className: 'plain', textContent: 'Fly here', onclick: () => { Object.assign(views[view], { x, z }); show('fly'); } })
     : make('button', { className: 'plain', textContent: 'Show on the map', onclick: () => { map.mark = { x, z }; show('map'); map.x = x; map.z = z; } });
   card.replaceChildren(title, rows, go, make('button', { textContent: 'Close', onclick: unpin }));
 }
@@ -121,6 +125,7 @@ function anew() {
   fly.terrain.reset(true);
   map.reset();
   if (view === 'map') { legend.build(); side.load(); }
+  if (view === 'block') { block.reset(); about.build(); }
   findSpawn();
   findEmpty();
   if (pinned) facts(pinned.x, pinned.z);
@@ -128,9 +133,9 @@ function anew() {
 }
 
 function footer() {
-  const feed = view === 'map' ? map.feed : fly.terrain.feed;
-  $('where').textContent = view === 'map'
-    ? `x ${count(map.x)}  z ${count(map.z)}`
+  const feed = view === 'fly' ? fly.terrain.feed : views[view].feed;
+  $('where').textContent = view !== 'fly'
+    ? `x ${count(views[view].x)}  z ${count(views[view].z)}`
     : `x ${count(fly.x)}  y ${count(fly.y)}  z ${count(fly.z)}  ·  ${count(fly.up ?? 0)} above ground`;
   $('status').textContent = feed.failed || (feed.busy ? 'Working out land…' : view === 'fly' ? `${count(fly.rate())} frames a second` : '');
   if (view !== 'map') return;
@@ -157,17 +162,19 @@ async function watch() {
 
 let last = performance.now();
 function frame(now) {
-  if (view === 'map') map.draw(); else fly.draw(now - last);
+  views[view].draw(now - last);
   last = now;
   requestAnimationFrame(frame);
 }
 
 fly.onmove = () => { stale = true; };
+block.onmove = () => { stale = true; about.follow(); };
 map.onmove = () => { stale = true; marks.loosen(); side.load(); };
 map.ondraw = () => marks.place();
 map.onhover = read;
-fly.onpick = map.onpick = facts;
+fly.onpick = map.onpick = block.onpick = facts;
 $('fly').addEventListener('pointermove', () => { stale = true; });
+$('panel').addEventListener('input', () => { stale = true; });
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.view);
 addEventListener('resize', () => { map.stale = true; if (view === 'map') side.load(); });
 
@@ -180,8 +187,9 @@ try {
   const { start } = about;
   if (!placed) {
     Object.assign(fly, { x: start.x + 0.5, z: start.z + 0.5, look: start.look, tilt: start.tilt, sunLook: (start.look + 128) % 360, rest: 12 });
-    Object.assign(map, { x: start.x, z: start.z });
+    for (const v of [map, block]) Object.assign(v, { x: start.x, z: start.z });
   }
+  if (view === 'block') block.reset();
   open(view);
   findSpawn();
   findEmpty();
