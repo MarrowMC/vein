@@ -3,7 +3,7 @@ namespace vein.preview
 /// What is known about one place, in words the page shows as they are.
 @derive(std.Json) priv struct Fact { name: str, value: str }
 
-priv fn facts(l: vein.Land, x: i64, z: i64) -> str needs { vein.Pipeline } fails { vein.Unloaded } {
+priv fn facts(l: vein.Land, x: i64, z: i64) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
     let c = vein.engine.column(l, x.div_floor(32), z.div_floor(32), 1)?
     let at = c.at(x.rem_floor(32).to_u64(), z.rem_floor(32).to_u64())
     let deep = c.water[at] - c.height[at]
@@ -24,7 +24,7 @@ priv fn facts(l: vein.Land, x: i64, z: i64) -> str needs { vein.Pipeline } fails
     }
     let past = l.history_at(x, z)?
     if past.site is .Some(s) { list.push(Fact { name: "Settlement", value: "${s.name}, ${s.kind}, ${whole(past.distance)} blocks away" }) }
-    std.json.encode(list)
+    std.bytes.of_str(std.json.encode(list))
 }
 
 priv fn whole(v: f32) -> i64 { v.round().to_i64() }

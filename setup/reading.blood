@@ -1,0 +1,40 @@
+namespace vein.setup
+
+/// What a view shows at one place: a number to find on its legend, and words.
+pub struct Reading { pub value: f32, pub text: str }
+
+/// Reads a view at a place, from land worked out at `step` blocks a point.
+pub fn read(l: vein.Land, what: vein.render.Layer, x: i64, z: i64, step: i64) -> Reading needs { vein.Pipeline } fails { vein.Unloaded } {
+    let px = x.div_floor(step)
+    let pz = z.div_floor(step)
+    let c = vein.engine.column(l, px.div_floor(32), pz.div_floor(32), step)?
+    let i = px.rem_floor(32).to_u64()
+    let k = pz.rem_floor(32).to_u64()
+    let at = c.at(i, k)
+    let a = vein.render.atlas(l, c)?
+    let made = l.world.catalog
+    let v = vein.render.value(a, c, what.name, i, k)
+    let deep = c.water[at] - c.height[at]
+    let text = match what.name {
+        "relief" => if deep > 0.0 { "water, ${deep.round().to_i64()} blocks deep" } else { made.materials[l.world.surface[c.biome[at].to_u64()].to_u64()].name.clone() }
+        "biome" => made.biomes[c.biome[at].to_u64()].name.clone()
+        "rock" => made.materials[c.bedrock[at].to_u64()].name.clone()
+        "plate" => "plate ${a.plate[a.index(x, z)]}, stress ${short(v)}"
+        "flow" => "${short((v * 2.302585).exp() - 1.0)} blocks³ a second"
+        _ => "${short(v)} ${what.unit}"
+    }
+    Reading { value: v, text: text.trim() }
+}
+
+/// Three figures or so: 1240, 86, 4.3, 0.25.
+priv fn short(v: f32) -> str {
+    let big = v.abs()
+    let unit: f32 = if big >= 100.0 { 1.0 } else if big >= 10.0 { 10.0 } else { 100.0 }
+    let n = (big * unit).round().to_i64()
+    let whole = n / unit.to_i64()
+    let rest = n % unit.to_i64()
+    let sign = if v < 0.0 && n > 0 { "-" } else { "" }
+    if rest == 0 { return "$sign$whole" }
+    if unit == 100.0 && rest % 10 != 0 { return "$sign$whole.${if rest < 10 { "0" } else { "" }}$rest" }
+    "$sign$whole.${if unit == 100.0 { rest / 10 } else { rest }}"
+}

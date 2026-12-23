@@ -1,0 +1,34 @@
+namespace vein.setup
+
+/// What an owner has chosen for a new world: a preset, a seed, and the settings changed since.
+pub struct Choice { pub preset: Preset, pub seed: u64, pub changed: Map<str, f32> }
+
+/// Every setting that differs from the defaults.
+pub fn Choice.settings(c: Choice) -> Map<str, f32> { vein.engine.merge(c.preset.settings.clone(), c.changed) }
+
+/// A profile with these settings, which reads back as the same preset. The seed is not part of it.
+pub fn Choice.profile(c: Choice, help: str) -> str {
+    let settings = c.settings()
+    let tables: Vec<str> = []
+    for key in settings.keys_view() {
+        let table = table_of(key).to_owned()
+        if !tables.contains(table) { tables.push(table) }
+    }
+    let out = "# ${help.replace("\n", " ")}\n"
+    for t in tables {
+        out.push("\n[$t]\n")
+        settings.for_each { key, v => if table_of(key) == t { out.push("${key[t.len() + 1..]} = $v\n") } }
+    }
+    out
+}
+
+/// The part of a setting's name before the dot, which names its group.
+priv fn table_of(key: str) -> view str {
+    let cut = key.find(".") catch { NotFound => return key[..0] }
+    key[..cut]
+}
+
+/// A number is that seed, and any other text always gives the same one.
+pub fn seed_of(text: str) -> u64 {
+    std.num.parse_u64(text.trim()) catch { _ => vein.Stream.named(0, text.trim()).at2(0, 0) }
+}

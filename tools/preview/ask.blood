@@ -5,6 +5,9 @@ pub enum Ask {
     Map { layer: str, squares: Vec<Square> }
     Land { squares: Vec<Square> }
     Facts { x: i64, z: i64 }
+    Value { layer: str, x: i64, z: i64, step: i64 }
+    Side { line: vein.setup.Line, wide: u64, high: u64 }
+    Spawn
 }
 
 /// What a page asks, of which world, and which turn of it the page knows.
@@ -22,15 +25,19 @@ pub fn Ask.run(a: Ask, l: vein.Land, turn: u64, mut missing: Vec<Plot>) -> Optio
         }
         .Land { squares } =>
             gather(std.tasks.par_map_dynamic(squares, 1) { s => try land_tile(l, s) }, l.world.cell, squares, turn, mut missing)
-        .Facts { x, z } => {
-            let made = try facts(l, x, z)
-            match made {
-                .Ok(text) => .Some(std.bytes.of_str(text))
-                .Err(e) => {
-                    missing.push(Plot { turn, far: false, at: e.at })
-                    .None
-                }
-            }
+        .Facts { x, z } => single(try facts(l, x, z), false, turn, mut missing)
+        .Value { layer, x, z, step } => single(try value(l, layer, x, z, step), step > l.world.cell, turn, mut missing)
+        .Side { line, wide, high } => single(try side(l, line, wide, high), line.step(wide) > l.world.cell, turn, mut missing)
+        .Spawn => single(try spawn(l), true, turn, mut missing)
+    }
+}
+
+priv fn single(move made: Result<Vec<u8>, vein.Unloaded>, far: bool, turn: u64, mut missing: Vec<Plot>) -> Option<Vec<u8>> {
+    match move made {
+        .Ok(bytes) => .Some(move bytes)
+        .Err(e) => {
+            missing.push(Plot { turn, far, at: e.at })
+            .None
         }
     }
 }
