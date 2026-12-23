@@ -8,6 +8,7 @@ const FAR: f32 = 1000000.0
 priv struct Nearest { roof: [f32; 1600], gap: [f32; 1600], level: [f32; 1600], half: [f32; 1600], depth: [f32; 1600], any: bool }
 
 /// Cuts beds, gullies and gorges into the ground of a column and fills the beds. `uneven` breaks up the banks.
+/// Rock that towers over the land stays whole, but for a gap where water runs through it.
 priv fn carve_rivers(a: vein.Atlas, least: f32, uneven: vein.Noise, mut c: vein.Column) {
     let blank = [0.0f32; 1600]
     let near = Nearest { roof: [FAR; 1600], gap: [FAR; 1600], level: blank, half: blank, depth: blank, any: false }
@@ -15,11 +16,15 @@ priv fn carve_rivers(a: vein.Atlas, least: f32, uneven: vein.Noise, mut c: vein.
     if !near.any { return }
     let bumps = [0.0f32; 1600]
     uneven.fill2(mut bumps, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    let plain = blank
+    a.refine(a.height, mut plain, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
     for i in 0..AREA {
         let gap = near.gap[i]
-        let free = near.roof[i] + (gap.min(12.0) * 0.15).max(0.0) * bumps[i]
+        let was = c.height[i]
+        let cut = was.min(near.roof[i] + (gap.min(12.0) * 0.15).max(0.0) * bumps[i])
+        let free = cut + (was - cut) * ease(14.0, 34.0, was - plain[i]) * ease(2.0, 14.0, gap)
         if gap >= FAR {
-            c.height[i] = c.height[i].min(free)
+            c.height[i] = free
             continue
         }
         let level = near.level[i]
@@ -30,10 +35,16 @@ priv fn carve_rivers(a: vein.Atlas, least: f32, uneven: vein.Noise, mut c: vein.
             c.water[i] = level
         } else {
             let bank = level + 0.6 - (gap - 3.0).max(0.0) * 0.4
-            c.height[i] = c.height[i].min(free).max(bank)
+            c.height[i] = free.max(bank)
             if c.water[i] > c.height[i] && c.water[i] > level + 1.0 { c.water[i] = vein.DRY }
         }
     }
+}
+
+@inline
+priv fn ease(low: f32, high: f32, v: f32) -> f32 {
+    let t = ((v - low) / (high - low)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
 }
 
 priv fn find_nearest(a: vein.Atlas, least: f32, c: vein.Column, mut near: Nearest) {

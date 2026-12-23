@@ -13,6 +13,7 @@ priv fn plain_with_stream() -> vein.Atlas {
         pieces.push(piece(Point { x, z: 16.0 }, Point { x: x + 32.0, z: 16.0 }, level, level - 1.0, 10.0, 3.0, 1.0))
     }
     keep_sorted(mut a, pieces)
+    for h in mut a.height { h = 70.0 }
     a
 }
 
@@ -20,6 +21,17 @@ priv fn column_on(a: vein.Atlas) -> vein.Column {
     let c = vein.Column.new(0, 0, 1)
     for i in 0..c.height.len() { c.height[i] = 70.0 }
     c
+}
+
+test "a dry gully leaves a tower whole" {
+    let a = plain_with_stream()
+    for r in mut a.rivers { r.discharge = 0.0 }
+    let c = column_on(a)
+    let tower = c.at(16, 16)
+    c.height[tower] = 130.0
+    carve_unaided(a, mut c)
+    assert c.height[tower] == 130.0
+    assert c.height[c.at(20, 16)] < 65.0
 }
 
 @budget(max_heap_allocs: 0)
