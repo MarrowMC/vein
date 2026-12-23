@@ -160,7 +160,7 @@ test "the sheets handed over keep the land whole while the eye moves" {
 test "distant land stays under its memory limit" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let more: Map<str, f32> = Map.new()
-        more.insert("horizon.memory", 68.0)
+        more.insert("horizon.memory", 76.0)
         let w = small(more)?
         let colors = vein.look.colors(w.catalog)
         let h = Horizon.open(move w, move colors)?
@@ -182,8 +182,8 @@ test "distant land stays under its memory limit" {
             std.tasks.Task.join_ok(move job)
         }
         let t = tally(link)
-        assert t.made > 68 << 20
-        assert t.peak <= 68 << 20
+        assert t.made > 76 << 20
+        assert t.peak <= 76 << 20
         let _ = Mutex.into_inner(move link)
     }
 }
