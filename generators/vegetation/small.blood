@@ -1,0 +1,106 @@
+namespace vein.vegetation
+
+/// A plant one block wide, one look for each stack of materials from the ground up.
+priv fn stalks(mut c: vein.Catalog, stacks: [[u16]]) -> Vec<vein.Look> {
+    let out: Vec<vein.Look> = []
+    for stack in stacks {
+        let parts: Vec<vein.Part> = []
+        for i in 0..stack.len() { parts.push(vein.Part { x: 0, y: i.to_i16(), z: 0, material: stack[i] }) }
+        out.push(vein.Look { shape: c.shape(move parts, false) })
+    }
+    out
+}
+
+priv fn single(mut c: vein.Catalog, name: str, color: u32) -> Vec<vein.Look> {
+    let m = c.material(name, .Plant, color)
+    stalks(mut c, [[m]])
+}
+
+priv fn double(mut c: vein.Catalog, name: str, color: u32) -> Vec<vein.Look> {
+    let low = c.material(name, .Plant, color)
+    let high = c.material("${name}_top", .Plant, color)
+    stalks(mut c, [[low, high]])
+}
+
+/// Stacks of one material with another on top, from `least` to `most` blocks tall.
+priv fn column_of(mut c: vein.Catalog, body: u16, tip: u16, least: u64, most: u64) -> Vec<vein.Look> {
+    let out: Vec<vein.Look> = []
+    for tall in least..=most {
+        let parts: Vec<vein.Part> = []
+        for i in 0..tall { parts.push(vein.Part { x: 0, y: i.to_i16(), z: 0, material: if i + 1 == tall { tip } else { body } }) }
+        out.push(vein.Look { shape: c.shape(move parts, false) })
+    }
+    out
+}
+
+priv fn declare_small(mut c: vein.Catalog) {
+    let mild = vein.Span { lo: -4.0, hi: 26.0 }
+    let gentle = vein.Span { lo: 0.0, hi: 0.7 }
+
+    let grass = single(mut c, "short_grass", 0x6f9a45)
+    c.plants.push(vein.Plant { name: "short_grass", looks: grass.clone(), biomes: ["grassland", "tundra"], ground: ["grass"], rain: vein.Span { lo: 350.0, hi: 100000.0 }, cover: 240.0 })
+    c.plants.push(vein.Plant { name: "wood_grass", looks: grass.clone(), biomes: ["forest"], ground: ["grass"], cover: 120.0 })
+    c.plants.push(vein.Plant { name: "savanna_grass", looks: grass.clone(), biomes: ["savanna"], ground: ["grass"], cover: 420.0 })
+    c.plants.push(vein.Plant { name: "jungle_grass", looks: move grass, biomes: ["jungle"], ground: ["grass", "moss"], cover: 320.0 })
+    let tall = double(mut c, "tall_grass", 0x6a9441)
+    c.plants.push(vein.Plant { name: "meadow", looks: tall.clone(), biomes: ["grassland", "savanna"], ground: ["grass"], cover: 170.0, grove: 0.6 })
+    c.plants.push(vein.Plant { name: "tall_grass", looks: move tall, biomes: ["jungle", "forest"], ground: ["grass"], cover: 40.0 })
+
+    let fern = single(mut c, "fern", 0x5b8a3f)
+    c.plants.push(vein.Plant { name: "fern", looks: move fern, biomes: ["forest", "jungle"], ground: ["grass", "podzol", "moss"], cover: 170.0, grove: 0.3 })
+    let bracken = double(mut c, "large_fern", 0x558239)
+    c.plants.push(vein.Plant { name: "large_fern", looks: move bracken, biomes: ["forest", "jungle"], ground: ["grass", "podzol", "moss"], cover: 70.0, grove: 0.4 })
+
+    flower(mut c, "poppy", 0xc8322b, "grassland", mild, 90.0)
+    flower(mut c, "dandelion", 0xf0cf3a, "grassland", mild, 110.0)
+    flower(mut c, "cornflower", 0x4a6fd8, "grassland", mild, 110.0)
+    flower(mut c, "oxeye_daisy", 0xe9ecd9, "grassland", mild, 130.0)
+    flower(mut c, "azure_bluet", 0xdfe7ea, "grassland", mild, 110.0)
+    flower(mut c, "allium", 0xb06fe0, "grassland", mild, 130.0)
+    flower(mut c, "pink_tulip", 0xe5a7d5, "grassland", mild, 120.0)
+    flower(mut c, "orange_tulip", 0xe58a2f, "grassland", mild, 100.0)
+    flower(mut c, "lily_of_the_valley", 0xeef4ee, "forest", mild, 110.0)
+    flower(mut c, "blue_orchid", 0x2fa4e8, "jungle", vein.Span { lo: 20.0, hi: 60.0 }, 70.0)
+    flower(mut c, "red_mushroom", 0xc8281e, "forest", mild, 14.0)
+    flower(mut c, "brown_mushroom", 0x9a7456, "forest", mild, 18.0)
+    let lilac = double(mut c, "lilac", 0xb88fc0)
+    c.plants.push(vein.Plant { name: "lilac", looks: move lilac, biomes: ["grassland", "forest"], ground: ["grass"], cover: 60.0, grove: 0.85 })
+    let peony = double(mut c, "peony", 0xdba6cd)
+    c.plants.push(vein.Plant { name: "peony", looks: move peony, biomes: ["grassland", "forest"], ground: ["grass"], cover: 60.0, grove: 0.85 })
+    let sunflower = double(mut c, "sunflower", 0xf2c42c)
+    c.plants.push(vein.Plant { name: "sunflower", looks: move sunflower, biomes: ["grassland"], ground: ["grass"], cover: 150.0, grove: 0.92 })
+
+    let berry = single(mut c, "sweet_berry_bush", 0x3f6a3a)
+    c.plants.push(vein.Plant { name: "sweet_berry_bush", looks: move berry, biomes: ["forest", "tundra"], ground: ["grass", "podzol"], temperature: vein.Span { lo: -4.0, hi: 9.0 }, cover: 30.0, grove: 0.7 })
+    let carpet = single(mut c, "moss_carpet", 0x596e2d)
+    c.plants.push(vein.Plant { name: "moss_carpet", looks: move carpet, biomes: ["forest", "jungle"], ground: ["moss"], cover: 200.0 })
+    let litter = single(mut c, "leaf_litter", 0x8a5f33)
+    c.plants.push(vein.Plant { name: "leaf_litter", looks: move litter, biomes: ["forest"], ground: ["grass", "podzol", "coarse_dirt"], temperature: mild, cover: 200.0, grove: 0.5 })
+
+    let dead = single(mut c, "dead_bush", 0x8a6a33)
+    c.plants.push(vein.Plant { name: "dead_bush", looks: move dead, biomes: ["desert", "savanna"], ground: ["sand", "coarse_dirt"], slope: gentle, cover: 14.0 })
+    let short_dry = single(mut c, "short_dry_grass", 0xb39a5a)
+    c.plants.push(vein.Plant { name: "short_dry_grass", looks: move short_dry, biomes: ["desert", "savanna"], ground: ["sand", "coarse_dirt"], cover: 60.0, grove: 0.4 })
+    let tall_dry = single(mut c, "tall_dry_grass", 0xa88f52)
+    c.plants.push(vein.Plant { name: "tall_dry_grass", looks: move tall_dry, biomes: ["desert"], ground: ["sand"], cover: 40.0, grove: 0.6 })
+    let cactus = c.material("cactus", .Plant, 0x55812f)
+    let cacti = column_of(mut c, cactus, cactus, 1, 4)
+    c.plants.push(vein.Plant { name: "cactus", looks: move cacti, biomes: ["desert"], ground: ["sand"], slope: vein.Span { lo: 0.0, hi: 0.15 }, over_water: vein.Span { lo: 3.0, hi: 100000.0 }, cover: 5.0, grove: 0.3 })
+
+    let bed = ["sand", "gravel", "clay", "mud", "dirt", "grass"]
+    let seagrass = single(mut c, "seagrass", 0x3f7a34)
+    c.plants.push(vein.Plant { name: "seagrass", looks: move seagrass, ground: bed.to_vec(), over_water: vein.Span { lo: -30.0, hi: -1.6 }, temperature: vein.Span { lo: 1.0, hi: 60.0 }, cover: 180.0, grove: 0.2 })
+    let tall_seagrass = double(mut c, "tall_seagrass", 0x3a7030)
+    c.plants.push(vein.Plant { name: "tall_seagrass", looks: move tall_seagrass, ground: bed.to_vec(), over_water: vein.Span { lo: -30.0, hi: -3.0 }, temperature: vein.Span { lo: 1.0, hi: 60.0 }, cover: 90.0, grove: 0.3 })
+    let kelp = c.material("kelp_plant", .Plant, 0x4a6e26)
+    let tip = c.material("kelp", .Plant, 0x5a7e2e)
+    let short_kelp = column_of(mut c, kelp, tip, 3, 7)
+    c.plants.push(vein.Plant { name: "kelp", looks: move short_kelp, ground: bed.to_vec(), over_water: vein.Span { lo: -45.0, hi: -9.0 }, temperature: vein.Span { lo: -4.0, hi: 20.0 }, cover: 90.0, grove: 0.6 })
+    let long_kelp = column_of(mut c, kelp, tip, 10, 22)
+    c.plants.push(vein.Plant { name: "kelp_forest", looks: move long_kelp, ground: bed.to_vec(), over_water: vein.Span { lo: -60.0, hi: -24.0 }, temperature: vein.Span { lo: -4.0, hi: 20.0 }, cover: 130.0, grove: 0.75 })
+}
+
+priv fn flower(mut c: vein.Catalog, name: str, color: u32, biome: str, temperature: vein.Span, cover: f32) {
+    let looks = single(mut c, name, color)
+    c.plants.push(vein.Plant { name: name.clone(), looks: move looks, biomes: [biome.clone()], ground: ["grass", "moss", "podzol"], temperature, cover, grove: 0.8 })
+}

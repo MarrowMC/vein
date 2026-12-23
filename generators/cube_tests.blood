@@ -39,6 +39,7 @@ test "blocks follow density, ground and water one by one" {
         for i in 0..vein.COLUMN_AREA {
             c.height[i] = (i % 23).to_f32() - 9.0
             c.water[i] = if i % 5 == 0 { vein.DRY } else { 6.5 }
+            c.small[i] = 0
         }
         let out = vein.Cube.new(0, 0, 0, 1)
         for cy in -1..=0i64 {

@@ -1,0 +1,257 @@
+namespace vein.vegetation
+
+/// How long the limbs are from the lowest to the highest.
+@derive(Copy, Eq) pub enum Crown { Dome, Umbrella, Column }
+
+/// Wood that is seen from its end, wood with bark all round, and leaves.
+@derive(Copy) pub struct Stuff { log: u16, bark: u16, leaf: u16 }
+
+/// A tree with limbs. Lengths are in blocks. `bare` is the part of the trunk without limbs, `lean` how far the top
+/// stands from the foot, `puff` the clouds of leaves at the end of every twig: 0 leaves it dead.
+@derive(Copy) pub struct Broad {
+    tall: vein.Span
+    girth: vein.Span
+    lean: f32 = 0.08
+    bare: f32 = 0.4
+    limbs: vein.Span
+    reach: vein.Span
+    crown: Crown = .Dome
+    rise: f32 = 0.5
+    curl: f32 = 0.3
+    forks: u32 = 0
+    puff: vein.Span
+    flat: f32 = 0.75
+    ragged: f32 = 0.35
+    drape: f32 = 0.0
+    roots: f32 = 0.0
+}
+
+/// A tree in tiers. `reach` is how wide its skirt is, `tier` the blocks from one ring of boughs to the next.
+@derive(Copy) pub struct Conifer {
+    tall: vein.Span
+    girth: vein.Span
+    bare: f32 = 0.12
+    reach: vein.Span
+    tier: f32 = 3.0
+    droop: f32 = 0.3
+    ragged: f32 = 0.35
+    roots: f32 = 0.0
+}
+
+/// A trunk already drawn, to hang limbs on.
+@derive(Copy) pub struct Trunk { foot: f32, lean_x: f32, lean_z: f32, bend: f32, tall: f32, girth: f32 }
+
+/// Its middle at a height.
+pub fn Trunk.at(t: Trunk, y: f32) -> Point {
+    let u = (y / t.tall).max(0.0)
+    let sway = (u * 5.0 + t.bend).sin() * t.tall * 0.012
+    Point { x: t.foot + t.lean_x * u * u + sway * u, y, z: t.foot + t.lean_z * u * u - sway * u }
+}
+
+/// Its girth at a height, with a flare at the foot.
+pub fn Trunk.radius(t: Trunk, y: f32) -> f32 {
+    let u = (y / t.tall).max(0.0).min(1.0)
+    let flare = if t.girth >= 1.2 { t.girth * 0.7 * (0.0 - y.max(0.0) / t.girth / 1.3).exp() } else { 0.0 }
+    t.girth * (1.0 - 0.75 * u) + flare
+}
+
+/// Draws a trunk and gives its line.
+pub fn Canvas.trunk(mut c: Canvas, mut dice: Dice, tall: f32, girth: f32, lean: f32, s: Stuff) -> Trunk {
+    let way = dice.next() * 6.283
+    let far = lean * tall * dice.next()
+    let t = Trunk {
+        // An even number of blocks across has its middle between two of them.
+        foot: if girth >= 0.75 && girth < 1.3 { 0.5 } else { 0.0 }
+        lean_x: way.cos() * far
+        lean_z: way.sin() * far
+        bend: dice.next() * 6.283
+        tall
+        girth
+    }
+    for y in -4..=tall.floor().to_i64() {
+        let r = t.radius(y.to_f32())
+        let p = t.at(y.to_f32())
+        if r < 0.75 {
+            c.solid(p.x.round().to_i64(), y, p.z.round().to_i64(), if girth < 0.75 { s.log } else { s.bark })
+        } else {
+            for z in (p.z - r).ceil().to_i64()..=(p.z + r).floor().to_i64() {
+                for x in (p.x - r).ceil().to_i64()..=(p.x + r).floor().to_i64() {
+                    let dx = x.to_f32() - p.x
+                    let dz = z.to_f32() - p.z
+                    if dx * dx + dz * dz <= r * r { c.solid(x, y, z, s.bark) }
+                }
+            }
+        }
+    }
+    t
+}
+
+/// Roots that run out from the foot into the ground.
+pub fn Canvas.roots(mut c: Canvas, mut dice: Dice, t: Trunk, much: f32, s: Stuff) {
+    if much <= 0.0 { return }
+    let turn = dice.next() * 6.283
+    let count: u64 = 4 + (dice.next() * 3.0).to_u64()
+    for i in 0..count {
+        let a = turn + (i.to_f32() + dice.next() * 0.5) * 6.283 / count.to_f32()
+        let from = Point { x: t.foot + a.cos() * t.girth * 0.7, y: t.girth * (0.8 + much), z: t.foot + a.sin() * t.girth * 0.7 }
+        c.limb(from, Point { x: a.cos(), y: -0.55, z: a.sin() }, t.girth * (1.6 + 1.6 * much) + 2.0, t.girth * 0.45, 0.5, -0.5, s.bark)
+    }
+}
+
+/// Draws one tree.
+pub fn Broad.draw(b: Broad, mut c: Canvas, mut dice: Dice, s: Stuff) {
+    let tall = dice.within(b.tall)
+    let girth = dice.within(b.girth)
+    let t = c.trunk(mut dice, tall, girth, b.lean, s)
+    c.roots(mut dice, t, b.roots, s)
+    let count = dice.within(b.limbs).round()
+    let reach = dice.within(b.reach)
+    let turn = dice.next() * 6.283
+    for i in 0..count.to_u64() {
+        let u = (i.to_f32() + dice.next()) / count
+        let y = tall * (b.bare + (1.0 - b.bare) * if b.crown is .Umbrella { 0.55 + 0.45 * u } else { u * 0.94 })
+        let long = reach * match b.crown {
+            .Dome => 0.45 + 0.55 * (0.5 + u * 2.6).sin().max(0.0)
+            .Umbrella => 0.75 + 0.25 * dice.next()
+            .Column => 0.8 + 0.2 * dice.next()
+        }
+        let a = turn + i.to_f32() * 2.399 + dice.next() * 0.7
+        let dir = Point { x: a.cos(), y: b.rise + (if b.crown is .Dome { u * 0.7 } else { 0.0 }), z: a.sin() }
+        b.branch(mut c, mut dice, t.at(y), dir.unit(), long, (t.radius(y) * 0.6).min(1.6), b.forks, s)
+    }
+    let top = t.at(tall)
+    if b.puff.hi > 0.0 { b.leaves(mut c, mut dice, top, s) }
+}
+
+priv fn Broad.branch(b: Broad, mut c: Canvas, mut dice: Dice, from: Point, dir: Point, long: f32, thick: f32, forks: u32, s: Stuff) {
+    let end = c.limb(from, dir, long, thick, thick * 0.55, b.curl, s.bark)
+    if forks > 0 && long > 3.0 {
+        for i in 0..2 {
+            let a = (if i == 0 { 0.7 } else { -0.7 }) * (0.7 + 0.6 * dice.next())
+            let way = Point {
+                x: dir.x * a.cos() - dir.z * a.sin()
+                y: dir.y * 0.6 + b.rise * (dice.next() - 0.2)
+                z: dir.x * a.sin() + dir.z * a.cos()
+            }
+            let start = from.toward(Point { x: end.x - from.x, y: end.y - from.y, z: end.z - from.z }, 0.55 + 0.4 * i.to_f32())
+            let part = long * (0.5 + 0.2 * dice.next())
+            b.branch(mut c, mut dice, start, way.unit(), part, thick * 0.6, forks - 1, s)
+        }
+    }
+    if b.puff.hi > 0.0 { b.leaves(mut c, mut dice, end, s) }
+}
+
+/// A cloud of leaves with twigs inside it, so that none is far from wood.
+priv fn Broad.leaves(b: Broad, mut c: Canvas, mut dice: Dice, at: Point, s: Stuff) {
+    let r = dice.within(b.puff)
+    if r > 3.2 {
+        let turn = dice.next() * 6.283
+        for i in 0..5 {
+            let a = turn + i.to_f32() * 1.257
+            c.limb(at, Point { x: a.cos(), y: 0.15, z: a.sin() }, r * 0.55, 0.5, 0.5, 0.0, s.bark)
+        }
+    }
+    c.puff(mut dice, at, r, b.flat, b.ragged, b.drape, s.leaf)
+}
+
+/// Draws one tree.
+pub fn Conifer.draw(n: Conifer, mut c: Canvas, mut dice: Dice, s: Stuff) {
+    let tall = dice.within(n.tall)
+    let girth = dice.within(n.girth)
+    let t = c.trunk(mut dice, tall, girth, 0.02, s)
+    c.roots(mut dice, t, n.roots, s)
+    let reach = dice.within(n.reach)
+    let low = n.bare * tall
+    let from = tall + 1.0
+    // Tiers grow farther apart down the tree.
+    let y = from
+    let gap = n.tier * 0.7
+    c.leaf(t.at(tall).x.round().to_i64(), tall.floor().to_i64() + 1, t.at(tall).z.round().to_i64(), s.leaf)
+    c.leaf(t.at(tall).x.round().to_i64(), tall.floor().to_i64() + 2, t.at(tall).z.round().to_i64(), s.leaf)
+    while y > low {
+        let u = (from - y) / (from - low)
+        let r = (0.9 + reach * u.pow(0.8) * (0.85 + 0.3 * dice.next())) * if u > 0.93 { 0.7 } else { 1.0 }
+        n.tier_of(mut c, mut dice, t.at(y), r, gap, s)
+        y -= gap
+        gap = n.tier * (0.7 + 0.4 * u)
+    }
+}
+
+/// One ring of boughs: a drooping disc, wide at its rim and closing toward the trunk above.
+priv fn Conifer.tier_of(n: Conifer, mut c: Canvas, mut dice: Dice, p: Point, r: f32, gap: f32, s: Stuff) {
+    let boughs = 5.0 + (r * 0.9).floor()
+    let turn = dice.next() * 6.283
+    if r > 3.0 {
+        for i in 0..boughs.to_u64() {
+            let a = turn + i.to_f32() * 6.283 / boughs
+            c.limb(p, Point { x: a.cos(), y: 0.0 - n.droop * 0.5, z: a.sin() }, r * 0.65, 0.5, 0.5, 0.0 - n.droop * 0.5, s.bark)
+        }
+    }
+    let wide = r.ceil().to_i64()
+    let layers = std.num.max((gap + 0.5).floor().to_i64(), 1)
+    for k in 0..layers {
+        let part = r * (1.0 - 0.75 * k.to_f32() / layers.to_f32())
+        for dz in 0 - wide..=wide {
+            for dx in 0 - wide..=wide {
+                let far = (dx * dx + dz * dz).to_f32().sqrt()
+                // Boughs reach out like the points of a star.
+                let star = 0.5 + 0.5 * ((dz.to_f32().atan2(dx.to_f32()) - turn) * boughs).cos()
+                let rim = part * (1.0 - n.ragged * (0.75 * (1.0 - star) + 0.4 * dice.next()))
+                if far <= rim.max(0.5) {
+                    let y = p.y + k.to_f32() - far * n.droop
+                    c.leaf(p.x.round().to_i64() + dx, y.round().to_i64(), p.z.round().to_i64() + dz, s.leaf)
+                }
+            }
+        }
+    }
+}
+
+/// A leaning trunk with long drooping leaves at its top.
+priv fn draw_palm(mut c: Canvas, mut dice: Dice, s: Stuff) {
+    let tall = 7.0 + dice.next() * 7.0
+    let t = c.trunk(mut dice, tall, 0.5, 0.55, s)
+    let top = t.at(tall)
+    let turn = dice.next() * 6.283
+    for i in 0..9 {
+        let a = turn + i.to_f32() * 0.698
+        let d = Point { x: a.cos(), y: 0.55, z: a.sin() }.unit()
+        let p = top
+        for _ in 0..13 {
+            c.leaf(p.x.round().to_i64(), p.y.round().to_i64(), p.z.round().to_i64(), s.leaf)
+            c.leaf(p.x.round().to_i64(), p.y.floor().to_i64(), p.z.floor().to_i64(), s.leaf)
+            d = Point { x: d.x, y: d.y - 0.17, z: d.z }.unit()
+            p = p.toward(d, 0.5)
+        }
+    }
+    c.leaf(top.x.round().to_i64(), tall.floor().to_i64() + 1, top.z.round().to_i64(), s.leaf)
+}
+
+priv fn draw_bush(mut c: Canvas, mut dice: Dice, s: Stuff) {
+    c.solid(0, 0, 0, s.log)
+    let r = 1.3 + dice.next() * 1.1
+    c.puff(mut dice, Point { x: 0.0, y: 0.4, z: 0.0 }, r, 0.75, 0.4, 0.0, s.leaf)
+    if dice.next() < 0.5 {
+        let beside = Point { x: 1.0, y: 0.0, z: dice.next() * 2.0 - 1.0 }
+        c.puff(mut dice, beside, r * 0.8, 0.7, 0.4, 0.0, s.leaf)
+    }
+}
+
+priv fn draw_fallen(mut c: Canvas, mut dice: Dice, s: Stuff) {
+    let long: i64 = 3 + (dice.next() * 5.0).to_i64()
+    for x in 0..long { c.solid(x - long / 2, 0, 0, s.bark) }
+    if dice.next() < 0.5 { c.solid(0 - long / 2 - 2, 0, 0, s.log) }
+}
+
+/// A rounded rock, sunk into the ground.
+priv fn draw_boulder(mut c: Canvas, mut dice: Dice, stones: [u16]) {
+    let r = 1.0 + dice.next() * dice.next() * 3.2
+    let wide = 1.0 + dice.next() * 0.6
+    for y in 0 - r.ceil().to_i64()..=r.ceil().to_i64() {
+        for z in -7..=7i64 {
+            for x in -7..=7i64 {
+                let d = (x * x).to_f32() / (r * r * wide * wide) + (y * y + z * z).to_f32() / (r * r)
+                if d < 1.0 - 0.2 * dice.next() { c.solid(x, y, z, stones[(dice.next() * stones.len().to_f32()).to_u64()]) }
+            }
+        }
+    }
+}

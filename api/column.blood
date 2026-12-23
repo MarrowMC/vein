@@ -26,11 +26,15 @@ pub struct Column {
     /// The material on top and the one under it. `ROCK` where the bare stone of the place shows.
     pub top: Vec<u16>
     pub under: Vec<u16>
+    /// The shape of the small plant on each point, plus 1. 0 is none.
+    pub small: Vec<u16>
     /// Things that stand here or start here. Each cube gets those that reach into it, from this column or one beside it.
     pub features: Vec<Feature>
     /// How far solid ground may rise above, or open space reach below, `height` because of overhangs. Set by `column`.
     pub above: f32
     pub below: f32
+    /// How far the small plants rise above the ground.
+    pub grown: f32
     pub extra: Layers
 }
 
@@ -77,9 +81,11 @@ pub fn Column.new(cx: i64, cz: i64, step: i64) -> Column {
         biome: std.Vec.filled<u16>(COLUMN_AREA, 0)
         top: std.Vec.filled<u16>(COLUMN_AREA, ROCK)
         under: std.Vec.filled<u16>(COLUMN_AREA, ROCK)
+        small: std.Vec.filled<u16>(COLUMN_AREA, 0)
         features: []
         above: 0.0
         below: 0.0
+        grown: 0.0
         extra: Layers.new()
     }
 }
@@ -87,3 +93,7 @@ pub fn Column.new(cx: i64, cz: i64, step: i64) -> Column {
 /// Grid index of the block at (`x`, `z`) inside the square, both 0 to 31.
 @inline
 pub fn Column.at(_: Column, x: u64, z: u64) -> u64 { (z + COLUMN_PAD) * COLUMN_SIDE + x + COLUMN_PAD }
+
+/// The first open block above the ground at a grid point.
+@inline
+pub fn Column.stand(c: Column, at: u64) -> i64 { (c.height[at] - 0.5).ceil().to_i64() }

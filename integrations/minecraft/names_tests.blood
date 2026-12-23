@@ -11,6 +11,14 @@ test "a material nobody named becomes a block of its kind" {
     assert(made_of("air", .Air) == "minecraft:air")
 }
 
+test "plants become the blocks they are named after" {
+    assert(made_of("oak_log", .Wood) == "minecraft:oak_log[axis=y]")
+    assert(made_of("cherry_leaves", .Leaf) == "minecraft:cherry_leaves[distance=1,persistent=false,waterlogged=false]")
+    assert(made_of("poppy", .Plant) == "minecraft:poppy")
+    assert(made_of("tall_grass", .Plant) == "minecraft:tall_grass[half=lower]")
+    assert(made_of("tall_grass_top", .Plant) == "minecraft:tall_grass[half=upper]")
+}
+
 test "a mod names its own block" {
     assert(made_of("mymod:marble", .Rock) == "mymod:marble")
 }

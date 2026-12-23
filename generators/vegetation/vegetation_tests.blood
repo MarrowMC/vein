@@ -1,0 +1,82 @@
+namespace vein.vegetation
+
+priv fn garden(seed: u64) -> vein.Catalog {
+    let c = vein.Catalog.new(seed)
+    provide { Stage } { vein.Vegetation.declare(mut c) }
+    c
+}
+
+test "every leaf hangs close enough to wood to live" {
+    let c = garden(5)
+    for s in c.shapes {
+        let known: Set<u64> = Set.new()
+        let edge: Vec<vein.Part> = []
+        let leaves: u64 = 0
+        for p in s.parts {
+            let kind = c.materials[p.material.to_u64()].kind
+            if kind is .Wood { edge.push(p) }
+            if kind is .Leaf {
+                known.insert(spot(p.x.to_i64(), p.y.to_i64(), p.z.to_i64()))
+                leaves += 1
+            }
+        }
+        for _ in 0..6 {
+            let next: Vec<vein.Part> = []
+            for p in edge {
+                for d in [[1i64, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
+                    let x = p.x.to_i64() + d[0]
+                    let y = p.y.to_i64() + d[1]
+                    let z = p.z.to_i64() + d[2]
+                    if known.remove(spot(x, y, z)) {
+                        leaves -= 1
+                        next.push(vein.Part { x: x.to_i8(), y: y.to_i16(), z: z.to_i8(), material: 0 })
+                    }
+                }
+            }
+            edge = move next
+        }
+        assert leaves == 0
+    }
+}
+
+priv fn spot(x: i64, y: i64, z: i64) -> u64 { (((x + 64) * 1024 + y + 512) * 128 + z + 64).to_u64() }
+
+test "another seed grows other trees and the same seed the same" {
+    let a = garden(5)
+    let b = garden(5)
+    let other = garden(6)
+    let same: u64 = 0
+    for i in 0..a.shapes.len() {
+        assert a.shapes[i].parts.len() == b.shapes[i].parts.len()
+        for k in 0..a.shapes[i].parts.len() {
+            let p = a.shapes[i].parts[k]
+            let q = b.shapes[i].parts[k]
+            assert p.x == q.x && p.y == q.y && p.z == q.z && p.material == q.material
+        }
+        if a.shapes[i].reach > 0 && a.shapes[i].parts.len() == other.shapes[i].parts.len() { same += 1 }
+    }
+    assert same < a.shapes.len() / 10
+}
+
+test "everything a plant names exists" {
+    let c = vein.Catalog.new(5)
+    provide { vein.biomes.Stage, Stage } {
+        vein.Biomes.declare(mut c)
+        vein.Vegetation.declare(mut c)
+    }
+    assert vein.World.new("garden", 5, move c, Map.new()).missing.is_empty()
+}
+
+test "the tallest looks are as tall as asked" {
+    let c = garden(5)
+    let high: i64 = 0
+    let parts: u64 = 0
+    for s in c.shapes {
+        high = std.num.max(high, s.high)
+        parts += s.parts.len()
+        assert s.reach <= vein.SHAPE_REACH
+    }
+    dbg(c.shapes.len())
+    dbg(parts)
+    assert high > 80 && high < 120
+}

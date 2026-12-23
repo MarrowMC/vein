@@ -6,7 +6,7 @@ priv fn tiny() -> World {
     let s: Map<str, f32> = Map.new()
     s.insert("world.realm", 3000.0)
     s.insert("world.cell", 1.0)
-    World.new("tiny", 5, Catalog.new(), s)
+    World.new("tiny", 5, Catalog.new(5), s)
 }
 
 test "settings change knobs and stay in range" {
@@ -70,13 +70,13 @@ test "land answers for realms it holds and refuses others" {
 test "a cell size is rounded to a power of two" {
     let s: Map<str, f32> = Map.new()
     s.insert("world.cell", 100.0)
-    assert World.new("odd", 5, Catalog.new(), s).cell == 64
+    assert World.new("odd", 5, Catalog.new(5), s).cell == 64
 }
 
 test "a grid of owners matches single positions near borders and far from them" {
     let s: Map<str, f32> = Map.new()
     s.insert("world.realm", 8192.0)
-    let w = World.new("owners", 5, Catalog.new(), s)
+    let w = World.new("owners", 5, Catalog.new(5), s)
     let own = std.Vec.filled<Realm>(COLUMN_AREA, HOME)
     let mixed: u64 = 0
     for n in 0..400i64 {
@@ -109,7 +109,7 @@ test "a fine grid is the same in one piece and point by point, at any step" {
 }
 
 test "the last cover that fits wins and one with an unknown name is left out and listed" {
-    let c = Catalog.new()
+    let c = Catalog.new(5)
     c.material("turf", .Soil, 0)
     c.material("snow", .Loose, 0)
     let any = Span { lo: -100.0, hi: 100.0 }

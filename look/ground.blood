@@ -4,6 +4,7 @@ const STRAW: u32 = 0xa0924e
 const MEADOW: u32 = 0x66803f
 const LUSH: u32 = 0x426338
 const HEATH: u32 = 0x6d7248
+const WOODS: u32 = 0x2f4a24
 
 /// One colour for each material: the flat ones that mods gave.
 pub fn colors(c: vein.Catalog) -> Vec<u32> { [m.color for m in c.materials] }
@@ -17,6 +18,12 @@ pub fn ground(w: vein.World, colors: [u32], c: vein.Column, rim: u64) -> Vec<u32
     let color = std.Vec.filled<u32>(side * side, 0)
     let first = c.at(0, 0) - rim * vein.COLUMN_SIDE - rim
     for z in 0..side { for x in 0..side { color[z * side + x] = cover(w, colors, c, patch, first + z * vein.COLUMN_SIDE + x) } }
+    if c.extra.find("vegetation.canopy") is .Some(woods) {
+        for z in 0..side { for x in 0..side {
+            let at = first + z * vein.COLUMN_SIDE + x
+            color[z * side + x] = blend(color[z * side + x], shade(WOODS, 1.0 + patch[at] * 0.25), woods[at] * 0.85)
+        } }
+    }
     color
 }
 

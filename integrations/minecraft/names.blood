@@ -24,12 +24,21 @@ pub fn block_of(m: vein.Material) -> str {
         "lapis_ore" => "minecraft:lapis_ore"
         "diamond_ore" => "minecraft:diamond_ore"
         "emerald_ore" => "minecraft:emerald_ore"
+        "cobblestone" => "minecraft:cobblestone"
+        "mossy_cobblestone" => "minecraft:mossy_cobblestone"
+        "sweet_berry_bush" => "minecraft:sweet_berry_bush[age=3]"
+        "leaf_litter" => "minecraft:leaf_litter[facing=north,segment_amount=4]"
+        "cactus" => "minecraft:cactus[age=0]"
+        "kelp" => "minecraft:kelp[age=25]"
+        "tall_grass" | "large_fern" | "lilac" | "peony" | "sunflower" | "tall_seagrass" => "minecraft:${m.name}[half=lower]"
         _ => match m.kind {
             .Air => "minecraft:air"
             .Fluid => "minecraft:water[level=0]"
             .Loose => "minecraft:gravel"
             .Soil => "minecraft:dirt"
-            .Plant => "minecraft:oak_leaves[distance=7,persistent=true,waterlogged=false]"
+            .Wood => "minecraft:${m.name}[axis=y]"
+            .Leaf => "minecraft:${m.name}[distance=1,persistent=false,waterlogged=false]"
+            .Plant => if m.name.ends_with("_top") { "minecraft:${m.name[0..m.name.len() - 4]}[half=upper]" } else { "minecraft:${m.name}" }
             _ => "minecraft:stone"
         }
     }

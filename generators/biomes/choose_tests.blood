@@ -1,7 +1,7 @@
 namespace vein.biomes
 
 test "eight points at a time pick the biome a plain search picks" {
-    let c = vein.Catalog.new()
+    let c = vein.Catalog.new(5)
     provide { Stage } { vein.Biomes.declare(mut c) }
     let warm = std.Vec.filled<f32>(4096, 0.0)
     let wet = warm.clone()
