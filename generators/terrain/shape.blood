@@ -11,7 +11,7 @@ priv fn dry_land(p: Plan, g: Place, f: Fields, i: u64) -> Ground {
     let inland = ease(0.0, 0.25, g.land)
     let rift = ease(0.12, 0.5, -g.push) * inland
     let belt = ease(0.10, 0.42, g.push)
-    let dry = ease(0.06, 0.2, f.dry[i]) * inland * (1.0 - belt) * (1.0 - ease(0.0, 0.2, rift)) * p.canyons.min(1.0)
+    let dry = ease(DRY_FROM, 0.2, f.dry[i]) * inland * (1.0 - belt) * (1.0 - ease(0.0, 0.2, rift)) * p.canyons.min(1.0)
     let calm = (1.0 - belt) * (1.0 - dry)
 
     let shield = ease(0.0, 9000.0, 9000.0 - g.edge)

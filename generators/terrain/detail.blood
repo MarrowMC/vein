@@ -36,21 +36,26 @@ const BEDS: f32 = 62.0
 
 /// Breaks steep ground into beds of rock: a sheer face where the bed is hard, a ledge of scree where it is soft.
 priv fn band(w: vein.World, p: Plan, mut c: vein.Column, bands: [f32], steep: [f32]) {
-    let sharp = unit(2.0 - c.step.to_f32() / 16.0) * p.cliffs.min(1.0)
+    let sharp = unit(1.5 - c.step.to_f32() / 12.0) * p.cliffs.min(1.0)
     if sharp <= 0.0 { return }
     let s = w.stream("terrain.beds")
     let sway = [0.0f32; 1600]
     let tilt = vein.Noise { stream: w.stream("terrain.bed_tilt"), period: 1400.0, octaves: 6, gain: 0.42 }
     tilt.fill2(mut sway, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    let patch = [0.0f32; 1600]
+    let bare = vein.Noise { stream: w.stream("terrain.bare_rock"), period: 900.0, octaves: 4, gain: 0.55 }
+    bare.fill2(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
     for i in 0..c.height.len() {
-        let much = sharp * bands[i] * ease(0.35, 0.95, steep[i])
+        let much = sharp * ease(0.45, 0.75, bands[i] + patch[i] * 0.9) * ease(0.35, 0.95, steep[i])
         if much > 0.0 {
             let at = (c.height[i] + sway[i] * 70.0) / BEDS
             let bed = at.floor()
             let f = at - bed
-            let ledge = vein.between(s.at2(bed.to_i64(), 0), 0.3, 0.82)
+            let bits = s.at2(bed.to_i64(), 0)
+            let ledge = vein.between(bits, 0.3, 0.82)
+            let hard = vein.unit(vein.mix(bits)).sqrt()
             let rest = if f < ledge { 0.22 * f / ledge } else { 0.22 + 0.78 * ease(ledge, ledge + (1.0 - ledge) * 0.55, f) }
-            c.height[i] += (rest - f) * BEDS * much
+            c.height[i] += (rest - f) * BEDS * much * hard
         }
     }
 }

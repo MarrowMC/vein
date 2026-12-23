@@ -20,12 +20,12 @@ pub fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let all = std.Vec.filled<Ground>(n, Ground { height: 0.0, towers: 0.0, bands: 0.0 })
     std.tasks.par_for_chunks_mut(mut all, side * ROWS) { block, mut rows =>
         let f = Fields.new(side)
+        let row = std.Vec.filled<Place>(side, Place { land: 0.0, push: 0.0, uplift: 0.0, age: 0.0, vent: 0.0, edge: 0.0 })
         for r in 0..rows.len() / side {
             let k = block * ROWS + r
-            f.fill(w, p, a.x0, a.z(k), a.cell)
             for i in 0..side {
                 let at = k * side + i
-                let here = Place {
+                row[i] = Place {
                     land: a.land[at]
                     push: a.stress[at]
                     uplift: a.uplift[at]
@@ -33,8 +33,9 @@ pub fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
                     vent: vents[at]
                     edge: a.edge[at]
                 }
-                rows[r * side + i] = shape(p, here, f, i)
             }
+            f.fill(w, p, row, a.x0, a.z(k), a.cell)
+            for i in 0..side { rows[r * side + i] = shape(p, row[i], f, i) }
             raise_titans(p, titans, a, mut rows[r * side..r * side + side], k)
         }
     }
