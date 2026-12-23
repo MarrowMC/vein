@@ -137,6 +137,25 @@ test "no rock floats on cliffs or over towers" {
     for n in 0..100i64 { assert floating(rock(w, column_at(w, a, n % 10 * 4 - 50, n / 10 * 4 - 20, 1), 0)) == 0 }
 }
 
+test "tall towers are thick, not needles" {
+    let w = bare()
+    let a = slope_atlas(w)
+    a.extra.put("terrain.towers", std.Vec.filled<f32>(a.height.len(), 900.0))
+    let seen: u64 = 0
+    for n in 0..100i64 {
+        let c = column_at(w, a, n % 10 - 12, n / 10 - 5, 4)
+        let top: u64 = 0
+        for i in 0..c.height.len() { if c.height[i] > c.height[top] { top = i } }
+        let away = (c.height[top] / 80.0).to_u64()
+        let x = top % vein.COLUMN_SIDE
+        let z = top / vein.COLUMN_SIDE
+        if c.height[top] < 200.0 || x < away || z < away || x + away >= vein.COLUMN_SIDE || z + away >= vein.COLUMN_SIDE { continue }
+        seen += 1
+        for i in [top - away, top + away, top - away * vein.COLUMN_SIDE, top + away * vein.COLUMN_SIDE] { assert c.height[i] > c.height[top] * 0.4 }
+    }
+    assert seen > 5
+}
+
 test "flat ground stays flat" {
     let w = bare()
     let a = slope_atlas(w)

@@ -1,30 +1,40 @@
 namespace vein.terrain
 
-const GAP: i64 = 150
+/// Blocks between towers, and how wide they are, where the settings do not ask for taller ones.
+const GAP: f32 = 150.0
+const THIN: f32 = 15.0
+const THICK: f32 = 67.0
+
+/// How many times its radius a pillar and a karst hill may rise, so that none looks like a needle.
+const PILLAR: f32 = 7.0
+const KARST: f32 = 4.0
 
 /// Free-standing rock: pillars where `tall` is above 0, rounder karst hills where it is below. `tall` is in blocks.
-pub fn raise_towers(w: vein.World, mut c: vein.Column, tall: [f32]) {
+/// Settings that make towers taller make them wider and fewer too.
+pub fn raise_towers(w: vein.World, p: Plan, mut c: vein.Column, tall: [f32]) {
     let sharp = (2.0 - c.step.to_f32() / 32.0).max(0.0).min(1.0)
     let side = vein.COLUMN_SIDE
     let top = [0.0f32; 1600]
     if sharp > 0.0 {
+        let scale = p.pillars.max(p.karst).max(1.0)
+        let gap = (GAP * scale).to_i64()
         let s = w.stream("terrain.towers")
         let edge = [0.0f32; 1600]
-        let rough = vein.Noise { stream: w.stream("terrain.tower_shape"), period: 90.0, octaves: 4, gain: 0.55 }
+        let rough = vein.Noise { stream: w.stream("terrain.tower_shape"), period: 90.0 * scale, octaves: 4, gain: 0.55 }
         let clumps = vein.Noise { stream: w.stream("terrain.tower_clumps"), period: 800.0, octaves: 2 }
         rough.fill2(mut edge, side, c.x0, c.z0, c.step)
         let wide = side.to_i64() * c.step
-        for k in (c.z0 - GAP).div_floor(GAP)..=(c.z0 + wide + GAP).div_floor(GAP) {
-            for i in (c.x0 - GAP).div_floor(GAP)..=(c.x0 + wide + GAP).div_floor(GAP) {
+        for k in (c.z0 - gap).div_floor(gap)..=(c.z0 + wide + gap).div_floor(gap) {
+            for i in (c.x0 - gap).div_floor(gap)..=(c.x0 + wide + gap).div_floor(gap) {
                 let bits = s.at2(i, k)
                 let more = vein.mix(bits)
-                let crowd = ease(-0.35, 0.1, clumps.at2(i * GAP, k * GAP))
+                let crowd = ease(-0.35, 0.1, clumps.at2(i * gap, k * gap))
                 if vein.unit(vein.mix(bits ^ 1)) < crowd {
                     let third = vein.mix(more)
                     let size = vein.unit(third)
-                    let x = i * GAP + (vein.unit(bits) * GAP.to_f32()).to_i64()
-                    let z = k * GAP + (vein.unit(more) * GAP.to_f32()).to_i64()
-                    raise_tower(c, tall, edge, mut top, x, z, 15.0 + 52.0 * size * size, 0.3 / vein.between(vein.mix(third), 0.09, 1.0).sqrt())
+                    let x = i * gap + (vein.unit(bits) * gap.to_f32()).to_i64()
+                    let z = k * gap + (vein.unit(more) * gap.to_f32()).to_i64()
+                    raise_tower(c, tall, edge, mut top, x, z, mix(THIN, THICK, size * size) * scale, 0.3 / vein.between(vein.mix(third), 0.09, 1.0).sqrt())
                 }
             }
         }
@@ -35,6 +45,9 @@ pub fn raise_towers(w: vein.World, mut c: vein.Column, tall: [f32]) {
 /// A wall around a nearly flat top, or a dome, standing in a skirt of its own rubble.
 priv fn raise_tower(c: vein.Column, tall: [f32], edge: [f32], mut top: [f32], x: i64, z: i64, radius: f32, share: f32) {
     let side = vein.COLUMN_SIDE
+    // A tower with too few points across would come out as a spike.
+    let clear = ease(0.6, 1.6, radius / c.step.to_f32())
+    if clear <= 0.0 { return }
     let far = (radius * 2.3).to_i64()
     if x + far < c.x0 || z + far < c.z0 { return }
     let i0 = std.num.max((x - far - c.x0).div_floor(c.step), 0).to_u64()
@@ -55,7 +68,8 @@ priv fn raise_tower(c: vein.Column, tall: [f32], edge: [f32], mut top: [f32], x:
                 } else {
                     (1.0 - d * d * 0.75).max(0.0).sqrt() * ease(1.08, 0.9, d)
                 }
-                top[at] = top[at].max(t.abs() * share * shaft.max(rubble))
+                let most = radius * (if t > 0.0 { PILLAR } else { KARST }) * clear
+                top[at] = top[at].max((t.abs() * share).min(most) * shaft.max(rubble))
             }
         }
     }
