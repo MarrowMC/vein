@@ -70,6 +70,31 @@ test "a cut and the spawn agree with the land" {
     }
 }
 
+test "a world is shown with its start well inside a block of more land than the start alone would give" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let l = vein.Land.new(vein.engine.open("a", 99, Map.new())?)
+        let (step, size) = (l.world.cell * 2, 16384)
+        vein.engine.reach(mut l, -8, -8, 16, 16, step)
+        let s = spawn(l)?
+        let p = prospect(l, s, size)?
+        let patch = step * PATCH
+        assert (p.x - s.x).abs() <= slack(size) + patch && (p.z - s.z).abs() <= slack(size) + patch
+        assert (p.peak.x - p.x).abs() <= size / 2 && (p.peak.z - p.z).abs() <= size / 2 && p.peak.y >= s.y
+        assert above(l, p.x, p.z, size)? > above(l, s.x.div_floor(patch) * patch, s.z.div_floor(patch) * patch, size)? * 1.2
+        let all = read(l, vein.look.layer(l.world, "height"), p.peak.x, p.peak.z, step)?
+        assert all.value.to_i64() == p.peak.y
+    }
+}
+
+priv fn above(l: vein.Land, x: i64, z: i64, size: i64) -> f32 needs { vein.Pipeline } fails { vein.Unloaded } {
+    let patch = l.world.cell * 2 * PATCH
+    let sum: f32 = 0.0
+    for k in 0..size / patch {
+        for i in 0..size / patch { sum += heap(l, (x - size / 2).div_floor(patch) + i, (z - size / 2).div_floor(patch) + k, l.world.cell * 2)?.0 }
+    }
+    sum
+}
+
 test "every world starts on dry, gentle ground in the open" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let seeds = [1u64, 2, 3, 12, 25, 58]

@@ -8,26 +8,73 @@ pub fn spawn(l: vein.Land) -> vein.Spot needs { vein.Pipeline } fails { vein.Unl
     vein.Spot { x: 0, y: 1, z: 0 }
 }
 
-/// How far from the start to look for high land, in squares of 32 far points: 12 km.
-const PEAK_REACH: i64 = 3
+/// The land is added up in patches of so many far points a side.
+const PATCH: i64 = 8
 
-/// The highest place near a spot, from the far atlas alone.
-pub fn highest(l: vein.Land, s: vein.Spot) -> vein.Spot needs { vein.Pipeline } fails { vein.Unloaded } {
+/// The block of land that shows a world best: its middle, and the highest place in it.
+pub struct Prospect {
+    pub x: i64
+    pub z: i64
+    pub peak: vein.Spot
+}
+
+/// How far the middle of a block of `size` blocks may lie from a place that it shows well inside its edges.
+pub fn slack(size: i64) -> i64 { size * 7 / 20 }
+
+/// Of the blocks of `size` blocks that show `s`, the one with the most land above the sea, where high land counts for more. From the far atlas alone.
+pub fn prospect(l: vein.Land, s: vein.Spot, size: i64) -> Prospect needs { vein.Pipeline } fails { vein.Unloaded } {
     let step = l.world.cell * 2
-    let (cx, cz) = (s.x.div_floor(step * 32), s.z.div_floor(step * 32))
-    let best = s
-    for k in 0 - PEAK_REACH..PEAK_REACH + 1 {
-        for i in 0 - PEAK_REACH..PEAK_REACH + 1 {
-            let c = vein.engine.column(l, cx + i, cz + k, step)?
-            for z in 0..32 {
-                for x in 0..32 {
-                    let y = c.height[c.at(x, z)].to_i64()
-                    if y > best.y { best = vein.Spot { x: ((cx + i) * 32 + x.to_i64()) * step, y, z: ((cz + k) * 32 + z.to_i64()) * step } }
-                }
+    let patch = step * PATCH
+    let half = size / patch / 2
+    let most = slack(size) / patch
+    let side = (half + most) * 2
+    let (px, pz) = (s.x.div_floor(patch) - half - most, s.z.div_floor(patch) - half - most)
+    let bulk: Vec<f32> = []
+    let tops: Vec<vein.Spot> = []
+    for k in 0..side {
+        for i in 0..side {
+            let (sum, top) = heap(l, px + i, pz + k, step)?
+            bulk.push(sum)
+            tops.push(top)
+        }
+    }
+    let best: f32 = -1.0
+    let (bi, bk) = (most, most)
+    for k in 0..most * 2 + 1 {
+        for i in 0..most * 2 + 1 {
+            let sum: f32 = 0.0
+            for n in 0..half * half * 4 { sum += bulk[((k + n / (half * 2)) * side + i + n % (half * 2)).to_u64()] }
+            // Of blocks that are as good, the one with the start nearest its middle.
+            let near = (i - most).abs() + (k - most).abs() < (bi - most).abs() + (bk - most).abs()
+            if sum > best || (sum == best && near) {
+                best = sum
+                bi = i
+                bk = k
             }
         }
     }
-    best
+    let peak = s
+    for n in 0..half * half * 4 {
+        let top = tops[((bk + n / (half * 2)) * side + bi + n % (half * 2)).to_u64()]
+        if top.y > peak.y { peak = top }
+    }
+    Prospect { x: (px + bi + half) * patch, z: (pz + bk + half) * patch, peak }
+}
+
+/// The heights above the sea in a patch, added up, and its highest place.
+priv fn heap(l: vein.Land, px: i64, pz: i64, step: i64) -> (f32, vein.Spot) needs { vein.Pipeline } fails { vein.Unloaded } {
+    let c = vein.engine.column(l, (px * PATCH).div_floor(32), (pz * PATCH).div_floor(32), step)?
+    let (x0, z0) = ((px * PATCH).rem_floor(32), (pz * PATCH).rem_floor(32))
+    let sum: f32 = 0.0
+    let top = vein.Spot { x: 0, y: std.i64.MIN, z: 0 }
+    for z in 0..PATCH {
+        for x in 0..PATCH {
+            let h = c.height[c.at((x0 + x).to_u64(), (z0 + z).to_u64())]
+            sum += h.max(0.0)
+            if h.to_i64() > top.y { top = vein.Spot { x: (px * PATCH + x) * step, y: h.to_i64(), z: (pz * PATCH + z) * step } }
+        }
+    }
+    (sum, top)
 }
 
 /// The slanted turn of the eye that puts what lies (`dx`, `dz`) from the middle farthest back.

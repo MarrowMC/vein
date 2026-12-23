@@ -29,17 +29,18 @@ fn sample(desk: std.sync.Shared<std.sync.Mutex<Screen>>) -> bool needs { vein.Pi
 priv fn sampled(settings: Map<str, f32>) -> Vec<u8> needs { vein.Pipeline, std.tasks.Tasks } fails { vein.engine.BadSetting, vein.Unloaded } {
     let w = vein.engine.open("minecraft:overworld", SAMPLE_SEED, settings.clone())?
     let l = vein.Land.new(move w)
-    let (start, peak) = loop {
-        let found = opening(l) catch { vein.Unloaded { at } => {
+    let size = l.world.cell * 256
+    let (start, view) = loop {
+        let found = opening(l, size) catch { vein.Unloaded { at } => {
             vein.engine.open_far(mut l, at)
             continue()
         } }
         break found
     }
     let step = l.world.cell * 2
-    let cut = block_round(framed(start, peak, step * 128), step, 4)
+    let cut = block_round(framed(start, Place { x: view.x, z: view.z }, size), step, 4)
     while fetch(mut l, cut) {}
     let m = vein.setup.scene(l, cut, vein.look.layer(l.world, "relief"), 3.0)?
-    let eye = vein.setup.Eye { turn: vein.setup.turn_to(peak.x - start.x, peak.z - start.z), zoom: 1.35 }
+    let eye = vein.setup.Eye { turn: vein.setup.turn_to(view.peak.x - start.x, view.peak.z - start.z), zoom: 1.35 }
     vein.setup.picture(m, eye.matrix(m.extent, SAMPLE_WIDE.to_f32() / SAMPLE_HIGH.to_f32()), SAMPLE_WIDE, SAMPLE_HIGH)
 }
