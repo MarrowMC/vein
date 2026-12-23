@@ -45,6 +45,9 @@ pub fn raise_towers(w: vein.World, p: Plan, mut c: vein.Column, tall: [f32]) {
 /// A wall around a nearly flat top, or a dome, standing in a skirt of its own rubble.
 priv fn raise_tower(c: vein.Column, tall: [f32], edge: [f32], mut top: [f32], x: i64, z: i64, radius: f32, share: f32) {
     let side = vein.COLUMN_SIDE
+    // A tower with too few points across would come out as a spike.
+    let clear = ease(0.6, 1.6, radius / c.step.to_f32())
+    if clear <= 0.0 { return }
     let far = (radius * 2.3).to_i64()
     if x + far < c.x0 || z + far < c.z0 { return }
     let i0 = std.num.max((x - far - c.x0).div_floor(c.step), 0).to_u64()
@@ -65,7 +68,7 @@ priv fn raise_tower(c: vein.Column, tall: [f32], edge: [f32], mut top: [f32], x:
                 } else {
                     (1.0 - d * d * 0.75).max(0.0).sqrt() * ease(1.08, 0.9, d)
                 }
-                let most = radius * (if t > 0.0 { PILLAR } else { KARST })
+                let most = radius * (if t > 0.0 { PILLAR } else { KARST }) * clear
                 top[at] = top[at].max((t.abs() * share).min(most) * shaft.max(rubble))
             }
         }
