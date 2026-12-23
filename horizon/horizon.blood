@@ -7,11 +7,14 @@ namespace vein.horizon
 ///     let job = fork { h.work(link) }
 pub struct Horizon {
     pub world: vein.World
+    /// With the detail that memory allows, which may be less than what was asked for.
     pub range: Range
     /// One colour for each material.
     priv colors: Vec<u32>
     /// Most bytes for sheets and atlases together.
     priv limit: u64
+    /// Once this many sheets are held, land gets no finer until some go.
+    priv most: u64
 }
 
 /// What passes between the two threads. A sheet counts as held until the user is told to drop it.
@@ -73,11 +76,15 @@ pub fn Change.new(most: u64) -> Change {
 /// `colors` holds one colour for each material of the world, such as `vein.look.colors`.
 pub fn Horizon.open(move w: vein.World, move colors: Vec<u32>) -> Horizon fails { vein.engine.BadSetting } {
     let limit = w.knob("horizon.memory").to_u64() << 20
-    let least = least_memory(w)
+    let dull = Range.of(w, DULL).sheets() * SHEET
+    let atlases = least_atlases(w) + LEAST_SHEETS
+    let least = atlases + dull
     if limit < least {
         fail vein.engine.BadSetting { key: "horizon.memory", why: "this world needs at least ${(least >> 20) + 1}" }
     }
-    Horizon { range: Range.of(w), world: move w, colors: move colors, limit }
+    // The rest is for atlases. With too little of it the same ones are worked out again and again.
+    let most = std.num.min(std.num.max(limit / 2, dull), limit - atlases) / SHEET
+    Horizon { range: Range.fit(w, most), world: move w, colors: move colors, limit, most }
 }
 
 /// What `work` and `look` share. Release it with `Mutex.into_inner` once `work` has returned.

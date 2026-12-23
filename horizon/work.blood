@@ -4,14 +4,13 @@ namespace vein.horizon
 priv struct Maker {
     shelf: Shelf
     tree: Tree
-    /// The distance and detail aimed at. Detail sinks when memory runs out, and `sunk` is where that happened.
-    range: Range
-    sunk: Option<Square>
     eye: Eye
     moves: Vec<Move>
     /// The moves have to be found again.
     stale: bool
-    /// No move was ready, and nothing has changed since.
+    /// There were too many sheets to make land finer when the moves were found.
+    full: bool
+    /// No move was ready, all sheets were taken, and nothing has changed since.
     idle: bool
     next: u64
 }
@@ -22,28 +21,24 @@ const BACKLOG: u64 = 1024
 const SHEET: u64 = HEAD + LAYERS * SIDE * SIDE * POINT + 128
 /// Room that must be left for sheets before an atlas is made.
 const LEAST_SHEETS: u64 = 64 * SHEET
-/// Detail never sinks below this for want of memory.
-const DULL: f64 = 200.0
 
-/// The smallest limit that lets the work go on: a whole far atlas, or a trimmed one and four realms that meet, and sheets
-/// for the view at its coarsest.
-priv fn least_memory(w: vein.World) -> u64 {
-    let r = Range.of(w)
-    let across = r.far * 2.0 / (32 * r.top).to_f64() + 2.0
+/// Room for atlases that lets the work go on: a whole far one beside a realm, or a trimmed one and four realms that meet.
+priv fn least_atlases(w: vein.World) -> u64 {
     let s = Shelf.new()
     let l = vein.Land.new(w.clone())
     let nowhere = vein.Realm { x: 0, z: 0 }
     let far = s.size(l, Ask { far: true, at: nowhere })
     let near = s.size(l, Ask { far: false, at: nowhere })
-    std.num.max(far + near, far / 2 + near * 4) + (across * across).to_u64() * SHEET + LEAST_SHEETS
+    let kept = (w.tile() + 2 * margin(w)).to_f64() / (w.tile() * 2).to_f64()
+    std.num.max(far + near, (far.to_f64() * kept * kept).to_u64() + near * 4)
 }
 
 /// Makes the land that `look` hands over, until `stop`.
 pub fn Horizon.work(h: Horizon, link: Mutex<Board>) needs { vein.Pipeline, std.tasks.Tasks } {
     let land = vein.Land.new(h.world.clone())
     let m = Maker {
-        shelf: Shelf.new(), tree: Tree.new(h.range.top), range: h.range, sunk: .None, eye: Eye { x: 0, z: 0 }
-        moves: [], stale: true, idle: false, next: 1
+        shelf: Shelf.new(), tree: Tree.new(h.range.top), eye: Eye { x: 0, z: 0 }
+        moves: [], stale: true, full: false, idle: false, next: 1
     }
     while !link.with({ mut b => b.stop }) {
         let did = m.tick(h, link, land, 0)
@@ -56,7 +51,7 @@ pub fn Horizon.work(h: Horizon, link: Mutex<Board>) needs { vein.Pipeline, std.t
             }
             m.idle = false
         } else if !did && !m.stale {
-            link.with { mut b => b.calm = true }
+            if m.idle { link.with { mut b => b.calm = true } }
             if !nap() { return }
         }
     }
@@ -93,35 +88,23 @@ priv fn simulate(l: vein.Land, asks: [Ask], done: Atomic<bool>) -> Vec<vein.Atla
 priv fn simulate_one(l: vein.Land, a: Ask) -> Option<vein.Atlas> needs { vein.Pipeline } {
     if a.far {
         let whole = vein.engine.far_atlas(l.world, a.at)
-        return .Some(trimmed(whole, l.world, std.num.max(l.world.realm * 3 / 4, l.world.tile() / 64 * 5) + 4 * whole.cell))
+        return .Some(trimmed(whole, l.world, margin(l.world)))
     }
     let from = l.far_atlas(home(l.world, a).at) catch { vein.Unloaded { .. } => return .None }
     .Some(vein.engine.near_atlas(l.world, from, a.at))
 }
 
-/// Finds which atlases to work out next and makes room for them. When what is wanted does not fit and there is nothing to
-/// join, the land gets a little less detail everywhere.
+/// Finds which atlases to work out next and makes room for them.
 priv fn Maker.choose(mut m: Maker, h: Horizon, link: Mutex<Board>, mut l: vein.Land) -> Vec<Ask> {
     if m.stale || m.moves.is_empty() { return [] }
-    let room = h.limit.saturating_sub(link.with { mut b => b.held } * SHEET + LEAST_SHEETS)
-    let spare = std.num.min(h.limit / 8, 32 << 20)
+    let held = link.with { mut b => b.held }
+    let room = h.limit.saturating_sub(held * SHEET + LEAST_SHEETS)
+    let spare = std.num.min(h.limit / 8, h.most.saturating_sub(held) * SHEET)
     let c = m.shelf.choose(l, m.tree, m.moves, room, spare)
     let coming: u64 = 0
     for a in c.make { coming += m.shelf.size(l, a) }
     if shed(mut l, c.keep, room.saturating_sub(coming + spare)) { m.idle = false }
-    if c.tight && c.make.is_empty() && m.idle && m.range.detail > DULL {
-        m.range.detail = (m.range.detail * 0.9).max(DULL)
-        m.sunk = .Some(m.ground())
-        m.stale = true
-        m.idle = false
-    }
     c.make
-}
-
-/// The coarsest square under the eye.
-priv fn Maker.ground(m: Maker) -> Square {
-    let wide = 32 * m.range.top
-    Square { step: m.range.top, cx: m.eye.x.div_floor(wide), cz: m.eye.z.div_floor(wide) }
 }
 
 /// A square to work out for one of the moves of a batch.
@@ -129,16 +112,21 @@ priv fn Maker.ground(m: Maker) -> Square {
 
 /// Makes the best few hundred sheets that can be made now. `coming` bytes are taken by atlases in the making.
 priv fn Maker.tick(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, coming: u64) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
-    let (e, held, waiting) = link.with { mut b => (b.eye, b.held, b.adds.len()) }
-    if e != m.eye { m.follow(h.range, e) }
+    let (e, held, waiting, taken_all) = link.with { mut b => (b.eye, b.held, b.adds.len(), b.steps.is_empty()) }
+    if e != m.eye || m.full && held + 4 <= h.most { m.stale = true }
+    m.eye = e
     if waiting > BACKLOG { return false }
     let out = Outbox { adds: [], drops: [], steps: [] }
-    if m.stale { m.scan(h.world, link, mut out) }
+    if m.stale { m.scan(h, link, held, mut out) }
     let taken = load(l) + coming + held * SHEET
     let batch: Vec<Move> = []
     let jobs: Vec<Job> = []
-    if !m.idle { m.pick(l, h.limit.saturating_sub(taken) / SHEET, std.tasks.Tasks.width() * 12, mut batch, mut jobs) }
-    m.idle = jobs.is_empty()
+    if !m.idle {
+        let room = std.num.min(h.limit.saturating_sub(taken) / SHEET, h.most.saturating_sub(held) + 64)
+        m.pick(l, room, std.tasks.Tasks.width() * 12, mut batch, mut jobs)
+    }
+    // Sheets on their way out still take room, so a lack of it may pass.
+    m.idle = jobs.is_empty() && taken_all
     let spent: u64 = 0
     if jobs.len() > 0 {
         let from = std.perf.now_ns()
@@ -154,26 +142,17 @@ priv fn Maker.tick(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, c
     true
 }
 
-priv fn Maker.follow(mut m: Maker, wanted: Range, e: Eye) {
-    m.eye = e
-    m.stale = true
-    if m.sunk is .Some(q) {
-        if q != m.ground() {
-            m.range = wanted
-            m.sunk = .None
-        }
-    }
-}
-
 /// Finds the moves again, and lets go of land the eye has left behind.
-priv fn Maker.scan(mut m: Maker, w: vein.World, link: Mutex<Board>, mut out: Outbox) needs { std.tasks.Tasks } {
-    for q in m.tree.left(m.range, m.eye) {
+priv fn Maker.scan(mut m: Maker, h: Horizon, link: Mutex<Board>, held: u64, mut out: Outbox) needs { std.tasks.Tasks } {
+    for q in m.tree.left(h.range, m.eye) {
         let gone: Vec<u64> = []
         m.tree.uproot(q, mut gone)
         for id in gone { out.drop_one(id) }
     }
-    m.tree.moves(m.range, m.eye, mut m.moves)
-    m.shelf.study(w, m.moves)
+    m.tree.moves(h.range, m.eye, mut m.moves)
+    m.full = held + 4 > h.most
+    if m.full { m.moves.retain() { v => v.kind != .Split } }
+    m.shelf.study(h.world, m.moves)
     m.stale = false
     m.idle = false
     let holes = m.moves.len() > 0 && m.moves[0].kind is .Plant

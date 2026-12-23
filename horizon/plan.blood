@@ -5,19 +5,51 @@ namespace vein.horizon
 
 /// The coarsest squares are never fine enough to need a realm, so the whole view can show before any is ready. Each lies
 /// in one far tile.
-pub fn Range.of(w: vein.World) -> Range {
+pub fn Range.of(w: vein.World, detail: f64) -> Range {
     let far = w.knob("horizon.distance").to_f64()
-    let detail = w.knob("horizon.detail").to_f64()
     let top = w.cell * 2
     while top * 2 <= 4096 && top * 64 <= w.tile() && (top * 2).to_f64() * detail * 0.5 <= far { top *= 2 }
     Range { far, detail, top }
 }
 
+/// Detail never sinks below this for want of memory.
+pub const DULL: f64 = 200.0
+
 /// Above 1, the points of `q` are close enough together for the eye. A square is split below 1 and its parts are joined
 /// again above `CALM`, so that small steps back and forth change nothing.
-priv fn Range.rest(r: Range, e: Eye, q: Square) -> f64 { e.sharp(q) / (q.step.to_f64() * r.detail * 0.5) }
+pub fn Range.rest(r: Range, e: Eye, q: Square) -> f64 { e.sharp(q) / (q.step.to_f64() * r.detail * 0.5) }
 
 const CALM: f64 = 1.1
+
+/// How many sheets the view may take, wherever the eye goes.
+pub fn Range.sheets(r: Range) -> u64 {
+    let slow = Range { detail: r.detail * CALM, ..r }
+    let wide = 32 * r.top
+    let e = Eye { x: wide / 2, z: wide / 2, up: 0.0 }
+    let reach = (r.far / wide.to_f64()).to_i64() + 2
+    let sum: u64 = 0
+    for k in -reach..=reach {
+        for i in -reach..=reach {
+            let q = Square { step: r.top, cx: i, cz: k }
+            if r.keeps(e, q) { sum += slow.parts(e, q) }
+        }
+    }
+    sum
+}
+
+priv fn Range.parts(r: Range, e: Eye, q: Square) -> u64 {
+    if q.step == 1 || r.rest(e, q) >= 1.0 { return 1 }
+    let sum: u64 = 0
+    for i in 0..4 { sum += r.parts(e, q.kid(i)) }
+    sum
+}
+
+/// The view with the detail that was asked for, or as much as `most` sheets can show, but no less than `DULL`.
+pub fn Range.fit(w: vein.World, most: u64) -> Range {
+    let r = Range.of(w, w.knob("horizon.detail").to_f64())
+    while r.detail > DULL && r.sheets() > most { r = Range.of(w, (r.detail * 0.98).max(DULL)) }
+    r
+}
 
 /// One way to bring what is shown closer to what the eye needs. The lowest `rank` matters most.
 @derive(Copy) pub struct Move { pub kind: Kind, pub at: Square, pub rank: f64 }

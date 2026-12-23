@@ -134,6 +134,7 @@ test "the sheets handed over keep the land whole while the eye moves" {
                     whole(v.shown.values_view(), h.range, stops[i], v.change.covered)
                     if i == 2 && looks > 40 { break }
                 }
+                if i != 2 { for q in v.shown.values_view() { assert q.step == 1 || h.range.rest(stops[i], q) >= 1.0 } }
             }
             stop(link)
             std.tasks.Task.join_ok(move job)
@@ -159,7 +160,7 @@ test "the sheets handed over keep the land whole while the eye moves" {
 test "distant land stays under its memory limit" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
         let more: Map<str, f32> = Map.new()
-        more.insert("horizon.memory", 64.0)
+        more.insert("horizon.memory", 68.0)
         let w = small(more)?
         let colors = vein.look.colors(w.catalog)
         let h = Horizon.open(move w, move colors)?
@@ -181,8 +182,8 @@ test "distant land stays under its memory limit" {
             std.tasks.Task.join_ok(move job)
         }
         let t = tally(link)
-        assert t.made > 64 << 20
-        assert t.peak <= 64 << 20
+        assert t.made > 68 << 20
+        assert t.peak <= 68 << 20
         let _ = Mutex.into_inner(move link)
     }
 }
@@ -232,6 +233,38 @@ test "distant land never changes a block" {
         for cy in top - 3..=top {
             assert vein.engine.cube(a, p, p.features, cy, mut one)? && vein.engine.cube(b, q, q.features, cy, mut two)?
             assert one.blocks == two.blocks
+        }
+    }
+}
+
+test "a view too sharp for its memory settles with less detail, the same every time" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let more: Map<str, f32> = Map.new()
+        more.insert("horizon.detail", 1600.0)
+        more.insert("horizon.memory", 72.0)
+        let w = small(more)?
+        let colors = vein.look.colors(w.catalog)
+        let h = Horizon.open(move w, move colors)?
+        assert h.range.detail < 1600.0 && h.range.detail > DULL
+        let e = Eye { x: 0, z: 0 }
+        let first: Set<Square> = Set.new()
+        for turn in 0..2 {
+            let link = h.link()
+            let v = Viewer.new()
+            scope {
+                let job = fork { h.work(link) }
+                while !v.change.settled { v.follow(link, e) }
+                stop(link)
+                std.tasks.Task.join_ok(move job)
+            }
+            for q in v.shown.values_view() {
+                assert q.step == 1 || h.range.rest(e, q) >= 1.0
+                if turn == 0 { first.insert(q) } else { assert first.contains(q) }
+            }
+            assert v.shown.len() == first.len()
+            // Every sheet but the coarsest replaces a quarter of another. Nothing is made twice.
+            assert tally(link).sheets < v.shown.len() * 3 / 2
+            let _ = Mutex.into_inner(move link)
         }
     }
 }

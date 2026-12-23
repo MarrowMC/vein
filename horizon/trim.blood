@@ -1,5 +1,8 @@
 namespace vein.horizon
 
+/// Blocks around a far atlas's own tile that realms and squares of the tile may read, and four of its points more.
+priv fn margin(w: vein.World) -> i64 { std.num.max(w.realm * 3 / 4, w.tile() / 64 * 5) + w.tile() / 128 }
+
 /// The part of a far atlas that squares and realms of its own tile read: the tile and `margin` blocks around it. It takes
 /// about a third of the memory, and gives the same land.
 priv fn trimmed(a: vein.Atlas, w: vein.World, margin: i64) -> vein.Atlas {
@@ -72,3 +75,5 @@ priv fn weigh(a: vein.Atlas) -> u64 {
 
 /// Bytes of the built-in grids for each point: 16 of four bytes and 3 of two.
 const GRIDS: u64 = 70
+/// Bytes of the grids that Vein's own stages add for each point, and of all lists spread over the points.
+const ADDED: u64 = 22

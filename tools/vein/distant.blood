@@ -48,7 +48,7 @@ priv fn distant(w: vein.World, c: vein.render.Camera) -> Distant needs { vein.Pi
         Cost { name: "a look, 99 in 100 of ${looks.len()}", took: ms(looks[looks.len() * 99 / 100]), budget: 0.5, unit: "ms" }
         Cost { name: "most memory", took: t.peak.to_f64() / 1048576.0, budget: room, unit: "MB" }
     ]
-    let notes = "full detail with realms after ${ms(whole).to_u64()} ms, slowest look ${ms(looks[looks.len() - 1])} ms, ${held.len()} sheets held of ${t.sheets} made\n"
+    let notes = "full detail with realms after ${ms(whole).to_u64()} ms, slowest look ${ms(looks[looks.len() - 1])} ms, ${held.len()} sheets held of ${t.sheets} made, detail ${h.range.detail.to_u64()}\n"
     Distant { sheets: move held, top: h.range.top, camera: c.clone(), costs: move costs, notes }
 }
 

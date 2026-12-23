@@ -12,15 +12,15 @@ pub struct Shelf {
 /// An atlas to work out.
 @derive(Copy, Eq) pub struct Ask { pub far: bool, pub at: vein.Realm }
 
-/// What to work out next, and what else must stay for it. `tight` when something that is wanted does not fit in memory.
-pub struct Choice { pub make: Vec<Ask>, pub keep: Vec<Ask>, pub tight: bool }
+/// What to work out next, and what else must stay for it.
+pub struct Choice { pub make: Vec<Ask>, pub keep: Vec<Ask> }
 
 /// Atlases made side by side.
 const MAKERS: u64 = 8
 const KNOWN: u64 = 20000
 
 /// Knows nothing yet.
-pub fn Shelf.new() -> Shelf { Shelf { stands: Map.new(), grain: GRIDS + 8 } }
+pub fn Shelf.new() -> Shelf { Shelf { stands: Map.new(), grain: GRIDS + ADDED } }
 
 /// Finds out which realms the squares of these moves stand on. `needs` and `choose` have to be told first.
 pub fn Shelf.study(mut s: Shelf, w: vein.World, moves: [Move]) needs { std.tasks.Tasks } {
@@ -67,7 +67,7 @@ pub fn Shelf.learn(mut s: Shelf, w: vein.World, q: Square, at: vein.Realm) {
 /// still give, then for the rest, best first. An atlas let go too soon would have to be simulated again. `spare` bytes are
 /// left for sheets, unless the first move needs them.
 pub fn Shelf.choose(s: Shelf, l: vein.Land, t: Tree, moves: [Move], room: u64, spare: u64) -> Choice {
-    let c = Choice { make: [], keep: [], tight: false }
+    let c = Choice { make: [], keep: [] }
     let size: u64 = 0
     let shown: Vec<Square> = []
     let need: Vec<Ask> = []
@@ -84,10 +84,7 @@ pub fn Shelf.choose(s: Shelf, l: vein.Land, t: Tree, moves: [Move], room: u64, s
             for i in 0..need.len() { if !need[i].far && !has(l, need[i]) { note(home(l.world, need[i]), mut need) } }
             let more: u64 = 0
             for a in need { if !c.keep.contains(a) { more += s.size(l, a) } }
-            if size + more > (if size == 0 { room } else { room.saturating_sub(spare) }) {
-                c.tight = true
-                continue
-            }
+            if size + more > (if size == 0 { room } else { room.saturating_sub(spare) }) { continue }
             size += more
             for a in need {
                 if !c.keep.contains(a) {
