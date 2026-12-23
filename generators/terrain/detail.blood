@@ -6,19 +6,24 @@ pub fn detail(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
     let side = vein.COLUMN_SIDE
     let gx = [0.0f32; 1600]
     let gz = [0.0f32; 1600]
-    for k in 0..side { lean(c.height, side, k, c.step, mut gx[k * side..k * side + side], mut gz[k * side..k * side + side]) }
     let steep = [0.0f32; 1600]
-    for i in 0..steep.len() { steep[i] = (gx[i] * gx[i] + gz[i] * gz[i]).sqrt() }
-    for n in 0..SIZES {
+    let first: u64 = 0
+    if c.step * 8 <= a.cell {
+        first = cut_wide(w, p, a, mut c, mut gx, mut gz, mut steep)
+    } else {
+        for k in 0..side { lean(c.height, side, k, c.step, mut gx[k * side..k * side + side], mut gz[k * side..k * side + side]) }
+        for i in 0..steep.len() { steep[i] = (gx[i] * gx[i] + gz[i] * gz[i]).sqrt() }
+    }
+    for n in first..SIZES {
         let g = Gully.nth(w, p, n, c.step, a.cell)
         for k in 0..side {
             let at = k * side
             cut_row(g, mut c.height[at..at + side], mut gx[at..at + side], mut gz[at..at + side], c.x0, c.z0 + k.to_i64() * c.step, c.step)
         }
     }
-    let bands = spread(a, "terrain.bands", c)
-    band(w, p, mut c, bands, steep)
-    let tall = spread(a, "terrain.towers", c)
+    band(w, p, a, mut c, steep)
+    let tall = [0.0f32; 1600]
+    spread(a, "terrain.towers", c, mut tall)
     let most: f32 = 0.0
     for t in tall { most = most.max(t.abs()) }
     if most > 4.0 { raise_towers(w, mut c, tall) }
@@ -26,57 +31,89 @@ pub fn detail(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
     allow_hang(w, mut c)
 }
 
-priv fn spread(a: vein.Atlas, name: str, c: vein.Column) -> [f32; 1600] {
-    let out = [0.0f32; 1600]
-    if a.extra.find(name) is .Some(g) { a.refine(g.view_of(), mut out, vein.COLUMN_SIDE, c.x0, c.z0, c.step) }
-    out
+/// Gullies at least this many steps wide are smooth enough to cut at every fourth point.
+const WIDE: f32 = 48.0
+
+/// Cuts the widest gullies and returns how many sizes that was. Also gives the slope after them, and how steep the ground
+/// was before.
+priv fn cut_wide(w: vein.World, p: Plan, a: vein.Atlas, mut c: vein.Column, mut gx: [f32], mut gz: [f32], mut steep: [f32]) -> u64 {
+    // One point more on every side than the column needs, so its own slopes are never one-sided.
+    let step = c.step * 4
+    let x = c.x0 - step
+    let z = c.z0 - step
+    let from = [0.0f32; 208]
+    let some = [0.0f32; 208]
+    let sx = [0.0f32; 208]
+    let sz = [0.0f32; 208]
+    a.refine(a.height, mut from, 16, x, z, step)
+    for k in 0..13 { lean(from, 16, k, step, mut sx[k * 16..k * 16 + 16], mut sz[k * 16..k * 16 + 16]) }
+    for i in 0..208 { some[i] = (sx[i] * sx[i] + sz[i] * sz[i]).sqrt() }
+    vein.widen(some[17..], 16, mut steep, vein.COLUMN_SIDE)
+    for v in mut some { v = 0.0 }
+    let n: u64 = 0
+    while n < SIZES && Gully.wave(p, n) >= WIDE * c.step.to_f32() {
+        let g = Gully.nth(w, p, n, c.step, a.cell)
+        for k in 0..13 {
+            let at = k * 16
+            cut_row(g, mut some[at..at + 16], mut sx[at..at + 16], mut sz[at..at + 16], x, z + k.to_i64() * step, step)
+        }
+        n += 1
+    }
+    let cut = [0.0f32; 1600]
+    vein.widen(some[17..], 16, mut cut, vein.COLUMN_SIDE)
+    vein.widen(sx[17..], 16, mut gx, vein.COLUMN_SIDE)
+    vein.widen(sz[17..], 16, mut gz, vein.COLUMN_SIDE)
+    for i in 0..cut.len() { c.height[i] += cut[i] }
+    n
+}
+
+/// One of the atlas's smooth layers, at every point of the column.
+priv fn spread(a: vein.Atlas, name: str, c: vein.Column, mut out: [f32]) {
+    if a.extra.find(name) is .Some(g) {
+        if c.step * 4 <= a.cell {
+            let some = [0.0f32; 176]
+            a.refine(g.view_of(), mut some, 16, c.x0, c.z0, c.step * 4)
+            vein.widen(some, 16, mut out, vein.COLUMN_SIDE)
+        } else {
+            a.refine(g.view_of(), mut out, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+        }
+    }
 }
 
 const BEDS: f32 = 62.0
 
 /// Breaks steep ground into beds of rock: a sheer face where the bed is hard, a ledge of scree where it is soft.
-priv fn band(w: vein.World, p: Plan, mut c: vein.Column, bands: [f32], steep: [f32]) {
+priv fn band(w: vein.World, p: Plan, a: vein.Atlas, mut c: vein.Column, steep: [f32]) {
     let sharp = unit(1.5 - c.step.to_f32() / 12.0) * p.cliffs.min(1.0)
-    if sharp <= 0.0 { return }
-    let s = w.stream("terrain.beds")
+    let steepest: f32 = 0.0
+    for s in steep { steepest = steepest.max(s) }
+    if sharp <= 0.0 || steepest <= 0.35 { return }
+    let bands = [0.0f32; 1600]
     let sway = [0.0f32; 1600]
-    let tilt = vein.Noise { stream: w.stream("terrain.bed_tilt"), period: 1400.0, octaves: 6, gain: 0.42 }
-    fill_smooth(tilt, mut sway, c)
     let patch = [0.0f32; 1600]
-    let bare = vein.Noise { stream: w.stream("terrain.bare_rock"), period: 900.0, octaves: 4, gain: 0.55 }
-    fill_smooth(bare, mut patch, c)
-    let last = std.f32.MAX
-    let ledge: f32 = 0.0
-    let hard: f32 = 0.0
-    for i in 0..c.height.len() {
-        let much = sharp * ease(0.45, 0.75, bands[i] + patch[i] * 0.9) * ease(0.35, 0.95, steep[i])
-        if much > 0.0 {
-            let at = (c.height[i] + sway[i] * 70.0) / BEDS
-            let bed = at.floor()
+    spread(a, "terrain.bands", c, mut bands)
+    vein.Noise { stream: w.stream("terrain.bed_tilt"), period: 1400.0, octaves: 6, gain: 0.42 }
+        .fill_smooth(mut sway, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    vein.Noise { stream: w.stream("terrain.bare_rock"), period: 900.0, octaves: 4, gain: 0.55 }
+        .fill_smooth(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    let key = (w.stream("terrain.beds").key >> 32).to_u32()
+    let one = f8(1.0)
+    let i: u64 = 0
+    while i < bands.len() {
+        let bare = std.simd.f32x8.load_slice(bands, i) + std.simd.f32x8.load_slice(patch, i) * f8(0.9)
+        let much = f8(sharp) * ease8(0.45, 0.75, bare) * ease8(0.35, 0.95, std.simd.f32x8.load_slice(steep, i))
+        if std.simd.f32x8.reduce_max(much) > 0.0 {
+            let h = std.simd.f32x8.load_slice(c.height, i)
+            let at = (h + std.simd.f32x8.load_slice(sway, i) * f8(70.0)) * f8(1.0 / BEDS)
+            let bed = vein.floor8(at)
             let f = at - bed
-            if bed != last {
-                let bits = s.at2(bed.to_i64(), 0)
-                ledge = vein.between(bits, 0.3, 0.82)
-                hard = vein.unit(vein.mix(bits)).sqrt()
-                last = bed
-            }
-            let rest = if f < ledge { 0.22 * f / ledge } else { 0.22 + 0.78 * ease(ledge, ledge + (1.0 - ledge) * 0.55, f) }
-            c.height[i] += (rest - f) * BEDS * much * hard
+            let bits = vein.hash8(vein.lattice(bed, 0), std.simd.u32x8.splat(0), key)
+            let ledge = f8(0.3) + vein.float8(bits & std.simd.u32x8.splat(0xffff)) * f8(0.52 / 65536.0)
+            let hard = std.simd.f32x8.sqrt(vein.float8(bits >> std.simd.u32x8.splat(16)) * f8(1.0 / 65536.0))
+            let t = unit8((f - ledge) / ((one - ledge) * f8(0.55)))
+            let rest = f8(0.22) * std.simd.f32x8.min(f / ledge, one) + f8(0.78) * t * t * (f8(3.0) - f8(2.0) * t)
+            std.simd.f32x8.store_slice(h + (rest - f) * f8(BEDS) * much * hard, mut c.height, i)
         }
-    }
-}
-
-/// Noise with no bumps under 40 steps wide, worked out at every fourth point of a column and drawn straight between.
-priv fn fill_smooth(n: vein.Noise, mut out: [f32], c: vein.Column) {
-    let some = [0.0f32; 176]
-    n.fill2(mut some, 16, c.x0, c.z0, c.step * 4)
-    for k in 0..vein.COLUMN_SIDE {
-        let from = k / 4 * 16
-        let t = (k % 4).to_f32() * 0.25
-        for i in 0..vein.COLUMN_SIDE {
-            let at = from + i / 4
-            let u = (i % 4).to_f32() * 0.25
-            out[k * vein.COLUMN_SIDE + i] = mix(mix(some[at], some[at + 1], u), mix(some[at + 16], some[at + 17], u), t)
-        }
+        i += 8
     }
 }

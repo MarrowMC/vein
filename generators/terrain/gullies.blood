@@ -17,7 +17,7 @@ pub const SIZES: u64 = 13
 
 /// The nth size, as strong as it shows at `step` and did not yet show at step `done`. 0 means none were cut yet.
 pub fn Gully.nth(w: vein.World, p: Plan, n: u64, step: i64, done: i64) -> Gully {
-    let wave = WIDEST * p.scale / (1u64 << n).to_f32()
+    let wave = Gully.wave(p, n)
     let seen = if wave < FINEST { 0.0 } else { shows(wave, step) - if done > 0 { shows(wave, done) } else { 0.0 } }
     Gully {
         key: (w.stream("terrain.gullies").fork(n).key >> 32).to_u32()
@@ -26,6 +26,9 @@ pub fn Gully.nth(w: vein.World, p: Plan, n: u64, step: i64, done: i64) -> Gully 
         strength: 0.115 * p.rough * seen
     }
 }
+
+/// Blocks from one gully of the nth size to the next.
+pub fn Gully.wave(p: Plan, n: u64) -> f32 { WIDEST * p.scale / (1u64 << n).to_f32() }
 
 priv fn shows(wave: f32, step: i64) -> f32 { ((wave / step.to_f32() - 2.0) / 2.0).max(0.0).min(1.0) }
 
@@ -100,7 +103,6 @@ priv fn cut_piece(g: Gully, mut row: [f32], mut gx: [f32], mut gz: [f32], x: i64
     Stripe { up: up * w, side: side * w }
 }
 
-@inline priv fn f8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
 @inline priv fn u8x(x: u32) -> simd<u32, 8> { std.simd.u32x8.splat(x) }
 
 @inline priv fn abs8(v: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.max(v, -v) }

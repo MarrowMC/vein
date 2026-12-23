@@ -10,14 +10,25 @@ priv fn hang_of(w: vein.World, c: vein.Column) -> [f32; 1600] {
     let much = 11.0 * w.knob("terrain.overhangs") * unit(2.0 - c.step.to_f32() / 2.0)
     if much <= 0.0 { return out }
     let side = vein.COLUMN_SIDE
-    let inv = 1.0 / (6.0 * c.step.to_f32())
+    let inv = f8(1.0 / (6.0 * c.step.to_f32()))
+    let run = f8(1.0 / (4.0 * c.step.to_f32()))
     for k in 4..side - 4 {
-        for i in 4..side - 4 {
-            let at = k * side + i
-            let dx = (c.height[at + 3] - c.height[at - 3]) * inv
-            let dz = (c.height[at + 3 * side] - c.height[at - 3 * side]) * inv
-            let s = (dx * dx + dz * dz).sqrt()
-            out[at] = (much * s * ease(0.7, 1.3, s)).min(REACH)
+        let at = k * side + 4
+        while at < k * side + side - 4 {
+            let dx = (at8(c, at + 3) - at8(c, at - 3)) * inv
+            let dz = (at8(c, at + 3 * side) - at8(c, at - 3 * side)) * inv
+            let s = std.simd.f32x8.sqrt(dx * dx + dz * dz)
+            let lean = f8(much) * ease8(0.7, 1.3, s)
+            if std.simd.f32x8.reduce_max(lean) > 0.0 {
+                // A bulge leans out a / s blocks. It may stand no higher than the ground climbs over that distance.
+                let a = std.simd.f32x8.min(lean * s, f8(REACH))
+                let beside = std.simd.f32x8.max(at8(c, at - 4), at8(c, at + 4))
+                let across = std.simd.f32x8.max(at8(c, at - 4 * side), at8(c, at + 4 * side))
+                let climb = std.simd.f32x8.max(beside, across) - at8(c, at)
+                let far = std.simd.f32x8.max(a / std.simd.f32x8.max(s, f8(0.7)) * run, f8(1.0))
+                std.simd.f32x8.store_slice(std.simd.f32x8.min(a, climb * far), mut out, at)
+            }
+            at += 8
         }
     }
     out
@@ -74,3 +85,5 @@ priv fn near_face(c: vein.Column, hang: [f32], cube: vein.Cube) -> bool {
     }
     false
 }
+
+@inline priv fn at8(c: vein.Column, at: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(c.height, at) }

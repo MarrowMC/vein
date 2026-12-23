@@ -85,6 +85,20 @@ test "a long row matches single points" {
     }
 }
 
+test "smooth noise stays close to the full one and meets its neighbours" {
+    let n = Noise { stream: Stream.named(7, "smooth"), period: 160.0, octaves: 3 }
+    let full = [0.0f32; 1600]
+    let quick = [0.0f32; 1600]
+    let next = [0.0f32; 1600]
+    n.fill2(mut full, 40, -36, 28, 1)
+    n.fill_smooth(mut quick, 40, -36, 28, 1)
+    n.fill_smooth(mut next, 40, -4, 28, 1)
+    let widest: f32 = 0.0
+    for i in 0..1600 { widest = widest.max((full[i] - quick[i]).abs()) }
+    assert widest < 0.03
+    for k in 0..40 { for i in 0..8 { assert (quick[k * 40 + 32 + i] - next[k * 40 + i]).abs() < 0.0001 } }
+}
+
 test "a cube of cheap noise stays close to the exact one and meets its neighbours" {
     let n = Noise { stream: Stream.named(9, "cube"), period: 64.0, octaves: 2 }
     let low = Cube.new(3, -2, 5, 1)
