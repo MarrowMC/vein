@@ -10,10 +10,10 @@ namespace vein.terrain
 /// Stripes laid across one cell.
 pub const STRIPES: f32 = 1.5
 priv const WIDEST: f32 = 2048.0
-priv const FINEST: f32 = 8.0
+priv const FINEST: f32 = 16.0
 
 /// How many sizes there are, from the widest down.
-pub const SIZES: u64 = 14
+pub const SIZES: u64 = 13
 
 /// The nth size, as strong as it shows at `step` and did not yet show at step `done`. 0 means none were cut yet.
 pub fn Gully.nth(w: vein.World, p: Plan, n: u64, step: i64, done: i64) -> Gully {
@@ -42,15 +42,15 @@ pub fn cut_row(g: Gully, mut row: [f32], mut gx: [f32], mut gz: [f32], x: i64, z
 
 /// At most 256 points, so a place gets the same value to the last bit in every grid that starts on a multiple of 256.
 priv fn cut_piece(g: Gully, mut row: [f32], mut gx: [f32], mut gz: [f32], x: i64, z: i64, step: i64) {
-    let bx = base_of(x, g.cell)
-    let bz = base_of(z, g.cell)
+    let bx = vein.lattice_point(x, g.cell)
+    let bz = vein.lattice_point(z, g.cell)
     let stride = (step.to_f64() / g.cell).to_f32()
     let ramp = std.simd.f32x8.load_slice([0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], 0) * f8(stride)
     let cz = u8x((bz.cell & 0xffffffff).to_u32())
     let nz = std.simd.u32x8.wrapping_add(cz, u8x(1))
     let one = f8(1.0)
     let pz = f8(bz.part)
-    let wz = fade8(pz)
+    let wz = vein.fade8(pz)
     let size = f8(g.strength * g.wave)
     let turn = f8(6.2831853 / g.wave)
     let i: u64 = 0
@@ -64,15 +64,15 @@ priv fn cut_piece(g: Gully, mut row: [f32], mut gx: [f32], mut gz: [f32], x: i64
             let tx = (f8(0.0) - sz) * inv
             let tz = sx * inv
             let px = ramp + f8(bx.part + i.to_f32() * stride)
-            let cell = floor8(px)
+            let cell = vein.floor8(px)
             let fx = px - cell
-            let cx = lattice(cell, bx.cell)
+            let cx = vein.lattice(cell, bx.cell)
             let nx = std.simd.u32x8.wrapping_add(cx, u8x(1))
-            let wx = fade8(fx)
-            let a = stripe(hash8(cx, cz, g.key), fx, pz, tx, tz, (one - wx) * (one - wz))
-            let b = stripe(hash8(nx, cz, g.key), fx - one, pz, tx, tz, wx * (one - wz))
-            let c = stripe(hash8(cx, nz, g.key), fx, pz - one, tx, tz, (one - wx) * wz)
-            let d = stripe(hash8(nx, nz, g.key), fx - one, pz - one, tx, tz, wx * wz)
+            let wx = vein.fade8(fx)
+            let a = stripe(vein.hash8(cx, cz, g.key), fx, pz, tx, tz, (one - wx) * (one - wz))
+            let b = stripe(vein.hash8(nx, cz, g.key), fx - one, pz, tx, tz, wx * (one - wz))
+            let c = stripe(vein.hash8(cx, nz, g.key), fx, pz - one, tx, tz, (one - wx) * wz)
+            let d = stripe(vein.hash8(nx, nz, g.key), fx - one, pz - one, tx, tz, wx * wz)
             let up = a.up + b.up + c.up + d.up
             let side = a.side + b.side + c.side + d.side
             let even = one / (std.simd.f32x8.sqrt(up * up + side * side) + f8(0.2))
@@ -90,60 +90,17 @@ priv fn cut_piece(g: Gully, mut row: [f32], mut gx: [f32], mut gz: [f32], x: i64
 @derive(Copy) priv struct Stripe { up: simd<f32, 8>, side: simd<f32, 8> }
 
 @inline priv fn stripe(h: simd<u32, 8>, dx: simd<f32, 8>, dz: simd<f32, 8>, tx: simd<f32, 8>, tz: simd<f32, 8>, w: simd<f32, 8>) -> Stripe {
-    let jx = float8(h & u8x(0xffff)) * f8(0.0000091552734375) - f8(0.3)
-    let jz = float8(h >> u8x(16)) * f8(0.0000091552734375) - f8(0.3)
+    let jx = vein.float8(h & u8x(0xffff)) * f8(0.0000091552734375) - f8(0.3)
+    let jz = vein.float8(h >> u8x(16)) * f8(0.0000091552734375) - f8(0.3)
     let phase = ((dx - jx) * tx + (dz - jz) * tz) * f8(STRIPES)
-    let r = phase - floor8(phase + f8(0.5))
+    let r = phase - vein.floor8(phase + f8(0.5))
     let a = abs8(r) * f8(2.0)
     let up = f8(1.0) - a * a * (f8(6.0) - a * f8(4.0))
     let side = r * f8(7.64) * (f8(1.0) - a)
     Stripe { up: up * w, side: side * w }
 }
 
-@derive(Copy) priv struct Base { cell: i64, part: f32 }
-
-priv fn base_of(x: i64, period: f64) -> Base {
-    let at = x.to_f64() / period
-    let cell = at.floor()
-    Base { cell: cell.to_i64(), part: (at - cell).to_f32() }
-}
-
 @inline priv fn f8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
 @inline priv fn u8x(x: u32) -> simd<u32, 8> { std.simd.u32x8.splat(x) }
 
-// std.simd converts between floats and integers one lane at a time, so these go through the bits of a float instead.
-const SNAP: f32 = 12582912.0
-const SNAP_BITS: u32 = 0x4b400000
-
-@inline priv fn bits8(v: simd<f32, 8>) -> simd<u32, 8> {
-    let b = [0u8; 32]
-    std.simd.f32x8.store(v, mut b, 0)
-    std.simd.u32x8.load(b, 0)
-}
-
-@inline priv fn float8(v: simd<u32, 8>) -> simd<f32, 8> {
-    let b = [0u8; 32]
-    std.simd.u32x8.store(v | u8x(0x4b000000), mut b, 0)
-    std.simd.f32x8.load(b, 0) - f8(8388608.0)
-}
-
-@inline @overflow(wrap)
-priv fn hash8(x: simd<u32, 8>, z: simd<u32, 8>, key: u32) -> simd<u32, 8> {
-    let h = (x * u8x(0x9e3779b1)) ^ (z * u8x(0x85ebca77)) ^ u8x(key)
-    h = (h ^ (h >> u8x(15))) * u8x(0x2c1b3c6d)
-    h = (h ^ (h >> u8x(12))) * u8x(0x297a2d39)
-    h ^ (h >> u8x(15))
-}
-
-@inline priv fn floor8(v: simd<f32, 8>) -> simd<f32, 8> {
-    let near = (v + f8(SNAP)) - f8(SNAP)
-    std.simd.f32x8.select(near > v, near - f8(1.0), near)
-}
-
-@inline @overflow(wrap)
-priv fn lattice(whole: simd<f32, 8>, base: i64) -> simd<u32, 8> {
-    bits8(whole + f8(SNAP)) - u8x(SNAP_BITS) + u8x((base & 0xffffffff).to_u32())
-}
-
-@inline priv fn fade8(t: simd<f32, 8>) -> simd<f32, 8> { t * t * t * (t * (t * f8(6.0) - f8(15.0)) + f8(10.0)) }
 @inline priv fn abs8(v: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.max(v, -v) }

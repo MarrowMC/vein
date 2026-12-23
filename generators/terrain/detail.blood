@@ -41,21 +41,42 @@ priv fn band(w: vein.World, p: Plan, mut c: vein.Column, bands: [f32], steep: [f
     let s = w.stream("terrain.beds")
     let sway = [0.0f32; 1600]
     let tilt = vein.Noise { stream: w.stream("terrain.bed_tilt"), period: 1400.0, octaves: 6, gain: 0.42 }
-    tilt.fill2(mut sway, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    fill_smooth(tilt, mut sway, c)
     let patch = [0.0f32; 1600]
     let bare = vein.Noise { stream: w.stream("terrain.bare_rock"), period: 900.0, octaves: 4, gain: 0.55 }
-    bare.fill2(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    fill_smooth(bare, mut patch, c)
+    let last = std.f32.MAX
+    let ledge: f32 = 0.0
+    let hard: f32 = 0.0
     for i in 0..c.height.len() {
         let much = sharp * ease(0.45, 0.75, bands[i] + patch[i] * 0.9) * ease(0.35, 0.95, steep[i])
         if much > 0.0 {
             let at = (c.height[i] + sway[i] * 70.0) / BEDS
             let bed = at.floor()
             let f = at - bed
-            let bits = s.at2(bed.to_i64(), 0)
-            let ledge = vein.between(bits, 0.3, 0.82)
-            let hard = vein.unit(vein.mix(bits)).sqrt()
+            if bed != last {
+                let bits = s.at2(bed.to_i64(), 0)
+                ledge = vein.between(bits, 0.3, 0.82)
+                hard = vein.unit(vein.mix(bits)).sqrt()
+                last = bed
+            }
             let rest = if f < ledge { 0.22 * f / ledge } else { 0.22 + 0.78 * ease(ledge, ledge + (1.0 - ledge) * 0.55, f) }
             c.height[i] += (rest - f) * BEDS * much * hard
+        }
+    }
+}
+
+/// Noise with no bumps under 40 steps wide, worked out at every fourth point of a column and drawn straight between.
+priv fn fill_smooth(n: vein.Noise, mut out: [f32], c: vein.Column) {
+    let some = [0.0f32; 176]
+    n.fill2(mut some, 16, c.x0, c.z0, c.step * 4)
+    for k in 0..vein.COLUMN_SIDE {
+        let from = k / 4 * 16
+        let t = (k % 4).to_f32() * 0.25
+        for i in 0..vein.COLUMN_SIDE {
+            let at = from + i / 4
+            let u = (i % 4).to_f32() * 0.25
+            out[k * vein.COLUMN_SIDE + i] = mix(mix(some[at], some[at + 1], u), mix(some[at + 16], some[at + 17], u), t)
         }
     }
 }
