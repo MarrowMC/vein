@@ -2,7 +2,7 @@ namespace vein.engine
 
 test "a patch pattern gives every part of its range about the same ground" {
     let out = std.Vec.filled<f32>(256 * 256, 0.0)
-    vein.Noise { stream: vein.Stream.named(3, "ground.patch"), period: 48.0, octaves: 3 }.fill2(mut out, 256, 0, 0, 7)
+    vein.Noise { stream: vein.Stream.named(3, "ground.patch"), period: 48.0, octaves: 3 }.fill2(mut out, 256, 0, 0, 5)
     let parts = [0u64; 5]
     for v in out { parts[std.num.min((share_of(v) * 5.0).to_u64(), 4)] += 1 }
     for n in parts { assert n * 100 > out.len() * 13 && n * 100 < out.len() * 27 }
