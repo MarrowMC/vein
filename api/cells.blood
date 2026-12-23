@@ -12,6 +12,10 @@ pub fn Cells.fill2(c: Cells, mut out: [u32], width: u64, dx: [f32], dz: [f32], x
     let offs = [0.0f32; 8]
     for i in 0..8 { offs[i] = (i.to_i64() * step).to_f32() }
     let along = std.simd.f32x8.load_slice(offs, 0)
+    if c.only(along, width, dx[0..out.len()], dz[0..out.len()], x, z, step) is .Some(id) {
+        for i in 0..out.len() { out[i] = id }
+        return
+    }
     for k in 0..out.len() / width {
         let pz = lattice_point(z + k.to_i64() * step, c.period.to_f64())
         let i: u64 = 0
@@ -24,6 +28,59 @@ pub fn Cells.fill2(c: Cells, mut out: [u32], width: u64, dx: [f32], dz: [f32], x
             i += 8
         }
     }
+}
+
+/// The one cell a whole grid lies in, when the next nearest is farther from its middle by more than the grid is wide.
+priv fn Cells.only(c: Cells, along: simd<f32, 8>, width: u64, dx: [f32], dz: [f32], x: i64, z: i64, step: i64) -> Option<u32> {
+    let west = f8(1.0e30)
+    let east = f8(-1.0e30)
+    let north = f8(1.0e30)
+    let south = f8(-1.0e30)
+    for k in 0..dx.len() / width {
+        let down = f8((k.to_i64() * step).to_f32())
+        let i: u64 = 0
+        while i < width {
+            let u = along + f8((i.to_i64() * step).to_f32()) + std.simd.f32x8.load_slice(dx, k * width + i)
+            let v = down + std.simd.f32x8.load_slice(dz, k * width + i)
+            west = std.simd.f32x8.min(west, u)
+            east = std.simd.f32x8.max(east, u)
+            north = std.simd.f32x8.min(north, v)
+            south = std.simd.f32x8.max(south, v)
+            i += 8
+        }
+    }
+    let x0 = std.simd.f32x8.reduce_min(west) / c.period
+    let x1 = std.simd.f32x8.reduce_max(east) / c.period
+    let z0 = std.simd.f32x8.reduce_min(north) / c.period
+    let z1 = std.simd.f32x8.reduce_max(south) / c.period
+    let across = ((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)).sqrt()
+    if across > 1.0 { return .None }
+    let px = lattice_point(x, c.period.to_f64())
+    let pz = lattice_point(z, c.period.to_f64())
+    let u = px.part + (x0 + x1) * 0.5
+    let v = pz.part + (z0 + z1) * 0.5
+    let near: f32 = 100.0
+    // No cell outside the nine looked at has its middle nearer than this.
+    let next: f32 = 1.1
+    let id: u32 = 0
+    for gz in 0..3 {
+        for gx in 0..3 {
+            let qu = u.floor() + gx.to_f32() - 1.0
+            let qv = v.floor() + gz.to_f32() - 1.0
+            let h = std.simd.u32x8.lane(hash8(lattice(f8(qu), px.cell), lattice(f8(qv), pz.cell), (c.stream.key & 0xffffffff).to_u32()), 0)
+            let du = qu + 0.1 + (h & 0xffff).to_f32() * (0.8 / 65536.0) - u
+            let dv = qv + 0.1 + (h >> 16).to_f32() * (0.8 / 65536.0) - v
+            let d = (du * du + dv * dv).sqrt()
+            if d < near {
+                next = next.min(near)
+                near = d
+                id = h
+            } else {
+                next = next.min(d)
+            }
+        }
+    }
+    if next - near > across + 0.001 { .Some(id) } else { .None }
 }
 
 @inline priv fn nearest8(u: simd<f32, 8>, v: simd<f32, 8>, x: i64, z: i64, key: u32) -> simd<u32, 8> {
