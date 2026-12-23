@@ -1,0 +1,50 @@
+namespace vein.erosion
+
+/// The ground as the first streams see it: ruffled at every size, and falling away from the border toward the middle
+/// except where a gate's river comes through. Streams that start on it branch and wander like real ones.
+priv fn first_ways(w: vein.World, a: vein.Atlas, bits: [u64]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let out = std.Vec.filled<f32>(a.height.len(), 0.0)
+    let rough = w.knob("erosion.roughness")
+    let ruffles = vein.Noise { stream: w.stream("erosion.first_ways"), period: 5200.0, octaves: 7, gain: 0.62 }
+    let wide = w.realm.to_f32() * 0.25
+    std.tasks.par_for_chunks_mut(mut out, a.side) { k, mut row =>
+        ruffles.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
+        for i in 0..a.side {
+            let at = k * a.side + i
+            let h = a.height[at]
+            let gate = gate_distance(a, a.x(i).to_f32(), a.z(k).to_f32())
+            let near = (1.0 - (a.edge[at] / wide).max(0.0).min(1.0)) * (gate / wide).min(1.0)
+            let grain = (bits[at] >> 48).to_f32() / 65536.0
+            row[i] = h + near * near * 700.0 + (row[i] * (50.0 + h * 0.3) + grain * 12.0) * rough
+        }
+    }
+    out
+}
+
+priv fn gate_distance(a: vein.Atlas, x: f32, z: f32) -> f32 {
+    let best: f32 = 1000000000.0
+    for g in a.gates { best = best.min((g.x - x) * (g.x - x) + (g.z - z) * (g.z - z)) }
+    best.sqrt()
+}
+
+/// Lets the land sink from the border of a realm toward its middle and ruffles it, so that water has somewhere to go.
+/// Both realms at a border work out the same ground there, since only the distance to it counts.
+priv fn sink_middle(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
+    let depth = w.knob("erosion.basin_depth")
+    let rough = w.knob("erosion.roughness")
+    let ruffles = vein.Noise { stream: w.stream("erosion.ruffles"), period: 2600.0, octaves: 5, gain: 0.6 }
+    let height = std.mem.take(mut a.height)
+    let wide = w.realm.to_f32() * 0.25
+    std.tasks.par_for_chunks_mut(mut height, a.side) { k, mut row =>
+        let ruffle = std.Vec.filled<f32>(a.side, 0.0)
+        ruffles.fill2(mut ruffle, a.side, a.x0, a.z(k), a.cell)
+        for i in 0..a.side {
+            let h = row[i]
+            if h <= 0.0 { continue }
+            let t = (a.edge[k * a.side + i].abs() / wide).min(1.0)
+            let sunk = (h * 0.45).min(depth) * t * t * (3.0 - 2.0 * t)
+            row[i] = (h - sunk + ruffle[i] * rough * (4.0 + h * 0.03) * (h * 0.1).min(1.0)).max(0.5)
+        }
+    }
+    a.height = move height
+}

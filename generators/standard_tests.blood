@@ -89,3 +89,36 @@ test "a square across a border is the same whichever realm was opened first" {
 test "every name that Vein's own covers and biomes use exists" {
     provide { std.tasks.PoolTasks, Stages } { assert small()?.world.missing.is_empty() }
 }
+
+test "rivers run downhill to the sea or a gate, and both realms lay the same crossing" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let l = small()?
+        vein.engine.open_far(mut l, HOME)
+        let g = l.far_atlas(HOME)?.gates[0]
+        vein.engine.open_near(mut l, g.from)
+        vein.engine.open_near(mut l, g.to)
+        let shared: u64 = 0
+        for r in [g.from, g.to] {
+            let a = l.near_atlas(r)?
+            assert a.rivers.len() > 0
+            for p in a.rivers {
+                assert p.level_b <= p.level_a && p.level_b >= 0.0
+                if p.level_a == g.level && p.level_b == g.level && p.discharge == g.flow && ((p.ax + p.bx) * 0.5 - g.x).abs() < 1.0 { shared += 1 }
+            }
+            for i in 0..a.down.len() {
+                let to = a.down[i].to_u64()
+                if to == i || a.down[to].to_u64() != to || a.height[to] <= 0.0 { continue }
+                let near_gate = false
+                for h in a.gates { if (a.x(to % a.side).to_f32() - h.x).abs() < 200.0 && (a.z(to / a.side).to_f32() - h.z).abs() < 200.0 { near_gate = true } }
+                assert near_gate
+            }
+        }
+        assert shared == 2
+        let cx = g.x.to_i64().div_floor(32)
+        let cz = g.z.to_i64().div_floor(32)
+        vein.engine.reach(mut l, cx, cz, 1, 1, 1)
+        let c = vein.engine.column(l, cx, cz, 1)?
+        let at = c.at((g.x.to_i64() - cx * 32).to_u64(), (g.z.to_i64() - cz * 32).to_u64())
+        assert c.water[at] == g.level && c.height[at] < g.level
+    }
+}
