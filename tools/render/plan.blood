@@ -20,7 +20,7 @@ pub struct Tree {
 @derive(Copy, Eq, Hash) pub struct Leaf { step: i64, cx: i64, cz: i64 }
 
 /// The square of regional size it lies in, so realms are asked for once and not for every leaf.
-priv fn Leaf.regional(f: Leaf) -> Leaf {
+pub fn Leaf.regional(f: Leaf) -> Leaf {
     if f.step >= 64 { return f }
     Leaf { step: 64, cx: f.cx.div_floor(64 / f.step), cz: f.cz.div_floor(64 / f.step) }
 }
