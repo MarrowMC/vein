@@ -5,23 +5,23 @@ namespace vein.biomes
 priv fn settle(w: vein.World, temperature: [f32], rain: [f32], height: [f32], width: u64, x: i64, z: i64, step: i64, mut out: [u16]) {
     let size = w.knob("biomes.size")
     let n = out.len()
-    // The bend has no bump narrower than a tenth of `size`, so a few points of it are enough.
+    // The bend has no bump narrower than a twentieth of `size`, so a few points of it are enough.
     let mesh: i64 = 1
-    while (mesh * 2).to_f32() <= size / 50.0 { mesh *= 2 }
+    while (mesh * 2).to_f32() <= size / 100.0 { mesh *= 2 }
     let edge = [0.0f32; 1600]
     let dx = [0.0f32; 1600]
     let dz = [0.0f32; 1600]
     lay(vein.Noise { stream: w.stream("biomes.edge"), period: 160.0, octaves: 3 }, mut edge[0..n], width, x, z, step, 1)
-    lay(vein.Noise { stream: w.stream("biomes.bend_x"), period: size * 0.8, octaves: 4 }, mut dx[0..n], width, x, z, step, mesh)
-    lay(vein.Noise { stream: w.stream("biomes.bend_z"), period: size * 0.8, octaves: 4 }, mut dz[0..n], width, x, z, step, mesh)
+    lay(vein.Noise { stream: w.stream("biomes.bend_x"), period: size * 0.8, octaves: 5, gain: 0.65 }, mut dx[0..n], width, x, z, step, mesh)
+    lay(vein.Noise { stream: w.stream("biomes.bend_z"), period: size * 0.8, octaves: 5, gain: 0.65 }, mut dz[0..n], width, x, z, step, mesh)
     let warm = [0.0f32; 1600]
     let wet = [0.0f32; 1600]
     for i in 0..n {
         // A little noise in the climate makes two biomes meet in patches instead of along a line.
         warm[i] = temperature[i] + edge[i] * 0.8
         wet[i] = rain[i] + edge[i] * 60.0
-        dx[i] = dx[i] * size * 0.55 + edge[i] * 12.0
-        dz[i] = dz[i] * size * 0.55 - edge[i] * 12.0
+        dx[i] = dx[i] * size * 1.1 + edge[i] * 24.0
+        dz[i] = dz[i] * size * 1.1 - edge[i] * 24.0
     }
     let cells = [0u32; 1600]
     vein.Cells { stream: w.stream("biomes.cell"), period: size }.fill2(mut cells[0..n], width, dx[0..n], dz[0..n], x, z, step)
