@@ -84,6 +84,7 @@ priv fn starts_well(seed: u64) -> bool needs { vein.Pipeline } fails { vein.Unlo
     let c = vein.engine.column(l, s.x.div_floor(32), s.z.div_floor(32), 1)?
     let at = c.at(s.x.rem_floor(32).to_u64(), s.z.rem_floor(32).to_u64())
     vein.engine.in_the_open(l, s)? && c.height[at] >= 3.0 && c.water[at] <= c.height[at] && c.slope[at] <= 0.35 && s.y == c.height[at].ceil().to_i64() + 1
+}
 
 test "a block of land is closed, faces outward, and its top is in the picture where it is said to be" {
     provide { std.tasks.PoolTasks, vein.standard.Stages } {
