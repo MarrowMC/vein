@@ -32,14 +32,13 @@ pub fn find_vents(w: vein.World, m: Motion, a: vein.Atlas) -> Vec<Vent> {
     out
 }
 
-/// Marks each point with how close it is to a volcano's middle: 1 there, 0 at its foot.
-pub fn raise_vents(w: vein.World, vents: [Vent], mut row: [Spot], x: i64, z: i64, step: i64) {
+/// Marks each point with how close it is to a volcano's middle: 1 there, 0 at its foot. `out` is room for one row.
+pub fn raise_vents(w: vein.World, vents: [Vent], mut out: [f32], mut row: [Spot], x: i64, z: i64, step: i64) {
     let wide = row.len().to_i64() * step
     let lobes = vein.Noise { stream: w.stream("tectonics.volcano_shape"), period: w.knob("tectonics.volcano_width") * 0.4, octaves: 4, gain: 0.45 }
     for v in vents {
         let dz = (z - v.z).to_f32()
         if dz.abs() < v.reach * 1.15 && v.x.to_f32() + v.reach * 1.15 > x.to_f32() && v.x.to_f32() - v.reach * 1.15 < (x + wide).to_f32() {
-            let out = std.Vec.filled<f32>(row.len(), 0.0)
             lobes.fill2(mut out, row.len(), x, z, step)
             for i in 0..row.len() {
                 let dx = (x + i.to_i64() * step - v.x).to_f32()

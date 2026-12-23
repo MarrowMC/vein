@@ -14,6 +14,9 @@ pub layer Stage: vein.Tectonics needs { std.tasks.Tasks } {
     fn atlas(w: vein.World, mut a: vein.Atlas) { drift(w, mut a) }
 }
 
+/// Rows one task works through, reusing its buffers.
+const ROWS: u64 = 16
+
 /// Everything about one point: its plate, the push on it, and how old and worn its mountains are.
 @derive(Copy) pub struct Spot { pub plate: u16, pub push: f32, pub age: f32, pub vent: f32 }
 
@@ -22,9 +25,15 @@ priv fn drift(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let vents = find_vents(w, m, a)
     let lift = w.knob("tectonics.uplift")
     let all = std.Vec.filled<Spot>(a.side * a.side, Spot { plate: 0, push: 0.0, age: 0.0, vent: 0.0 })
-    std.tasks.par_for_chunks_mut(mut all, a.side) { k, mut row =>
-        m.fill(mut row, a.x0, a.z(k), a.cell)
-        raise_vents(w, vents, mut row, a.x0, a.z(k), a.cell)
+    let side = a.side
+    std.tasks.par_for_chunks_mut(mut all, side * ROWS) { block, mut rows =>
+        let room = Room.new(m, side)
+        for r in 0..rows.len() / side {
+            let at = r * side
+            let z = a.z(block * ROWS + r)
+            m.fill(mut room, mut rows[at..at + side], a.x0, z, a.cell)
+            raise_vents(w, vents, mut room.dx, mut rows[at..at + side], a.x0, z, a.cell)
+        }
     }
     let age = std.Vec.filled<f32>(all.len(), 0.0)
     let volcano = std.Vec.filled<f32>(all.len(), 0.0)

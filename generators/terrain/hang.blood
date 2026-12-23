@@ -3,42 +3,39 @@ namespace vein.terrain
 const REACH: f32 = 96.0
 const HEAD: u64 = 48
 
-/// Marks how far, in density, rock may bulge or be undercut. It grows with the slope and is 0 on every crest and in every
+/// How far rock may bulge or be undercut at each point. It grows with the slope and is 0 on every crest and in every
 /// hollow, so the ground always climbs on past each bulge and nothing is left floating.
-pub fn mark_hang(w: vein.World, mut c: vein.Column) {
-    let much = w.knob("terrain.overhangs") * unit(2.0 - c.step.to_f32() / 2.0)
+priv fn hang_of(w: vein.World, c: vein.Column) -> [f32; 1600] {
+    let out = [0.0f32; 1600]
+    let much = 11.0 * w.knob("terrain.overhangs") * unit(2.0 - c.step.to_f32() / 2.0)
+    if much <= 0.0 { return out }
     let side = vein.COLUMN_SIDE
-    let hang = std.Vec.filled<f32>(vein.COLUMN_AREA, 0.0)
-    let most: f32 = 0.0
-    if much > 0.0 {
-        let steep = [0.0f32; 1600]
-        let inv = 0.5 / c.step.to_f32()
-        for k in 1..side - 1 {
-            for i in 1..side - 1 {
-                let at = k * side + i
-                let dx = (c.height[at + 1] - c.height[at - 1]) * inv
-                let dz = (c.height[at + side] - c.height[at - side]) * inv
-                steep[at] = (dx * dx + dz * dz).sqrt()
-            }
-        }
-        for k in 2..side - 2 {
-            for i in 2..side - 2 {
-                let at = k * side + i
-                let s = steep[at].min(steep[at - 1]).min(steep[at + 1]).min(steep[at - side]).min(steep[at + side])
-                hang[at] = (8.0 * s * much * ease(0.8, 1.7, s)).min(REACH)
-                most = most.max(hang[at])
-            }
+    let inv = 1.0 / (6.0 * c.step.to_f32())
+    for k in 4..side - 4 {
+        for i in 4..side - 4 {
+            let at = k * side + i
+            let dx = (c.height[at + 3] - c.height[at - 3]) * inv
+            let dz = (c.height[at + 3 * side] - c.height[at - 3 * side]) * inv
+            let s = (dx * dx + dz * dz).sqrt()
+            out[at] = (much * s * ease(0.7, 1.3, s)).min(REACH)
         }
     }
+    out
+}
+
+/// Tells the engine how far this column's faces may lean out.
+pub fn allow_hang(w: vein.World, mut c: vein.Column) {
+    let most: f32 = 0.0
+    for a in hang_of(w, c) { most = most.max(a) }
     c.above = c.above.max(most)
     c.below = c.below.max(most)
-    c.extra.put("terrain.hang", move hang)
 }
 
 /// Bulges, hollows and beds of harder rock in every steep face. Nothing is hollowed out under water.
 pub fn carve_faces(w: vein.World, c: vein.Column, mut cube: vein.Cube) {
-    let .Some(hang) = c.extra.find("terrain.hang") else { return }
-    if c.above <= 0.0 || !near_face(c, hang.view_of(), cube) { return }
+    if c.above <= 0.0 { return }
+    let hang = hang_of(w, c)
+    if !near_face(c, hang, cube) { return }
     let lumps = [0.0f32; 1872]
     let s = vein.Noise { stream: w.stream("terrain.lumps"), period: 52.0, octaves: 2, gain: 0.4 }
     s.fill3(mut lumps, 16, 9, cube.x, cube.y, cube.z, cube.step * 4)
@@ -48,7 +45,7 @@ pub fn carve_faces(w: vein.World, c: vein.Column, mut cube: vein.Cube) {
     for z in 0..vein.CUBE_SIDE {
         for x in 0..vein.CUBE_SIDE {
             let at = c.at(x, z)
-            let a = hang[at]
+            let a = hang[at].min(c.above)
             if a > 0.0 {
                 let top = c.height[at]
                 let base = cube.y.to_f32() + 0.5

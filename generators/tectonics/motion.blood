@@ -28,24 +28,33 @@ pub fn Motion.new(w: vein.World) -> Motion {
 
 const BEND: f32 = 0.55
 
-/// One row of points, `step` apart.
-pub fn Motion.fill(m: Motion, mut out: [Spot], x: i64, z: i64, step: i64) {
-    let n = out.len()
-    let dx = std.Vec.filled<f32>(n, 0.0)
-    let dz = std.Vec.filled<f32>(n, 0.0)
-    let range = std.Vec.filled<f32>(n, 0.0)
-    let worn = std.Vec.filled<f32>(n, 0.0)
-    m.bend_x.fill2(mut dx, n, x, z, step)
-    m.bend_z.fill2(mut dz, n, x, z, step)
-    for i in 0..n {
-        dx[i] *= m.size * BEND
-        dz[i] *= m.size * BEND
+/// Buffers for one row, kept from row to row.
+pub struct Room { pub dx: Vec<f32>, priv dz: Vec<f32>, priv range: Vec<f32>, priv worn: Vec<f32>, priv around: Around }
+
+/// Room for rows of `wide` points.
+pub fn Room.new(m: Motion, wide: u64) -> Room {
+    Room {
+        dx: std.Vec.filled<f32>(wide, 0.0)
+        dz: std.Vec.filled<f32>(wide, 0.0)
+        range: std.Vec.filled<f32>(wide, 0.0)
+        worn: std.Vec.filled<f32>(wide, 0.0)
+        around: Around.new(m.plates)
     }
-    m.old.bend2(mut range, n, dx, dz, x, z, step)
-    m.age.fill2(mut worn, n, x, z, step)
-    let around = Around.new(m.plates)
+}
+
+/// One row of points, `step` apart.
+pub fn Motion.fill(m: Motion, mut r: Room, mut out: [Spot], x: i64, z: i64, step: i64) {
+    let n = out.len()
+    m.bend_x.fill2(mut r.dx, n, x, z, step)
+    m.bend_z.fill2(mut r.dz, n, x, z, step)
     for i in 0..n {
-        out[i] = m.spot(mut around, x + i.to_i64() * step, z, dx[i], dz[i], range[i], worn[i])
+        r.dx[i] *= m.size * BEND
+        r.dz[i] *= m.size * BEND
+    }
+    m.old.bend2(mut r.range, n, r.dx, r.dz, x, z, step)
+    m.age.fill2(mut r.worn, n, x, z, step)
+    for i in 0..n {
+        out[i] = m.spot(mut r.around, x + i.to_i64() * step, z, r.dx[i], r.dz[i], r.range[i], r.worn[i])
     }
 }
 

@@ -9,7 +9,8 @@ pub fn detail(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
     for k in 0..side { lean(c.height, side, k, c.step, mut gx[k * side..k * side + side], mut gz[k * side..k * side + side]) }
     let steep = [0.0f32; 1600]
     for i in 0..steep.len() { steep[i] = (gx[i] * gx[i] + gz[i] * gz[i]).sqrt() }
-    for g in gullies(w, p, c.step, a.cell) {
+    for n in 0..SIZES {
+        let g = Gully.nth(w, p, n, c.step, a.cell)
         for k in 0..side {
             let at = k * side
             cut_row(g, mut c.height[at..at + side], mut gx[at..at + side], mut gz[at..at + side], c.x0, c.z0 + k.to_i64() * c.step, c.step)
@@ -21,7 +22,7 @@ pub fn detail(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
     let most: f32 = 0.0
     for t in tall { most = most.max(t.abs()) }
     if most > 4.0 { raise_towers(w, mut c, tall) }
-    mark_hang(w, mut c)
+    allow_hang(w, mut c)
 }
 
 priv fn spread(a: vein.Atlas, name: str, c: vein.Column) -> [f32; 1600] {

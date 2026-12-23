@@ -1,0 +1,57 @@
+namespace vein.terrain
+
+/// The same cut as `cut_row`, one point at a time and in plain numbers.
+priv fn slow_cut(g: Gully, x: i64, z: i64, sx: f32, sz: f32) -> f32 {
+    let steep = (sx * sx + sz * sz).sqrt()
+    let tall = g.strength * g.wave * steep / (1.0 + steep * 0.35)
+    let px = x.to_f64() / g.cell
+    let pz = z.to_f64() / g.cell
+    let up: f32 = 0.0
+    let side: f32 = 0.0
+    for n in 0..4i64 {
+        let cx = px.floor().to_i64() + n % 2
+        let cz = pz.floor().to_i64() + n / 2
+        let dx = (px - cx.to_f64()).to_f32()
+        let dz = (pz - cz.to_f64()).to_f32()
+        let h = slow_hash((cx & 0xffffffff).to_u32(), (cz & 0xffffffff).to_u32(), g.key)
+        let jx = (h & 0xffff).to_f32() / 65536.0 * 0.6 - 0.3
+        let jz = (h >> 16).to_f32() / 65536.0 * 0.6 - 0.3
+        let turns = ((dz - jz) * sx - (dx - jx) * sz) / steep * STRIPES
+        let r = turns - (turns + 0.5).floor()
+        let a = r.abs() * 2.0
+        let near = slow_fade(1.0 - dx.abs()) * slow_fade(1.0 - dz.abs())
+        up += near * (1.0 - 6.0 * a * a + 4.0 * a * a * a)
+        side += near * 7.64 * r * (1.0 - a)
+    }
+    let crest = ((1.0 - up / ((up * up + side * side).sqrt() + 0.2)) * 0.5).max(0.0016).sqrt()
+    tall * (1.273 - 2.0 * crest)
+}
+
+priv fn slow_fade(t: f32) -> f32 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
+
+@overflow(wrap)
+priv fn slow_hash(x: u32, z: u32, key: u32) -> u32 {
+    let h = (x * 0x9e3779b1) ^ (z * 0x85ebca77) ^ key
+    h = (h ^ (h >> 15)) * 0x2c1b3c6d
+    h = (h ^ (h >> 12)) * 0x297a2d39
+    h ^ (h >> 15)
+}
+
+test "eight at a time matches one at a time" {
+    let g = Gully { key: 77, cell: 192.0, wave: 128.0, strength: 0.115 }
+    for k in 0..16i64 {
+        let z = k * 37 - 300
+        let row = [0.0f32; 40]
+        let gx = [0.0f32; 40]
+        let gz = [0.0f32; 40]
+        for i in 0..40 {
+            gx[i] = 0.3 + i.to_f32() * 0.05
+            gz[i] = 0.9 - k.to_f32() * 0.1
+        }
+        cut_row(g, mut row, mut gx, mut gz, -100, z, 5)
+        for i in 0..40 {
+            let slow = slow_cut(g, i.to_i64() * 5 - 100, z, 0.3 + i.to_f32() * 0.05, 0.9 - k.to_f32() * 0.1)
+            assert (row[i] - slow).abs() < 0.05
+        }
+    }
+}

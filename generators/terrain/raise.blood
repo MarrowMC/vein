@@ -1,5 +1,8 @@
 namespace vein.terrain
 
+/// Rows one task works through, reusing its buffers.
+const ROWS: u64 = 16
+
 /// The shape of a point: its height, how tall the rock towers on it stand, and how strongly its slopes break into bands.
 @derive(Copy) pub struct Ground { pub height: f32, pub towers: f32, pub bands: f32 }
 
@@ -15,21 +18,25 @@ pub fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let vents = layer_of(a, "tectonics.volcano")
     let titans = find_titans(w, p, a)
     let all = std.Vec.filled<Ground>(n, Ground { height: 0.0, towers: 0.0, bands: 0.0 })
-    std.tasks.par_for_chunks_mut(mut all, side) { k, mut row =>
-        let f = Fields.row(w, p, Line { x: a.x0, z: a.z(k), step: a.cell, wide: side })
-        for i in 0..side {
-            let at = k * side + i
-            let here = Place {
-                land: a.land[at]
-                push: a.stress[at]
-                uplift: a.uplift[at]
-                age: ages[at]
-                vent: vents[at]
-                edge: a.edge[at]
+    std.tasks.par_for_chunks_mut(mut all, side * ROWS) { block, mut rows =>
+        let f = Fields.new(side)
+        for r in 0..rows.len() / side {
+            let k = block * ROWS + r
+            f.fill(w, p, a.x0, a.z(k), a.cell)
+            for i in 0..side {
+                let at = k * side + i
+                let here = Place {
+                    land: a.land[at]
+                    push: a.stress[at]
+                    uplift: a.uplift[at]
+                    age: ages[at]
+                    vent: vents[at]
+                    edge: a.edge[at]
+                }
+                rows[r * side + i] = shape(p, here, f, i)
             }
-            row[i] = shape(p, here, f, i)
+            raise_titans(p, titans, a, mut rows[r * side..r * side + side], k)
         }
-        raise_titans(p, titans, a, mut row, k)
     }
     let base = std.Vec.filled<f32>(n, 0.0)
     let towers = std.Vec.filled<f32>(n, 0.0)
@@ -39,15 +46,18 @@ pub fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
         towers[i] = all[i].towers
         bands[i] = all[i].bands
     }
-    let cuts = gullies(w, p, a.cell * 2, 2048)
     let height = std.mem.take(mut a.height)
-    std.tasks.par_for_chunks_mut(mut height, side) { k, mut row =>
+    std.tasks.par_for_chunks_mut(mut height, side * ROWS) { block, mut rows =>
         let gx = std.Vec.filled<f32>(side, 0.0)
         let gz = std.Vec.filled<f32>(side, 0.0)
-        for i in 0..side { row[i] = base[k * side + i] }
-        lean(base, side, k, a.cell, mut gx, mut gz)
-        for g in cuts { cut_row(g, mut row, mut gx, mut gz, a.x0, a.z(k), a.cell) }
-        for v in mut row { v = keep_inside(p, v) }
+        for r in 0..rows.len() / side {
+            let k = block * ROWS + r
+            let at = r * side
+            for i in 0..side { rows[at + i] = base[k * side + i] }
+            lean(base, side, k, a.cell, mut gx, mut gz)
+            for n in 0..SIZES { cut_row(Gully.nth(w, p, n, a.cell, 0), mut rows[at..at + side], mut gx, mut gz, a.x0, a.z(k), a.cell) }
+            for i in at..at + side { rows[i] = keep_inside(p, rows[i]) }
+        }
     }
     a.height = move height
     a.extra.put("terrain.towers", move towers)

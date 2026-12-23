@@ -7,36 +7,40 @@ namespace vein.terrain
 /// meet, the stripes fork and join. Finer sizes follow the sides of coarser ones, so gullies branch.
 @derive(Copy) priv struct Gully { key: u32, cell: f64, wave: f32, strength: f32 }
 
-const STRIPES: f32 = 1.5
-const WIDEST: f32 = 2048.0
-const FINEST: f32 = 8.0
+pub const STRIPES: f32 = 1.5
+priv const WIDEST: f32 = 2048.0
+priv const FINEST: f32 = 8.0
 
-/// The sizes that show on a grid of this step and did not yet show at step `done`. 0 means none were cut yet.
-pub fn gullies(w: vein.World, p: Plan, step: i64, done: i64) -> Vec<Gully> {
-    let s = w.stream("terrain.gullies")
-    let out: Vec<Gully> = []
-    let wave = WIDEST * p.scale
-    let n: u64 = 0
-    while wave >= FINEST {
-        let seen = shows(wave, step) - if done > 0 { shows(wave, done) } else { 0.0 }
-        if seen > 0.0 && p.rough > 0.0 {
-            out.push(Gully {
-                key: (s.fork(n).key >> 32).to_u32()
-                cell: (wave * STRIPES).to_f64()
-                wave
-                strength: 0.115 * p.rough * seen
-            })
-        }
-        wave *= 0.5
-        n += 1
+/// How many sizes there are, from the widest down.
+pub const SIZES: u64 = 14
+
+/// The nth size, as strong as it shows at `step` and did not yet show at step `done`. 0 means none were cut yet.
+pub fn Gully.nth(w: vein.World, p: Plan, n: u64, step: i64, done: i64) -> Gully {
+    let wave = WIDEST * p.scale / (1u64 << n).to_f32()
+    let seen = if wave < FINEST { 0.0 } else { shows(wave, step) - if done > 0 { shows(wave, done) } else { 0.0 } }
+    Gully {
+        key: (w.stream("terrain.gullies").fork(n).key >> 32).to_u32()
+        cell: (wave * STRIPES).to_f64()
+        wave
+        strength: 0.115 * p.rough * seen
     }
-    out
 }
 
 priv fn shows(wave: f32, step: i64) -> f32 { ((wave / step.to_f32() - 2.0) / 2.0).max(0.0).min(1.0) }
 
 /// Cuts one row of points. `gx` and `gz` are its slope along x and z, and take on the slope of the new gullies.
 pub fn cut_row(g: Gully, mut row: [f32], mut gx: [f32], mut gz: [f32], x: i64, z: i64, step: i64) {
+    if g.strength <= 0.0 { return }
+    let from: u64 = 0
+    while from < row.len() {
+        let to = std.num.min(from + 256, row.len())
+        cut_piece(g, mut row[from..to], mut gx[from..to], mut gz[from..to], x + from.to_i64() * step, z, step)
+        from = to
+    }
+}
+
+/// At most 256 points, so a place gets the same value to the last bit in every grid that starts on a multiple of 256.
+priv fn cut_piece(g: Gully, mut row: [f32], mut gx: [f32], mut gz: [f32], x: i64, z: i64, step: i64) {
     let bx = base_of(x, g.cell)
     let bz = base_of(z, g.cell)
     let stride = (step.to_f64() / g.cell).to_f32()
