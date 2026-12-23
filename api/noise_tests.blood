@@ -74,3 +74,13 @@ test "streams with different names or positions differ" {
     assert a.at2(4, 5) != a.at2(5, 4)
     assert a.at2(4, 5) == Stream.named(1, "tectonics").at2(4, 5)
 }
+
+test "a long row matches single points" {
+    let n = Noise { stream: Stream.named(7, "long"), period: 300.0, octaves: 4 }
+    let out = std.Vec.filled<f32>(2064, 0.0)
+    n.fill2(mut out, 1032, -5000, 77, 1)
+    for i in [0u64, 255, 256, 700, 1031] {
+        assert((out[i] - n.at2(-5000 + i.to_i64(), 77)).abs() < 0.002)
+        assert((out[1032 + i] - n.at2(-5000 + i.to_i64(), 78)).abs() < 0.002)
+    }
+}

@@ -34,12 +34,17 @@ pub fn Noise.fill2(n: Noise, mut out: [f32], width: u64, x: i64, z: i64, step: i
     let zero = [0.0f32; 256]
     ramp(mut offs, step)
     for k in 0..out.len() / width {
-        let at = k * width
-        n.warp2(mut out[at..at + width], offs[0..width], zero[0..width], x, z + k.to_i64() * step, step)
+        let from: u64 = 0
+        while from < width {
+            let count = std.num.min(width - from, 256)
+            let at = k * width + from
+            n.warp2(mut out[at..at + count], offs[0..count], zero[0..count], x + from.to_i64() * step, z + k.to_i64() * step, step)
+            from += count
+        }
     }
 }
 
-/// Fills a box stored layer by layer from the bottom, each layer row by row, x first.
+/// Fills a box stored layer by layer from the bottom, each layer row by row, x first. `width` is at most 256.
 pub fn Noise.fill3(n: Noise, mut out: [f32], width: u64, depth: u64, x: i64, y: i64, z: i64, step: i64) {
     let offs = [0.0f32; 256]
     let zero = [0.0f32; 256]
