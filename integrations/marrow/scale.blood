@@ -1,0 +1,57 @@
+namespace vein.marrow
+
+const SLICES: u64 = 24
+
+/// What the colours mean: a bar with numbers and their unit, or the names of what is in sight.
+fn Screen.scale(s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
+    let .Some(shot) = s.shot else { return }
+    if s.layer != shot.layer || s.layer == "relief" { return }
+    if s.flat { glass(marrow.rect(r.x - 4.0, r.y - 8.0, r.w + 4.0, r.h + 26.0)) }
+    for v in s.layers {
+        if v.name != s.layer { continue }
+        if !v.keys.is_empty() { names(shot, r) } else if v.name == "height" && !s.flat { bar(v, vein.setup.ends(shot.low, shot.high), r) } else { bar(v, (v.scale.lo, v.scale.hi), r) }
+    }
+}
+
+priv fn bar(v: vein.look.Layer, span: (f32, f32), r: marrow.Rect) needs { marrow.UiV2 } {
+    let height = v.name == "height"
+    let (lo, hi) = span
+    let x = r.x + r.w - 12.0
+    let each = r.h / SLICES.to_f32()
+    for i in 0..SLICES {
+        let top = hi - (hi - lo) * i.to_f32() / SLICES.to_f32()
+        let bottom = hi - (hi - lo) * (i + 1).to_f32() / SLICES.to_f32()
+        let y = (r.y + i.to_f32() * each).floor()
+        falling(marrow.rect(x, y, 8.0, (r.y + (i + 1).to_f32() * each).floor() - y), solid(paint_of(v, height, span, top)), solid(paint_of(v, height, span, bottom)))
+    }
+    outline(marrow.rect(x - 1.0, r.y - 1.0, 10.0, r.h + 2.0), 0xFFFFFF40)
+    let gap = tick((hi - lo) / 5.0)
+    let n = (lo / gap).ceil()
+    while n * gap <= hi {
+        let y = r.y + (hi - n * gap) / (hi - lo) * r.h
+        flat(marrow.rect(x - 4.0, y, 3.0, 1.0), FAINT)
+        label_before("", if height && n == 0.0 { "sea" } else { vein.setup.short(n * gap) }, x - 6.0, y - 3.0, INK)
+        n += 1.0
+    }
+    label_before("vein.unit", v.unit, x + 7.0, r.y + r.h + 6.0, FAINT)
+}
+
+priv fn paint_of(v: vein.look.Layer, height: bool, span: (f32, f32), at: f32) -> u32 { if height { vein.setup.height_color(v.scale, span, at) } else { v.scale.color(at) } }
+
+/// The nearest round number: 1, 2 or 5 and noughts.
+priv fn tick(v: f32) -> f32 {
+    let unit = 10.0f32.pow((v.ln() / 2.302585).floor())
+    let most = v / unit
+    unit * (if most < 1.5 { 1.0 } else if most < 3.5 { 2.0 } else if most < 7.5 { 5.0 } else { 10.0 })
+}
+
+priv fn names(shot: Shot, r: marrow.Rect) needs { marrow.UiV2 } {
+    let rows = std.num.min((r.h / 11.0).to_u64(), shot.found.len())
+    for i in 0..rows {
+        let y = r.y + i.to_f32() * 11.0
+        let x = r.x + r.w - 12.0
+        flat(marrow.rect(x, y, 8.0, 8.0), solid(shot.found[i].color))
+        outline(marrow.rect(x, y, 8.0, 8.0), 0x00000060)
+        label_before("", shot.found[i].name, x - 4.0, y, INK)
+    }
+}

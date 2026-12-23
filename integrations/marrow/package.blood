@@ -3,7 +3,6 @@ Package {
     caps: [.Scheduler]
     unloaded: ["integrations/marrow/marrow.blood"]
     deps: [
-        Dep { name: "kit_vanilla", caps: [] }
         Dep { name: "marrow", caps: [] }
         Dep { name: "vein" }
         Dep { name: "vein.engine" }

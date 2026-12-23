@@ -55,7 +55,7 @@ test "the key opens the screen on the player and closes it again" {
         marrow.sim_set_gui_screen(sim, true, 7)
         play(sim)
         assert peek() { mut s => s.open && s.me == Place { x: 5000, z: -7001 } }
-        assert says(sim, "Vein")
+        assert says(sim, "Around you") && says(sim, "Mountains")
         press(sim)
         assert !peek() { mut s => s.open }
         assert !marrow.Core.gui_screen_open()
@@ -102,7 +102,7 @@ test "a server that keeps its seed is told apart from a world of one's own" {
     marrow.sim_close(move sim)
 }
 
-test "the thread draws the map, names the views and reads the land, and a slider starts a new world" {
+test "the thread builds the block, then the map, and a dial or another seed starts a new world" {
     let sim = world_of_one()
     provide { std.tasks.PoolTasks } { provide { marrow.SimHostV2(sim) } {
         on_init()
@@ -112,36 +112,47 @@ test "the thread draws the map, names the views and reads the land, and a slider
         play(sim)
         peek() { mut s =>
             s.wide = 64
-            s.hover = .Some(Place { x: 5120, z: -7040 })
+            s.high = 48
+            s.sampled = s.presets.len()
         }
         let state = marrow.Core.state_handle_get()
         scope {
             let t = fork { provide { marrow.SimBackground(state, false) } { on_background() } }
-            assert soon() { mut s => s.chart.is_some() && !s.busy && s.reading != "" }
+            assert soon() { mut s => s.shot.is_some() && !s.busy && !s.views.px.is_empty() }
+            assert peek() { mut s => s.start.is_some() && s.land.px.any({ c => c != 0 }) }
+            peek() { mut s =>
+                s.flat = true
+                s.hover = .Some(Place { x: 5120, z: -7040 })
+            }
+            assert soon() { mut s => s.ask.is_some() && s.reading != "" }
             assert peek() { mut s => s.layers.len() > 5 && s.groups.len() > 2 && s.problem == "" }
             peek() { mut s => s.hide() }
             std.tasks.Task.join_ok(move t)
         }
-        peek() { mut s => s.open = true }
+        peek() { mut s =>
+            s.open = true
+            s.flat = false
+            s.unfilled = ["hardness"]
+        }
         play(sim)
-        assert std.sync.Shared.with_mutex(sim) { mut s => s.sprite_uploads.contains(PICTURE) }
-        peek() { mut s => s.unfilled = ["hardness"] }
+        assert std.sync.Shared.with_mutex(sim) { mut s => s.sprite_uploads.contains(LAND) && s.sprite_uploads.contains(VIEWS) }
+        marrow.sim_click(sim, "vein.more")
+        on_hud_2d()
         play(sim)
-        assert says(sim, "Rivers (closer in)") && says(sim, "Hardness (not made yet)")
-        marrow.sim_click(sim, "vein.view.flow")
+        assert says(sim, "Slope") && says(sim, "Rivers") && !says(sim, "Hardness")
+        marrow.sim_click(sim, "vein.view.slope")
         on_hud_2d()
-        assert peek() { mut s => s.layer == "flow" && s.step == s.cell }
-        play(sim)
-        assert !says(sim, "closer in")
-        peek() { mut s => s.tab = 1 }
-        let (name, before) = peek() { mut s => (s.groups[0].dials[0].knob.name.clone(), s.turn) }
-        marrow.sim_set_slider(sim, "vein.dial.$name", 0.9)
+        assert peek() { mut s => s.layer == "slope" && !s.more }
+        let before = peek() { mut s => s.turn }
+        marrow.sim_set_slider(sim, "vein.dial.terrain.peak_height", 0.9)
         on_hud_2d()
-        assert peek() { mut s => s.changed.contains(name) && s.turn == before + 1 }
-        assert says(sim, "Preview only")
-        marrow.sim_click(sim, "vein.reset")
+        assert peek() { mut s => s.changed.contains("terrain.peak_height") && s.turn == before + 1 }
+        marrow.sim_click(sim, "vein.preset.Islands")
         on_hud_2d()
-        assert peek() { mut s => s.changed.is_empty() }
+        assert peek() { mut s => s.changed.is_empty() && s.settings().lookup("planet.land_share") == .Some(0.2) }
+        marrow.sim_click(sim, "vein.reseed")
+        on_hud_2d()
+        assert peek() { mut s => s.seed != .Some(42) && s.start.is_none() }
         on_shutdown()
     } }
     marrow.sim_close(move sim)
@@ -183,7 +194,7 @@ test "the thread leaves at once when the game asks it to, or when nobody looks" 
             s.wide = 64
         }
         provide { marrow.SimBackground(state, true) } { on_background() }
-        assert peek() { mut s => s.chart.is_none() }
+        assert peek() { mut s => s.shot.is_none() && s.start.is_none() }
         on_shutdown()
     } }
     marrow.sim_close(move sim)
@@ -211,4 +222,75 @@ fn soon(f: (mut Screen) -> bool) -> bool needs { marrow.Core } {
         let _ = rest.wait_timeout(10_000_000)
     }
     false
+}
+
+test "scrolling takes the block nearer in small steps, then a finer block, and back out to all of it" {
+    let s = Screen {}
+    for _ in 0..3 { s.approach(true) }
+    assert s.step == FIRST_STEP && s.eye.zoom > 1.6
+    s.approach(true)
+    assert s.step == FIRST_STEP / 2 && s.eye.zoom == 1.0
+    s.approach(false)
+    assert s.step == FIRST_STEP
+    for _ in 0..60 { s.approach(true) }
+    assert s.step == CLOSEST_BLOCK && s.eye.zoom < 2.0
+    for _ in 0..60 { s.approach(false) }
+    assert s.step == WIDEST && (s.eye.zoom - 1.0).abs() < 0.01
+}
+
+test "the land that is looked at follows the player, the start, or whoever moved the map" {
+    let s = Screen { wide: 64, high: 64 }
+    s.show(Place { x: 100, z: 200 })
+    s.belongs(7)
+    assert s.wish().round == .Some(Place { x: 100, z: 200 })
+    s.reseed(8)
+    assert s.wish().round == .None && s.mark().is_none()
+    s.found_start(Place { x: -5, z: 6 })
+    assert s.mark() == .Some(Place { x: -5, z: 6 }) && s.x == -5.0
+    s.belongs(7)
+    assert s.seed == .Some(8)
+    s.moved = true
+    s.x = 900.0
+    s.found_start(Place { x: -5, z: 6 })
+    assert s.wish().round == .Some(Place { x: 900, z: 6 })
+    s.reseed(7)
+    assert s.wish().round == .Some(Place { x: 100, z: 200 })
+}
+
+fn groups_of_a_world() -> Vec<vein.setup.Group> needs { std.tasks.Tasks } {
+    provide { vein.standard.Stages } {
+        let w = vein.engine.open("a", 1, Map.new()) catch { vein.engine.BadSetting { .. } => return [] }
+        vein.setup.groups(w, [])
+    }
+}
+
+test "all settings can be searched, and a typed seed is looked at" {
+    let sim = world_of_one()
+    provide { std.tasks.PoolTasks } { provide { marrow.SimHostV2(sim) } {
+        on_init()
+        press(sim)
+        marrow.sim_set_gui_screen(sim, true, 7)
+        on_server_tick()
+        let all = groups_of_a_world()
+        peek() { mut s => s.groups = all.clone() }
+        play(sim)
+        std.sync.Shared.with_mutex(sim) { mut s => s.input_values.insert("vein.seed", "glacier") }
+        on_hud_2d()
+        peek() { mut s => s.typing = true }
+        on_hud_2d()
+        assert peek() { mut s => s.seed == .Some(vein.setup.seed_of("glacier")) && s.words == "glacier" }
+        marrow.sim_click(sim, "vein.advanced")
+        on_hud_2d()
+        play(sim)
+        assert says(sim, "All settings")
+        std.sync.Shared.with_mutex(sim) { mut s => s.input_values.insert("vein.search", "no such thing") }
+        on_hud_2d()
+        play(sim)
+        assert says(sim, "Nothing by that name")
+        marrow.sim_click(sim, "vein.back")
+        on_hud_2d()
+        assert !peek() { mut s => s.advanced }
+        on_shutdown()
+    } }
+    marrow.sim_close(move sim)
 }

@@ -80,10 +80,11 @@ priv fn Painter.from_afar(p: Painter, l: vein.Land) -> Vec<u8> needs { vein.Pipe
 }
 
 priv fn hand_over(desk: std.sync.Shared<std.sync.Mutex<Screen>>, ask: Ask, px: Vec<u8>, done: bool) {
-    let c = Chart { ask: ask.clone(), px: px.clone() }
+    let wide = (ask.side * 32).to_u64()
+    let p = Picture { key: MAP, wide, high: wide, px: px.clone() }
     std.sync.Shared.with_mutex(desk) { mut s =>
-        s.chart = .Some(move c)
-        s.sent = false
+        s.map = move p
+        s.ask = .Some(ask.clone())
         s.busy = !done
         s.read = .None
     }

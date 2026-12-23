@@ -15,7 +15,7 @@ pub fn on_chunk_gen() needs { marrow.ChunkGen, std.tasks.Tasks } {
 
 priv fn claim(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
     let bottom = call.world_min_y.to_i64()
-    let settings = standard()
+    let settings: Map<str, f32> = Map.new()
     settings.insert("world.floor", bottom.to_f32())
     settings.insert("world.ceiling", (bottom + call.world_height.to_i64()).to_f32())
     let w = vein.engine.open("minecraft:overworld", call.seed, settings) catch {

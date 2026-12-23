@@ -1,0 +1,60 @@
+namespace vein.setup
+
+/// The presets a new world can start from, the usual one first. They are the files in `profiles/`, for those who
+/// cannot read files.
+pub fn presets() -> Vec<Preset> {
+    [
+        saved("Standard", "A bit of everything.", [])
+        saved("Calm", "Low green hills, wide plains and slow rivers. Easy to build on.", [
+            ("terrain.peak_height", 420.0)
+            ("terrain.ocean_depth", 500.0)
+            ("terrain.roughness", 0.5)
+            ("terrain.hills", 0.6)
+            ("terrain.plateaus", 0.15)
+            ("terrain.canyons", 0.2)
+            ("terrain.pillars", 0.0)
+            ("terrain.cliffs", 0.3)
+            ("terrain.overhangs", 0.3)
+            ("terrain.titans", 0.1)
+            ("tectonics.uplift", 120.0)
+            ("tectonics.volcanoes", 0.3)
+            ("planet.land_share", 0.6)
+        ])
+        saved("Extreme", "Giant ranges, deep canyons and leaning cliffs almost everywhere.", [
+            ("terrain.peak_height", 3600.0)
+            ("terrain.ocean_depth", 2600.0)
+            ("terrain.hills", 2.0)
+            ("terrain.plateaus", 0.8)
+            ("terrain.canyons", 2.0)
+            ("terrain.pillars", 2.0)
+            ("terrain.karst", 2.0)
+            ("terrain.cliffs", 1.8)
+            ("terrain.overhangs", 2.0)
+            ("terrain.titans", 1.0)
+            ("tectonics.force", 1.8)
+            ("tectonics.uplift", 900.0)
+            ("tectonics.volcanoes", 2.0)
+            ("world.floor", -3008.0)
+            ("world.ceiling", 4064.0)
+        ])
+        saved("Islands", "Warm seas full of steep green islands and volcanoes.", [
+            ("planet.land_share", 0.2)
+            ("planet.continent_size", 40000.0)
+            ("planet.islands", 1.0)
+            ("tectonics.plate_size", 50000.0)
+            ("tectonics.volcanoes", 3.0)
+            ("terrain.peak_height", 1300.0)
+            ("terrain.ocean_depth", 900.0)
+            ("terrain.karst", 2.5)
+            ("climate.warmth", 22.0)
+            ("climate.contrast", 12.0)
+            ("climate.wetness", 1.4)
+        ])
+    ]
+}
+
+priv fn saved(name: str, help: str, list: [(str, f32)]) -> Preset {
+    let p = Preset { name: name.clone(), help: help.clone(), settings: Map.new() }
+    for (knob, v) in list { p.settings.insert(knob.clone(), v) }
+    p
+}

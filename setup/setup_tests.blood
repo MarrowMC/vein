@@ -84,4 +84,36 @@ priv fn starts_well(seed: u64) -> bool needs { vein.Pipeline } fails { vein.Unlo
     let c = vein.engine.column(l, s.x.div_floor(32), s.z.div_floor(32), 1)?
     let at = c.at(s.x.rem_floor(32).to_u64(), s.z.rem_floor(32).to_u64())
     vein.engine.in_the_open(l, s)? && c.height[at] >= 3.0 && c.water[at] <= c.height[at] && c.slope[at] <= 0.35 && s.y == c.height[at].ceil().to_i64() + 1
+
+test "a block of land is closed, faces outward, and its top is in the picture where it is said to be" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let land = vein.Land.new(vein.engine.open("minecraft:overworld", 12345, Map.new())?)
+        let step = land.world.cell * 2
+        vein.engine.reach(mut land, 0, 0, 2, 2, step)
+        let m = scene(land, Block { step, cx: 0, cz: 0, across: 2 }, vein.look.layer(land.world, "height"), 2.0)?
+        assert m.side == 65 && m.low < m.high && m.found.is_empty()
+        for part in [m.land.clone(), m.water.clone()] {
+            for i in part.order { assert i.to_u64() < part.corners.len() }
+            for c in part.corners { assert c.u >= 0.0 && c.u <= 1.0 && c.v >= 0.0 && c.v <= 1.0 }
+        }
+        for n in 0..64 * 64 * 2 {
+            let (a, b, c) = (m.land.corners[m.land.order[n * 3].to_u64()], m.land.corners[m.land.order[n * 3 + 1].to_u64()], m.land.corners[m.land.order[n * 3 + 2].to_u64()])
+            assert (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z) > 0.0
+        }
+        let matrix = Eye {}.matrix(m, 1.5)
+        let px = picture(m, matrix, 96, 64)
+        assert px == picture(m, matrix, 96, 64)
+        assert px[3] == 0 && px[px.len() - 1] == 0
+        let middle = m.land.corners[32 * 65 + 32]
+        let (x, y) = seen(matrix, middle.x, middle.y, middle.z)
+        let at = ((0.5 - y * 0.5) * 64.0).to_u64() * 96 + ((x * 0.5 + 0.5) * 96.0).to_u64()
+        assert px[at * 4 + 3] == 255
+    }
+}
+
+test "the colours of heights reach the ends of the land, with the shore at the sea" {
+    let s = vein.look.Scale { lo: -10.0, hi: 30.0, stops: [0x000000, 0x404040, 0x808080, 0xc0c0c0, 0xffffff] }
+    let span = ends(-900.0, 1500.0)
+    assert height_color(s, span, -900.0) == 0x000000 && height_color(s, span, 0.0) == 0x404040 && height_color(s, span, 1500.0) == 0xffffff
+    assert ends(40.0, 60.0).0 < 0.0
 }

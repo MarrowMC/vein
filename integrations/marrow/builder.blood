@@ -1,0 +1,145 @@
+namespace vein.marrow
+
+/// Closer blocks than this are so small that the wide land shows nothing of them.
+const ROUGH_FROM: i64 = 32
+
+/// Builds the block of land and the small pictures of the views piece by piece, so that a newer wish never waits long.
+struct Builder {
+    start: Option<Place> = .None
+    layer: str = ""
+    cut: vein.setup.Block = vein.setup.Block { step: 0, cx: 0, cz: 0, across: 0 }
+    model: Option<vein.setup.Model> = .None
+    sharp: bool = false
+    drawn: Option<Wish> = .None
+    thumbs: Option<vein.setup.Block> = .None
+}
+
+/// Does the next piece. False when there is nothing left to do.
+fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.sync.Mutex<Screen>>, wish: Wish) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
+    let .Some(start) = b.start else {
+        let spot = vein.setup.spawn(l) catch { vein.Unloaded { at } => {
+            vein.engine.open_far(mut l, at)
+            return true
+        } }
+        let start = Place { x: spot.x, z: spot.z }
+        b.start = .Some(start)
+        std.sync.Shared.with_mutex(desk) { mut s => s.found_start(start) }
+        return true
+    }
+    let middle = wish.round ?? start
+    let mark = wish.mark ?? start
+    let cut = block_round(middle, wish.step, ACROSS)
+    if cut != b.cut || wish.layer != b.layer {
+        if cut != b.cut { tidy(mut l, middle) }
+        b.cut = cut
+        b.layer = wish.layer.clone()
+        b.sharp = false
+        let far = l.world.cell * 2
+        if wish.step >= ROUGH_FROM && wish.step < far && !vein.engine.reached(l, cut.cx, cut.cz, cut.across, cut.across, cut.step) {
+            let wide = block_round(middle, far, ACROSS * wish.step.to_u64() / far.to_u64())
+            while fetch(mut l, wide) {}
+            b.shape(l, wide, wish.step)
+            b.draw(desk, wish, mark, wide)
+        }
+        return true
+    }
+    if !b.sharp {
+        if fetch(mut l, cut) { return true }
+        b.shape(l, cut, wish.step)
+        b.sharp = true
+        b.drawn = .None
+        return true
+    }
+    let shown = if b.drawn is .Some(d) { d == wish } else { false }
+    if !shown {
+        b.draw(desk, wish, mark, cut)
+        b.drawn = .Some(wish.clone())
+        return true
+    }
+    if b.thumbs == .Some(cut) { return false }
+    let wide = vein.setup.Block { step: cut.step * 8, cx: cut.cx.div_floor(8), cz: cut.cz.div_floor(8), across: 2 }
+    if fetch(mut l, wide) { return true }
+    let sheet = thumbs(l, wide)
+    std.sync.Shared.with_mutex(desk) { mut s => s.views = move sheet }
+    b.thumbs = .Some(cut)
+    true
+}
+
+/// Works out the first missing piece of land under a block. False when all of it is there.
+fn fetch(mut l: vein.Land, b: vein.setup.Block) -> bool needs { vein.Pipeline } {
+    if vein.engine.reached(l, b.cx, b.cz, b.across, b.across, b.step) { return false }
+    for k in 0..b.across.to_i64() {
+        for i in 0..b.across.to_i64() {
+            if vein.engine.reached(l, b.cx + i, b.cz + k, 1, 1, b.step) { continue }
+            vein.engine.reach(mut l, b.cx + i, b.cz + k, 1, 1, b.step)
+            return true
+        }
+    }
+    false
+}
+
+/// A block of `across` x `across` squares whose middle is near a place.
+fn block_round(p: Place, step: i64, across: u64) -> vein.setup.Block {
+    let square = step * 32
+    let half = square * across.to_i64() / 2
+    vein.setup.Block { step, cx: (p.x - half + square / 2).div_floor(square), cz: (p.z - half + square / 2).div_floor(square), across }
+}
+
+/// Forgets land that is far from a place, before another place is worked out.
+priv fn tidy(mut l: vein.Land, p: Place) {
+    if l.far.len() >= FAR_HELD { l.far.clear() }
+    vein.engine.trim(mut l, p.x, p.z, NEAR_HELD)
+}
+
+/// Makes the model again. Heights are drawn as they are for blocks of `step`, whether the model is a quick one or not.
+priv fn Builder.shape(mut b: Builder, l: vein.Land, cut: vein.setup.Block, step: i64) needs { vein.Pipeline, std.tasks.Tasks } {
+    let what = vein.look.layer(l.world, b.layer)
+    b.model = try { .Some(vein.setup.scene(l, cut, what, vein.setup.tallness(step))?) } catch { vein.Unloaded { .. } => .None }
+}
+
+/// Takes a picture of the model and hands it to the screen.
+priv fn Builder.draw(b: Builder, desk: std.sync.Shared<std.sync.Mutex<Screen>>, wish: Wish, mark: Place, cut: vein.setup.Block) needs { std.tasks.Tasks } {
+    let .Some(m) = b.model else { return }
+    let matrix = wish.eye.matrix(m, wish.wide.to_f32() / wish.high.to_f32())
+    let shot = Shot {
+        layer: wish.layer.clone()
+        step: wish.step
+        matrix: matrix.clone()
+        pin: stand(m, cut, mark)
+        low: m.low
+        high: m.high
+        found: m.found.clone()
+    }
+    let p = Picture { key: LAND, wide: wish.wide, high: wish.high, px: vein.setup.picture(m, matrix, wish.wide, wish.high) }
+    std.sync.Shared.with_mutex(desk) { mut s =>
+        s.land = move p
+        s.shot = .Some(move shot)
+        s.busy = !b.sharp
+    }
+}
+
+/// Where a place lies in a model, on its ground or its water, unless it lies outside.
+priv fn stand(m: vein.setup.Model, cut: vein.setup.Block, p: Place) -> Option<(f32, f32, f32)> {
+    let x = (p.x - cut.cx * 32 * cut.step).div_floor(cut.step)
+    let z = (p.z - cut.cz * 32 * cut.step).div_floor(cut.step)
+    let last = m.side.to_i64()
+    if x < 0 || z < 0 || x >= last || z >= last { return .None }
+    let at = z.to_u64() * m.side + x.to_u64()
+    let land = m.land.corners[at]
+    .Some((land.x, land.y.max(m.water.corners[at].y), land.z))
+}
+
+/// The land of a block in every view that has a button, side by side.
+priv fn thumbs(l: vein.Land, b: vein.setup.Block) -> Picture needs { vein.Pipeline } {
+    let wide = THUMB * MAIN.len()
+    let p = Picture { key: VIEWS, wide, high: THUMB, px: std.Vec.filled<u8>(wide * THUMB * 4, 255) }
+    let colors = vein.look.colors(l.world.catalog)
+    let all = [vein.look.layer(l.world, name) for name in MAIN]
+    for k in 0..b.across {
+        for i in 0..b.across {
+            let c = vein.engine.column(l, b.cx + i.to_i64(), b.cz + k.to_i64(), b.step) catch { vein.Unloaded { .. } => continue }
+            for n in 0..all.len() { vein.look.paint(l, c, all[n], colors, mut p.px, n * THUMB + i * 32, k * 32, wide) }
+        }
+    }
+    p
+}

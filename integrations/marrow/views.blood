@@ -1,75 +1,63 @@
 namespace vein.marrow
 
-const ROW: f32 = 12.0
+/// Pixels along the small picture of a view.
+const THUMB: u64 = 64
 
-/// The list of things the map can show, and what the colours mean.
-fn Screen.views(mut s: Screen, th: kit_vanilla.VanillaTheme, r: marrow.Rect) needs { marrow.UiV2 } {
-    let dark = kit_vanilla.VanillaTheme.dark()
-    let high = (r.h * 0.58 / ROW).floor() * ROW + 2.0
-    let well = kit_vanilla.mc_list_well_sdk(dark, "vein.views", marrow.rect(r.x, r.y, r.w, high))
-    let content = s.layers.len().to_f32() * ROW
-    let down = scrolled(dark, "vein.views.list", well, content)
-    let wide = well.w - (if content > well.h { 9.0 } else { 0.0 })
-    let picked: Option<(str, bool)> = .None
-    marrow.UiV2.push_clip(well)
-    for i in 0..s.layers.len() {
-        let y = well.y + i.to_f32() * ROW - down
-        if y + ROW <= well.y || y >= well.y + well.h { continue }
-        let v = s.layers[i]
-        if s.unfilled.contains(v.name) {
-            label("", "${v.title} (not made yet)", well.x + 4.0, y + 2.0, DIM)
-            continue
-        }
-        let far = v.near && s.step > s.cell
-        let title = if far { "${v.title} (closer in)" } else { v.title.clone() }
-        if kit_vanilla.mc_list_row_sdk(dark, "vein.view.${v.name}", title, v.name == s.layer, marrow.rect(well.x, y, wide, ROW)) {
-            picked = .Some((v.name.clone(), far))
-        }
+/// The views as small pictures of the land that is shown, and a button for the rest.
+fn Screen.buttons(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.UiV2 } {
+    let wide = ((r.w - 28.0) / 6.0).min(if low { 34.0 } else { 44.0 }).floor()
+    let picked: Option<str> = .None
+    for i in 0..MAIN.len() {
+        let at = marrow.rect(r.x + i.to_f32() * wide, r.y, wide - 3.0, r.h)
+        let title = s.title(MAIN[i])
+        let m = marrow.UiV2.sense("vein.view.${MAIN[i]}", marrow.UiRole.Button, title, at)
+        let on = s.layer == MAIN[i]
+        plate(at, on, m)
+        let inner = marrow.rect(at.x + 1.0, at.y + 1.0, at.w - 2.0, if low { at.h - 2.0 } else { at.h - 13.0 })
+        let tall = (inner.h / inner.w * THUMB.to_f32()).min(THUMB.to_f32())
+        s.views.draw(marrow.rect((i * THUMB).to_f32(), (THUMB.to_f32() - tall) * 0.5, THUMB.to_f32(), tall), inner)
+        if !low { label("", title, at.x + ((at.w - long(title)) * 0.5).max(1.0), at.y + at.h - 10.0, if on { WARM } else if m.hovered { WHITE } else { FAINT }) }
+        if low && m.hovered { marrow.UiV2.tooltip("vein.view.tip", title) }
+        if m.clicked { picked = .Some(MAIN[i].clone()) }
     }
-    marrow.UiV2.pop_clip()
-    if picked is .Some((name, far)) {
+    let at = marrow.rect(r.x + 6.0 * wide, r.y, 28.0, r.h)
+    if button("vein.more", "More", s.more || !has_button(s.layer), at) { s.more = !s.more }
+    if s.more { if s.others(at) is .Some(name) { picked = .Some(name) } }
+    if picked is .Some(name) {
         s.layer = name
-        let (x, z) = (s.x, s.z)
-        while far && s.step > s.cell { s.zoom(true, x, z) }
+        s.more = false
         s.busy = true
     }
-    for v in s.layers { if v.name == s.layer { legend(dark, v, marrow.rect(r.x, r.y + high + 4.0, r.w, r.h - high - 4.0)) } }
 }
 
-/// What the colours of a view mean: a scale with its ends, or a list of names.
-priv fn legend(dark: kit_vanilla.VanillaTheme, v: vein.look.Layer, r: marrow.Rect) needs { marrow.UiV2 } {
-    if v.keys.is_empty() {
-        let parts = (v.scale.stops.len() - 1).to_f32()
-        for i in 0..v.scale.stops.len() - 1 {
-            let from = (r.w * i.to_f32() / parts).floor()
-            let to = (r.w * (i + 1).to_f32() / parts).floor()
-            gradient(marrow.rect(r.x + from, r.y, to - from, 10.0), solid(v.scale.stops[i]), solid(v.scale.stops[i + 1]))
-        }
-        let hi = vein.setup.short(v.scale.hi)
-        label("vein.low", vein.setup.short(v.scale.lo), r.x, r.y + 13.0, INK)
-        label("vein.high", hi, r.x + r.w - marrow.UiV2.measure_text(hi, 0, 1.0, 0), r.y + 13.0, INK)
-        let y = r.y + 25.0
-        for line in wrapped(v.unit, letters(r.w)) {
-            label("", line, r.x, y, FAINT)
-            y += 10.0
-        }
-        return
-    }
-    let well = kit_vanilla.mc_list_well_sdk(dark, "vein.legend", r)
-    let half = (well.w * 0.5 - 4.0).floor()
-    let down = scrolled(dark, "vein.legend.list", well, ((v.keys.len() + 1) / 2).to_f32() * 11.0 + 2.0)
-    marrow.UiV2.push_clip(well)
-    for i in 0..v.keys.len() {
-        let x = well.x + 3.0 + (i % 2).to_f32() * half
-        let y = well.y + 2.0 + (i / 2).to_f32() * 11.0 - down
-        flat(marrow.rect(x, y, 9.0, 9.0), 0x373737FF)
-        flat(marrow.rect(x + 1.0, y + 1.0, 7.0, 7.0), solid(v.keys[i].color))
-        marrow.UiV2.push_clip(marrow.rect(x, y, half - 2.0, 11.0))
-        label("", v.keys[i].name, x + 12.0, y + 1.0, WHITE)
-        marrow.UiV2.pop_clip()
-    }
-    marrow.UiV2.pop_clip()
+/// The name of a view in one short word.
+priv fn Screen.title(s: Screen, name: str) -> str {
+    if name == "plate" { return "Plates" }
+    for v in s.layers { if v.name == name { return v.title.clone() } }
+    vein.look.plain(name)
 }
 
-/// How many letters fit a width, for lines that are wrapped.
-fn letters(wide: f32) -> u64 { (wide / 5.6).to_u64() }
+/// The list behind "More", which stands on its button. Views that nothing fills are left out.
+priv fn Screen.others(s: Screen, above: marrow.Rect) -> Option<str> needs { marrow.UiV2 } {
+    let list: Vec<(str, str)> = [(v.name.clone(), v.title.clone()) for v in s.layers if !has_button(v.name) && !s.unfilled.contains(v.name) && !(v.near && s.step > s.cell)]
+    if list.is_empty() { return .None }
+    let high = list.len().to_f32() * 13.0 + 6.0
+    let r = marrow.rect(above.x, above.y - high - 3.0, 92.0, high)
+    flat(r, 0x10141BF6)
+    outline(r, EDGE)
+    let picked: Option<str> = .None
+    for i in 0..list.len() {
+        let (name, title) = list[i].clone()
+        let row = marrow.rect(r.x + 3.0, r.y + 3.0 + i.to_f32() * 13.0, r.w - 6.0, 13.0)
+        let m = marrow.UiV2.sense("vein.view.$name", marrow.UiRole.Button, title, row)
+        if m.hovered { flat(row, 0xFFFFFF20) }
+        label("", title, row.x + 4.0, row.y + 3.0, if s.layer == name { WARM } else { INK })
+        if m.clicked { picked = .Some(name) }
+    }
+    picked
+}
+
+priv fn has_button(name: str) -> bool {
+    for own in MAIN { if own == name { return true } }
+    false
+}

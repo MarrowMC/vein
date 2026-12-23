@@ -1,0 +1,144 @@
+namespace vein.marrow
+
+/// A setting everybody understands: its plain name, its knob, and whether more of it means less of the knob.
+struct Main { title: str, knob: str, other_way: bool = false }
+
+priv fn mains() -> [Main; 6] {
+    [
+        Main { title: "Mountains", knob: "terrain.peak_height" }
+        Main { title: "Oceans", knob: "planet.land_share", other_way: true }
+        Main { title: "Islands", knob: "planet.islands" }
+        Main { title: "Volcanoes", knob: "tectonics.volcanoes" }
+        Main { title: "Warmth", knob: "climate.warmth" }
+        Main { title: "Rain", knob: "climate.wetness" }
+    ]
+}
+
+/// Pixels of the picture of a preset.
+const SAMPLE_WIDE: u64 = 148
+const SAMPLE_HIGH: u64 = 80
+
+/// The seed, the presets and the settings.
+fn Screen.panel(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.UiV2 } {
+    glass(r)
+    let x = r.x + MARGIN
+    let wide = r.w - MARGIN * 2.0
+    let gap: f32 = if low { 5.0 } else { 9.0 }
+    let y = r.y + (if low { 6.0 } else { 9.0 })
+    if s.advanced { return s.everything(marrow.rect(x, y, wide, r.y + r.h - y - MARGIN)) }
+    label("", "Seed", x, y, FAINT)
+    if button("vein.reseed", "New seed", false, marrow.rect(x + wide - 54.0, y - 3.0, 54.0, 14.0)) {
+        s.reseed(vein.setup.seed_of("${s.seed ?? 0} again") >> 1)
+    }
+    y += 13.0
+    s.seed_field(marrow.rect(x, y, wide, 11.0))
+    y += 11.0 + gap
+    y = s.starts(marrow.rect(x, y, wide, r.h), low) + gap
+    for m in mains() {
+        s.dial(m, marrow.rect(x, y, wide, 14.0))
+        y += if low { 16.0 } else { 19.0 }
+    }
+    let used = y
+    let foot = r.y + r.h - 14.0 - MARGIN
+    if button("vein.advanced", "Advanced", false, marrow.rect(x, foot, wide, 14.0)) { s.advanced = true }
+    if s.own.is_none() { return }
+    let lines = wrapped("Only a preview here: this world keeps the settings it was made with.", ((wide / 5.6).to_u64()))
+    y = foot - lines.len().to_f32() * 10.0 - 4.0
+    if y < used { return }
+    for line in lines {
+        label("", line, x, y, FAINT)
+        y += 10.0
+    }
+}
+
+/// The seed as a line of text. Words are seeds too.
+priv fn Screen.seed_field(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
+    let e = marrow.UiV2.text_edit("vein.seed", s.words, "Seed", 40, marrow.rect(r.x + 3.0, r.y + 2.0, r.w - 6.0, r.h - 2.0), marrow.EDIT_FLAG_BORDERLESS | marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS)
+    outline(r, if e.focused { ACCENT } else { EDGE })
+    let ready = e.submitted || (s.typing && !e.focused)
+    s.typing = e.focused
+    if e.changed { s.words = e.value.clone() }
+    let seed = vein.setup.seed_of(s.words)
+    if ready && s.words != "" && s.seed != .Some(seed) {
+        let words = s.words.clone()
+        s.reseed(seed)
+        s.words = move words
+    }
+}
+
+/// The presets, each a picture of land made with it. Gives where the next thing goes.
+priv fn Screen.starts(mut s: Screen, r: marrow.Rect, low: bool) -> f32 needs { marrow.UiV2 } {
+    let own = s.presets[s.preset]
+    label("", "Land", r.x, r.y, FAINT)
+    label_before("vein.preset", if s.changed.is_empty() { own.name.clone() } else { "${own.name}, changed" }, r.x + r.w, r.y, INK)
+    let across: u64 = if low { 4 } else { 2 }
+    let w = ((r.w + 3.0) / across.to_f32()).floor() - 3.0
+    let h = (w * SAMPLE_HIGH.to_f32() / SAMPLE_WIDE.to_f32()).floor()
+    let picked: Option<u64> = .None
+    let y = r.y + 12.0
+    for i in 0..s.presets.len() {
+        let at = marrow.rect(r.x + (i % across).to_f32() * (w + 3.0), y + (i / across).to_f32() * (h + 3.0), w, h)
+        let p = s.presets[i]
+        let m = marrow.UiV2.sense("vein.preset.${p.name}", marrow.UiRole.Button, p.name, at)
+        plate(at, i == s.preset, m)
+        s.samples.draw(marrow.rect((i * SAMPLE_WIDE).to_f32(), 0.0, SAMPLE_WIDE.to_f32(), SAMPLE_HIGH.to_f32()), marrow.rect(at.x + 1.0, at.y + 1.0, w - 2.0, h - 2.0))
+        if !low {
+            falling(marrow.rect(at.x + 1.0, at.y + h - 17.0, w - 2.0, 16.0), 0x0B0E1300, 0x0B0E13F0)
+            label("", p.name, at.x + 4.0, at.y + h - 10.0, if i == s.preset { WARM } else { INK })
+        }
+        if m.hovered { marrow.UiV2.tooltip("vein.preset.tip", if low { p.name } else { p.help }) }
+        if m.clicked { picked = .Some(i) }
+    }
+    if picked is .Some(i) { s.pick(i) }
+    y + ((s.presets.len() + across - 1) / across).to_f32() * (h + 3.0)
+}
+
+/// A name, its value, and a thin track under them.
+priv fn Screen.dial(mut s: Screen, m: Main, r: marrow.Rect) needs { marrow.UiV2 } {
+    let next: Option<f32> = .None
+    for g in s.groups {
+        for d in g.dials {
+            if d.knob.name != m.knob { continue }
+            let v = s.value(d)
+            let own = place_of(d, v)
+            let to = slider(d, m.title, worth(m, v), if m.other_way { 1.0 - own } else { own }, r)
+            if to is .Some(t) { next = .Some(value_at(d, if m.other_way { 1.0 - t } else { t })) }
+        }
+    }
+    if next is .Some(v) { s.turn_dial(m.knob, v) }
+}
+
+/// A setting that stands at `now`, from 0 to 1. Gives where it was dragged to.
+fn slider(d: vein.setup.Dial, title: str, value: str, now: f32, r: marrow.Rect) -> Option<f32> needs { marrow.UiV2 } {
+    let (to, mouse) = marrow.UiV2.drag_axis("vein.dial.${d.knob.name}", title, now, 0.0, 1.0, 0.0, false, r)
+    label("", title, r.x, r.y, if mouse.hovered || mouse.held { WHITE } else { INK })
+    label_before("", value, r.x + r.w, r.y, if mouse.held { WARM } else { FAINT })
+    track(marrow.rect(r.x, r.y + 11.0, r.w, 2.0), now, mouse)
+    if (to - now).abs() > 0.0005 { .Some(to) } else { .None }
+}
+
+priv fn track(r: marrow.Rect, at: f32, m: marrow.Interaction) needs { marrow.UiV2 } {
+    flat(r, 0xFFFFFF2A)
+    let x = (r.w * at).floor()
+    flat(marrow.rect(r.x, r.y, x, r.h), if m.hovered || m.held { WARM } else { ACCENT })
+    let big = if m.held || m.hovered { 1.0 } else { 0.0 }
+    flat(marrow.rect((r.x + x - 1.0).min(r.x + r.w - 3.0), r.y - 1.0 - big, 3.0, r.h + 2.0 + big * 2.0), WHITE)
+}
+
+/// A value in the words of its setting.
+priv fn worth(m: Main, v: f32) -> str {
+    match m.knob {
+        "terrain.peak_height" => "${v.round().to_i64()} blocks"
+        "planet.land_share" => "${((1.0 - v) * 100.0).round().to_i64()}%"
+        "planet.islands" => "${(v * 100.0).round().to_i64()}%"
+        "climate.warmth" => "${v.round().to_i64()} °C"
+        _ => "${vein.setup.short((v * 10.0).round() / 10.0)}x"
+    }
+}
+
+/// Where a value stands on its slider, from 0 to 1.
+fn place_of(d: vein.setup.Dial, v: f32) -> f32 {
+    ((v - d.knob.min) / (d.knob.max - d.knob.min).max(0.000001)).max(0.0).min(1.0).pow(1.0 / d.curve)
+}
+
+fn value_at(d: vein.setup.Dial, t: f32) -> f32 { d.knob.min + (d.knob.max - d.knob.min) * t.pow(d.curve) }

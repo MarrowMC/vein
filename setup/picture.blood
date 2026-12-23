@@ -1,0 +1,126 @@
+namespace vein.setup
+
+/// Where a block of land is seen from: `turn` degrees round it and `tilt` degrees above the horizon. At `zoom` 1 it fills the picture.
+@derive(Copy, Eq) pub struct Eye { pub turn: f32 = 35.0, pub tilt: f32 = 30.0, pub zoom: f32 = 1.0 }
+
+/// Turns blocks from the middle into a picture `shape` times as wide as high: rows of 4 numbers for right, up, deep and
+/// one, where the picture reaches from -1 to 1.
+pub fn Eye.matrix(e: Eye, m: Model, shape: f32) -> Vec<f32> {
+    let (turn, tilt) = (e.turn * 0.0174533, e.tilt * 0.0174533)
+    let (sin, cos) = (turn.sin(), turn.cos())
+    let (rise, flat) = (tilt.sin(), tilt.cos())
+    let across = m.size * 1.4142
+    let tall = across * rise + (m.top - m.foot) * flat
+    let s = (2.0 / across).min(2.0 / (tall * shape)) * 0.96 * e.zoom
+    let middle = (m.top + m.foot) * 0.5
+    let deep = 1.0 / (across + tall)
+    [
+        cos * s, 0.0, sin * s, 0.0
+        sin * rise * s * shape, flat * s * shape, 0.0 - cos * rise * s * shape, 0.0 - middle * flat * s * shape
+        sin * flat * deep, 0.0 - rise * deep, 0.0 - cos * flat * deep, middle * rise * deep
+        0.0, 0.0, 0.0, 1.0
+    ]
+}
+
+/// Where a place in the block is in the picture, from -1 to 1, right and up.
+pub fn seen(matrix: [f32], x: f32, y: f32, z: f32) -> (f32, f32) {
+    (matrix[0] * x + matrix[1] * y + matrix[2] * z + matrix[3], matrix[4] * x + matrix[5] * y + matrix[6] * z + matrix[7])
+}
+
+/// Draws a block as red, green, blue and alpha, clear where nothing is. Each pixel is the middle of four.
+pub fn picture(m: Model, matrix: [f32], w: u64, h: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let land = placed(m.land, matrix, w * 2, h * 2)
+    let water = placed(m.water, matrix, w * 2, h * 2)
+    let out = std.Vec.filled<u8>(w * h * 4, 0)
+    let band = (h + 31) / 32
+    std.tasks.par_for_chunks_mut(mut out, band * w * 4) { n, mut px =>
+        let rows = px.len() / (w * 4)
+        let b = Band { wide: w * 2, first: n * band * 2, rows: rows * 2, deep: std.Vec.filled<f32>(w * rows * 4, 2.0), color: std.Vec.filled<u32>(w * rows * 4, 0) }
+        b.fill(m.skin, m.land, land)
+        let over = Band { wide: b.wide, first: b.first, rows: b.rows, deep: b.deep.clone(), color: std.Vec.filled<u32>(w * rows * 4, 0) }
+        over.fill(m.skin, m.water, water)
+        for y in 0..rows {
+            for x in 0..w {
+                let at = (y * w * 2 + x) * 2
+                halve([at, at + 1, at + w * 2, at + w * 2 + 1], b.color, over.color, mut px, (y * w + x) * 4)
+            }
+        }
+    }
+    out
+}
+
+/// One stripe of a picture: how deep each pixel is, and its colour with alpha in the highest byte.
+priv struct Band { wide: u64, first: u64, rows: u64, deep: Vec<f32>, color: Vec<u32> }
+
+priv fn placed(m: Mesh, t: [f32], w: u64, h: u64) -> Vec<Corner> needs { std.tasks.Tasks } {
+    let out = m.corners.clone()
+    std.tasks.par_for_chunks_mut(mut out, 16384) { _, mut part =>
+        for i in 0..part.len() {
+            let c = part[i]
+            let (x, y) = seen(t, c.x, c.y, c.z)
+            let z = c.x * t[8] + c.y * t[9] + c.z * t[10] + t[11]
+            part[i] = Corner { x: (x * 0.5 + 0.5) * w.to_f32(), y: (0.5 - y * 0.5) * h.to_f32(), z, ..c }
+        }
+    }
+    out
+}
+
+priv fn Band.fill(mut b: Band, skin: Skin, m: Mesh, at: [Corner]) {
+    let top = b.first.to_f32()
+    let bottom = (b.first + b.rows).to_f32()
+    for n in 0..m.order.len() / 3 {
+        let p = at[m.order[n * 3].to_u64()]
+        let q = at[m.order[n * 3 + 1].to_u64()]
+        let r = at[m.order[n * 3 + 2].to_u64()]
+        let y0 = p.y.min(q.y).min(r.y).max(top)
+        let y1 = p.y.max(q.y).max(r.y).min(bottom)
+        if y0 >= y1 { continue }
+        // y runs down the picture, so a triangle that faces the eye has a negative area.
+        let area = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+        if area >= 0.0 { continue }
+        let x0 = p.x.min(q.x).min(r.x).max(0.0)
+        let x1 = p.x.max(q.x).max(r.x).min(b.wide.to_f32())
+        if x0 >= x1 { continue }
+        for y in (y0 - 0.5).ceil().max(top).to_u64()..std.num.min((y1 + 0.5).to_u64(), b.first + b.rows) {
+            let row = (y - b.first) * b.wide
+            for x in (x0 - 0.5).ceil().max(0.0).to_u64()..std.num.min((x1 + 0.5).to_u64(), b.wide) {
+                let (px, py) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+                let j = ((px - p.x) * (r.y - p.y) - (py - p.y) * (r.x - p.x)) / area
+                let k = ((q.x - p.x) * (py - p.y) - (q.y - p.y) * (px - p.x)) / area
+                if j < -0.0001 || k < -0.0001 || j + k > 1.0001 { continue }
+                let deep = p.z + (q.z - p.z) * j + (r.z - p.z) * k
+                if deep >= b.deep[row + x] { continue }
+                let color = skin.pixel(p.u + (q.u - p.u) * j + (r.u - p.u) * k, p.v + (q.v - p.v) * j + (r.v - p.v) * k)
+                if color >> 24 == 0 { continue }
+                b.deep[row + x] = deep
+                b.color[row + x] = color
+            }
+        }
+    }
+}
+
+priv fn Skin.pixel(s: Skin, u: f32, v: f32) -> u32 {
+    let x = std.num.min((u * s.wide.to_f32()).to_u64(), s.wide - 1)
+    let y = std.num.min((v * s.high.to_f32()).to_u64(), s.high - 1)
+    let at = (y * s.wide + x) * 4
+    s.px[at + 3].to_u32() << 24 | s.px[at].to_u32() << 16 | s.px[at + 1].to_u32() << 8 | s.px[at + 2].to_u32()
+}
+
+/// Lays water over land in four pixels and gives their middle.
+priv fn halve(at: [u64], land: [u32], water: [u32], mut px: [u8], to: u64) {
+    let (r, g, b, a): (f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0)
+    for i in at {
+        let (under, over) = (land[i], water[i])
+        let t = (over >> 24).to_f32() / 255.0
+        let own = if under >> 24 != 0 { 1.0 - t } else { 0.0 }
+        r += ((under >> 16) & 255).to_f32() * own + ((over >> 16) & 255).to_f32() * t
+        g += ((under >> 8) & 255).to_f32() * own + ((over >> 8) & 255).to_f32() * t
+        b += (under & 255).to_f32() * own + (over & 255).to_f32() * t
+        a += own + t
+    }
+    if a == 0.0 { return }
+    px[to] = (r / a).min(255.0).to_u8()
+    px[to + 1] = (g / a).min(255.0).to_u8()
+    px[to + 2] = (b / a).min(255.0).to_u8()
+    px[to + 3] = (a * 63.75).min(255.0).to_u8()
+}

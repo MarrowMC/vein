@@ -1,79 +1,53 @@
 namespace vein.marrow
 
-const DARK: u32 = 0x000000A0
-const INK: u32 = 0x404040FF
-const FAINT: u32 = 0x5C5C5CFF
-const DIM: u32 = 0xA0A0A0FF
-const ALARM: u32 = 0xA02020FF
-const MARGIN: f32 = 8.0
-/// Height of the lines under the map.
-const LINES: f32 = 24.0
-const SIDE_WIDEST: f32 = 190.0
+/// Below this height, in GUI pixels, everything moves closer together.
+const LOW: f32 = 300.0
 
 /// Draws everything, reads the mouse, and changes what the screen asks for.
-fn Screen.draw(mut s: Screen) needs { marrow.UiV2, marrow.Input } {
-    let th = kit_vanilla.VanillaTheme.light()
+fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.UiV2, marrow.Input } {
     let (vw, vh) = marrow.UiV2.viewport()
+    let low = vh < LOW
+    let side = (vw * 0.26).max(132.0).min(168.0).floor()
+    let left = side + MARGIN * 2.0
+    let foot: f32 = if low { 24.0 } else { 38.0 }
     marrow.UiV2.push_layer(marrow.UiLayer.Popover)
-    flat(marrow.rect(0.0, 0.0, vw, vh), DARK)
-    let tall = vh - 2.0 * MARGIN
-    let map = (tall - 18.0 - LINES - MARGIN).min((vw - 5.0 * MARGIN) * 0.6).floor()
-    let side = (vw - 5.0 * MARGIN - map).min(SIDE_WIDEST).floor()
-    let wide = map + side + 3.0 * MARGIN
-    let r = marrow.rect(((vw - wide) * 0.5).floor(), MARGIN, wide, map + 18.0 + LINES + MARGIN)
-    kit_vanilla.container_panel_sdk(th, "vein.setup", "Vein", r)
-    s.map(th, marrow.rect(r.x + MARGIN, r.y + 18.0, map, map))
-    let right = marrow.rect(r.x + map + 2.0 * MARGIN, r.y + MARGIN, side, r.h - 2.0 * MARGIN)
-    s.tab = kit_vanilla.mc_tabs_sdk(th, "vein.tab", ["Views", "Settings"], s.tab, marrow.rect(right.x, right.y, right.w, 18.0))
-    let page = marrow.rect(right.x, right.y + 22.0, right.w, right.h - 22.0)
-    if s.tab == 0 { s.views(th, page) } else { s.dials(th, page) }
+    marrow.UiV2.capture_mouse()
+    falling(marrow.rect(0.0, 0.0, vw, vh), NIGHT, DUSK)
+    let stage = marrow.rect(left, MARGIN, vw - left - MARGIN, vh - foot - MARGIN * 2.0)
+    if s.flat { s.map(stage) } else { s.block(stage) }
+    s.heading(stage)
+    s.scale(marrow.rect(stage.x + stage.w - 74.0, stage.y + stage.h * 0.22, 74.0, (stage.h * 0.56).floor()))
+    let done: f32 = if low { 72.0 } else { 88.0 }
+    s.buttons(marrow.rect(left, vh - foot - MARGIN, stage.w - done - MARGIN, foot), low)
+    if finish("vein.done", "Done", marrow.rect(vw - MARGIN - done, vh - MARGIN - 20.0, done, 20.0)) { s.leaving = true }
+    s.panel(marrow.rect(MARGIN, MARGIN, side, vh - MARGIN * 2.0), low)
     marrow.UiV2.pop_layer()
 }
 
-fn flat(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } { gradient(r, rgba, rgba) }
-
-/// From `a` on the left to `b` on the right.
-fn gradient(r: marrow.Rect, a: u32, b: u32) needs { marrow.UiV2 } {
-    marrow.UiV2.surface(r, marrow.SurfaceStyle {
-        mode: marrow.SURF_SOLID_RECT
-        rgba0: a
-        rgba1: b
-        radius_px: 0
-        border_half_px: 0
-        uv: (0, 0, 0, 0)
-        aux: (0, 0, 0, 0)
-        flags: marrow.SURF_FLAG_GRAD_H
-    })
-}
-
-fn label(id: str, text: str, x: f32, y: f32, rgba: u32) needs { marrow.UiV2 } {
-    kit_vanilla.mc_label_styled_sdk(id, text, x, y, 1.0, rgba, false)
-}
-
-/// A colour of the maps, opaque, as Marrow wants it.
-fn solid(rgb: u32) -> u32 { rgb << 8 | 255 }
-
-/// Draws a scrollbar when `high` pixels do not fit, and gives how far the content is scrolled.
-fn scrolled(th: kit_vanilla.VanillaTheme, id: str, r: marrow.Rect, high: f32) -> f32 needs { marrow.UiV2 } {
-    let at = marrow.UiV2.scroll_offset(id, r, high, r.h, 14.0)
-    if high <= r.h { return 0.0 }
-    let next = kit_vanilla.mc_scrollbar_sdk(th, "$id.bar", marrow.rect(r.x + r.w - 8.0, r.y, 8.0, r.h), r.h, high, at)
-    if next != at { marrow.UiV2.set_scroll_offset(id, next) }
-    next.round()
-}
-
-/// Lines of at most `most` letters.
-fn wrapped(text: str, most: u64) -> Vec<str> {
-    let out: Vec<str> = []
-    let line = ""
-    for word in text.split(" ") {
-        if !line.is_empty() && line.len() + 1 + word.len() > most {
-            out.push(line)
-            line = ""
-        }
-        if !line.is_empty() { line.push(" ") }
-        line.push(word)
+/// The name of the land and what is known of it.
+priv fn Screen.heading(mut s: Screen, stage: marrow.Rect) needs { marrow.UiV2 } {
+    if s.flat { glass(marrow.rect(stage.x, stage.y, 214.0, 25.0)) }
+    let home = if s.moved { "${s.x.to_i64()}, ${s.z.to_i64()}" } else if s.at_home() { "Around you" } else { "The start" }
+    label("vein.title", home, stage.x + 4.0, stage.y + 4.0, WHITE)
+    let note = if s.problem != "" {
+        s.problem.clone()
+    } else if s.seed.is_none() {
+        if s.ticks < PATIENCE { "" } else { "This server keeps its seed to itself." }
+    } else if s.flat && s.hover.is_some() {
+        s.reading.clone()
+    } else if s.shot is .Some(shot) {
+        let sea = if shot.low < 0.0 { ", deepest ${vein.setup.short(0.0 - shot.low)}" } else { "" }
+        "${far(shot.step * ACROSS.to_i64() * 32)} across, highest ${vein.setup.short(shot.high)}$sea"
+    } else {
+        "Working out the land..."
     }
-    if !line.is_empty() { out.push(line) }
-    out
+    label("vein.note", note, stage.x + 4.0, stage.y + 15.0, if s.problem != "" { ALARM } else { FAINT })
+    let r = marrow.rect(stage.x + stage.w - 62.0, stage.y, 30.0, 14.0)
+    if s.flat { glass(marrow.rect(r.x - 3.0, r.y, 65.0, 17.0)) }
+    if button("vein.block", "3D", !s.flat, r) { s.flat = false }
+    if s.moved && button("vein.home", "Back", false, marrow.rect(r.x - 35.0, r.y, r.w, r.h)) { s.back() }
+    if button("vein.map", "Map", s.flat, marrow.rect(r.x + 32.0, r.y, r.w, r.h)) { s.flat = true }
 }
+
+/// A distance in words.
+fn far(blocks: i64) -> str { if blocks < 10_000 { "$blocks blocks" } else { "${blocks / 1000} km" } }

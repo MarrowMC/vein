@@ -37,7 +37,7 @@ pub fn on_server_tick() needs { marrow.Core } {
     if state == 0 { return }
     let desk = desk_of(state)
     let seed = marrow.Core.rng_seed()
-    std.sync.Shared.with_mutex(desk) { mut s => if s.open { s.seed = .Some(seed) } }
+    std.sync.Shared.with_mutex(desk) { mut s => if s.open { s.belongs(seed) } }
     std.sync.Shared.release_mutex(move desk)
 }
 
@@ -63,14 +63,15 @@ priv fn desk_of(state: u64) -> std.sync.Shared<std.sync.Mutex<Screen>> {
 
 priv fn Screen.tick(mut s: Screen) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite } {
     let down = marrow.Input.key_down(KEY)
-    let pressed = !s.key && (down || marrow.Input.key_just_pressed(KEY))
+    let pressed = !s.key && !s.typing && (down || marrow.Input.key_just_pressed(KEY))
     s.key = down
     if s.open {
         s.ticks += 1
         // Escape closes the game's side of the screen by itself.
         let gone = s.ticks > PATIENCE && !marrow.Core.gui_screen_open()
-        if pressed && !gone { let _ = marrow.WorldWrite.close_screen() }
-        if pressed || gone { s.hide() }
+        let leave = pressed || s.leaving
+        if leave && !gone { let _ = marrow.WorldWrite.close_screen() }
+        if leave || gone { s.hide() }
         return
     }
     if !pressed || marrow.Core.gui_screen_open() { return }

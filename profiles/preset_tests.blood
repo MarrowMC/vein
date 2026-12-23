@@ -18,3 +18,18 @@ test "a saved profile reads back as the same settings" {
 test "a profile that cannot be used says why" {
     assert preset("a", "[terrain]\nhills = \"tall\"\n").wrong == "terrain.hills: expected a number, true or false"
 }
+
+test "the presets built into the setup screen are the saved profiles" {
+    provide { std.sys.Host } {
+        let built = vein.setup.presets()
+        let files = presets("profiles")?
+        assert built.len() == files.len()
+        for b in built {
+            let name = std.text.ascii_lower_str(b.name.clone())
+            let at = files.len()
+            for i in 0..files.len() { if files[i].name == name { at = i } }
+            assert files[at].wrong == "" && files[at].settings.len() == b.settings.len()
+            b.settings.for_each { key, v => assert files[at].settings.get(key)? == v }
+        }
+    }
+}

@@ -1,17 +1,29 @@
 namespace vein.marrow
 
-/// Points of the map along one GUI pixel.
+/// Pixels of a picture along one GUI pixel.
 const SHARP: i64 = 2
 const CLOSEST: i64 = 1
+/// The finest a block is worked out: 2 km of land.
+const CLOSEST_BLOCK: i64 = 4
 const WIDEST: i64 = 1024
-const FIRST_STEP: i64 = 128
+/// How much nearer one notch of the wheel goes. Four make a power of two.
+const NEARER: f32 = 1.1892071
+const FIRST_STEP: i64 = 32
+/// Squares of 32 points along a block of land.
+const ACROSS: u64 = 16
+/// The views with a button of their own. The rest wait behind "More".
+const MAIN: [str; 6] = ["relief", "height", "biome", "temperature", "rain", "plate"]
 
 @derive(Copy, Eq) struct Place { x: i64, z: i64 }
 
-/// A picture of the land that is wanted: `side` x `side` squares of 32 points, `step` blocks apart, from square (`cx`, `cz`).
+/// A map that is wanted: `side` x `side` squares of 32 points, `step` blocks apart, from square (`cx`, `cz`).
 @derive(Eq) struct Ask { layer: str, step: i64, cx: i64, cz: i64, side: i64 }
 
-struct Chart { ask: Ask, px: Vec<u8> }
+/// A block of land that is wanted, round a place or else round the start, and how it is looked at.
+@derive(Eq) struct Wish { layer: str, step: i64, round: Option<Place>, mark: Option<Place>, eye: vein.setup.Eye, wide: u64, high: u64 }
+
+/// What a picture of a block shows: where its places are in the picture, and what is found in it.
+struct Shot { layer: str, step: i64, matrix: Vec<f32>, pin: Option<(f32, f32, f32)>, low: f32, high: f32, found: Vec<vein.look.Key> }
 
 /// The world the background thread works on. `turn` counts changes of the settings.
 @derive(Copy, Eq) struct Order { seed: u64, turn: u64 }
@@ -21,16 +33,33 @@ struct Screen {
     open: bool = false
     ticks: u32 = 0
     key: bool = false
+    /// Set by the button that finishes the screen.
+    leaving: bool = false
+    /// The seed that is looked at, and the one of the world the player is in.
     seed: Option<u64> = .None
+    /// The seed as it is written, and whether somebody is writing it.
+    words: str = ""
+    typing: bool = false
+    own: Option<u64> = .None
     me: Place = Place { x: 0, z: 0 }
+    start: Option<Place> = .None
+    /// The middle of the land that is shown, and whether somebody moved it there.
+    moved: bool = false
     x: f64 = 0.0
     z: f64 = 0.0
     step: i64 = FIRST_STEP
+    eye: vein.setup.Eye = vein.setup.Eye {}
     wide: i64 = 0
+    high: i64 = 0
+    flat: bool = false
     layer: str = "relief"
-    tab: u32 = 0
+    more: bool = false
+    advanced: bool = false
+    search: str = ""
     grab: Option<(f32, f32)> = .None
     hover: Option<Place> = .None
+    presets: Vec<vein.setup.Preset> = vein.setup.presets()
+    preset: u64 = 0
     changed: Map<str, f32> = Map.new()
     turn: u64 = 0
     layers: Vec<vein.look.Layer> = []
@@ -38,8 +67,14 @@ struct Screen {
     cell: i64 = CLOSEST
     groups: Vec<vein.setup.Group> = []
     unfilled: Vec<str> = []
-    chart: Option<Chart> = .None
-    sent: bool = false
+    land: Picture = Picture { key: LAND }
+    shot: Option<Shot> = .None
+    views: Picture = Picture { key: VIEWS }
+    samples: Picture = Picture { key: SAMPLES }
+    sampled: u64 = 0
+    map: Picture = Picture { key: MAP }
+    /// What the map shows.
+    ask: Option<Ask> = .None
     busy: bool = false
     read: Option<Place> = .None
     reading: str = ""
@@ -50,20 +85,60 @@ fn Screen.show(mut s: Screen, me: Place) {
     s.open = true
     s.ticks = 0
     s.seed = .None
+    s.own = .None
+    s.start = .None
+    s.moved = false
     s.problem = ""
+    s.me = me
     s.look_at(me)
 }
 
 fn Screen.hide(mut s: Screen) {
     s.open = false
+    s.leaving = false
+    s.typing = false
     s.grab = .None
     s.hover = .None
+    s.more = false
 }
 
 fn Screen.look_at(mut s: Screen, at: Place) {
-    s.me = at
     s.x = at.x.to_f64()
     s.z = at.z.to_f64()
+}
+
+/// Takes the seed of the world the player is in, which is looked at first.
+fn Screen.belongs(mut s: Screen, seed: u64) {
+    if s.own.is_none() {
+        s.seed = .Some(seed)
+        s.words = "$seed"
+    }
+    s.own = .Some(seed)
+}
+
+/// Looks at the start of another world.
+fn Screen.reseed(mut s: Screen, seed: u64) {
+    s.seed = .Some(seed)
+    s.words = "$seed"
+    s.start = .None
+    s.back()
+}
+
+/// The place with the mark: the player in the world they are in, the start of any other, once it is found.
+fn Screen.mark(s: Screen) -> Option<Place> { if s.at_home() { .Some(s.me) } else { s.start } }
+
+fn Screen.at_home(s: Screen) -> bool { s.own.is_some() && s.seed == s.own }
+
+/// Goes back to the mark.
+fn Screen.back(mut s: Screen) {
+    s.moved = false
+    if s.mark() is .Some(p) { s.look_at(p) }
+}
+
+/// The map goes there too, unless it was moved.
+fn Screen.found_start(mut s: Screen, at: Place) {
+    s.start = .Some(at)
+    if !s.moved { s.back() }
 }
 
 /// Blocks from the middle of the map to its edge.
@@ -81,6 +156,11 @@ fn Screen.ask(s: Screen) -> Ask {
     }
 }
 
+fn Screen.wish(s: Screen) -> Wish {
+    let round: Option<Place> = if s.moved { .Some(Place { x: s.x.to_i64(), z: s.z.to_i64() }) } else if s.at_home() { .Some(s.me) } else { .None }
+    Wish { layer: s.layer.clone(), step: s.step, round, mark: s.mark(), eye: s.eye, wide: s.wide.to_u64(), high: s.high.to_u64() }
+}
+
 /// Zooms by a power of two and keeps the land at (`x`, `z`) where it is on the screen.
 fn Screen.zoom(mut s: Screen, closer: bool, x: f64, z: f64) {
     let step = if closer { s.step / 2 } else { s.step * 2 }
@@ -91,18 +171,39 @@ fn Screen.zoom(mut s: Screen, closer: bool, x: f64, z: f64) {
     s.step = step
 }
 
-fn Screen.value(s: Screen, d: vein.setup.Dial) -> f32 { s.changed.lookup(d.knob.name) ?? d.value }
+/// Goes nearer to the block, which then grows over the edges until a smaller one takes its place, or takes a larger one.
+fn Screen.approach(mut s: Screen, closer: bool) {
+    if closer {
+        s.eye.zoom *= NEARER
+        if s.eye.zoom < 1.99 { return }
+        if s.step > CLOSEST_BLOCK { s.step /= 2 }
+        s.eye.zoom = 1.0
+    } else if s.eye.zoom > 1.01 {
+        s.eye.zoom /= NEARER
+    } else if s.step < WIDEST {
+        s.step *= 2
+    }
+}
+
+fn Screen.value(s: Screen, d: vein.setup.Dial) -> f32 {
+    if s.changed.lookup(d.knob.name) is .Some(v) { return v }
+    s.presets[s.preset].settings.lookup(d.knob.name) ?? d.knob.default
+}
 
 fn Screen.turn_dial(mut s: Screen, knob: str, v: f32) {
     s.changed.insert(knob.clone(), v)
     s.turn += 1
 }
 
-fn Screen.reset(mut s: Screen) {
-    if s.changed.is_empty() { return }
+fn Screen.pick(mut s: Screen, preset: u64) {
+    if preset == s.preset && s.changed.is_empty() { return }
+    s.preset = preset
     s.changed.clear()
     s.turn += 1
 }
+
+/// Every setting that is not left to the world's own character.
+fn Screen.settings(s: Screen) -> Map<str, f32> { vein.engine.merge(s.presets[s.preset].settings.clone(), s.changed) }
 
 /// The world to work on, while somebody looks at the screen and its seed is known.
 fn Screen.order(s: Screen) -> Option<Order> {

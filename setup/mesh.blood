@@ -1,0 +1,113 @@
+namespace vein.setup
+
+/// A corner in blocks from the middle of the block of land, y up, and its place on the skin from 0 to 1.
+@derive(Copy) pub struct Corner { pub x: f32, pub y: f32, pub z: f32, pub u: f32, pub v: f32 }
+
+/// Triangles, three numbers of corners each, that go against the clock when seen from outside.
+pub struct Mesh { pub corners: Vec<Corner>, pub order: Vec<u32> }
+
+/// A block of land ready to be drawn from any side: `land` hides what is behind it, `water` lets it through.
+/// Its top has `side` points along each edge, from the north-west, and comes first in `land`.
+pub struct Model {
+    pub land: Mesh
+    pub water: Mesh
+    pub skin: Skin
+    pub side: u64
+    pub size: f32
+    pub foot: f32
+    pub top: f32
+    /// The lowest ground and the highest place, in blocks.
+    pub low: f32
+    pub high: f32
+    /// The named things its view shows, the most common first.
+    pub found: Vec<vein.look.Key>
+}
+
+/// Builds the block from its top, its skin and the ends of its cut sides.
+pub fn model(g: Ground, cut: Faces, move skin: Skin) -> Model {
+    let size = (g.side - 1).to_f32() * g.block.step.to_f32()
+    let bottom = cut.low.to_f32() * g.tall
+    let floor = (g.low.min(0.0) - size * 0.02).max(bottom)
+    let foot = floor - size * 0.03
+    let land = Mesh { corners: [], order: [] }
+    let water = Mesh { corners: [], order: [] }
+    let half = 0.5 / LAND.to_f32()
+    for z in 0..g.side {
+        for x in 0..g.side {
+            let u = half + x.to_f32() / (g.side - 1).to_f32() * (1.0 - 2.0 * half)
+            let v = half + z.to_f32() / (g.side - 1).to_f32() * (1.0 - 2.0 * half)
+            let at = z * g.side + x
+            let own = Corner { x: g.along(x), y: g.height[at], z: g.along(z), u: u * 0.5, v: v * skin.part(LAND) }
+            land.corners.push(own)
+            water.corners.push(Corner { y: g.shore(x, z), u: 0.5 + u * 0.5, ..own })
+        }
+    }
+    for z in 0..g.side - 1 {
+        for x in 0..g.side - 1 {
+            let at = z * g.side + x
+            square(mut land, at, at + g.side, at + 1, at + g.side + 1)
+            if g.level(x, z) != vein.DRY { square(mut water, at, at + g.side, at + 1, at + g.side + 1) }
+        }
+    }
+    for f in 0..4 { wall(mut land, mut water, g, f, (bottom, floor, foot, cut.high.to_f32() * g.tall), skin) }
+    Model { land, water, skin: move skin, side: g.side, size, foot, top: g.high, low: g.low / g.tall, high: g.high / g.tall, found: [] }
+}
+
+priv fn Skin.part(s: Skin, rows: u64) -> f32 { rows.to_f32() / s.high.to_f32() }
+
+priv fn Ground.along(g: Ground, i: u64) -> f32 { (i.to_f32() - (g.side - 1).to_f32() * 0.5) * g.block.step.to_f32() }
+
+/// The water at a point, or beside it where the point itself is dry, so that water runs on under the shore.
+priv fn Ground.shore(g: Ground, x: u64, z: u64) -> f32 {
+    let at = z * g.side + x
+    if g.water[at] != vein.DRY { return g.water[at] }
+    let best = vein.DRY
+    for k in (if z > 0 { z - 1 } else { 0 })..std.num.min(z + 2, g.side) {
+        for i in (if x > 0 { x - 1 } else { 0 })..std.num.min(x + 2, g.side) { best = best.max(g.water[k * g.side + i]) }
+    }
+    if best == vein.DRY { g.height[at] } else { best }
+}
+
+/// Two triangles over the north-west, south-west, north-east and south-east corner.
+priv fn square(mut m: Mesh, nw: u64, sw: u64, ne: u64, se: u64) {
+    for c in [nw, sw, ne, ne, sw, se] { m.order.push(c.to_u32()) }
+}
+
+/// The north, east, south or west side: rock, the slab under it, and water where the ground lies lower.
+priv fn wall(mut land: Mesh, mut water: Mesh, g: Ground, f: u64, levels: (f32, f32, f32, f32), skin: Skin) {
+    let (bottom, floor, foot, high) = levels
+    let last = g.side - 1
+    let rock = land.corners.len()
+    let wet = water.corners.len()
+    let rows = skin.part(HIGH)
+    for n in 0..g.side {
+        // Seen from outside, each side runs from left to right.
+        let i = if f == 0 || f == 1 { last - n } else { n }
+        let (x, z): (u64, u64) = match f {
+            0 => (i, 0)
+            1 => (last, i)
+            2 => (i, last)
+            _ => (0, i)
+        }
+        let at = z * g.side + x
+        let along = (f.to_f32() + (i.to_f32() * WIDE.to_f32() / last.to_f32()).max(0.5).min(WIDE.to_f32() - 0.5) / WIDE.to_f32()) * 0.25
+        let base = Corner { x: g.along(x), y: floor, z: g.along(z), u: along, v: skin.part(LAND) + rows * ((floor - bottom) / (high - bottom)).max(0.002) }
+        let up = ((g.height[at] - bottom) / (high - bottom)).min(0.998)
+        let slab = Corner { u: (f.to_f32() + 0.75) * 0.25, v: 1.0 - rows * 0.5, ..base }
+        land.corners.push(base)
+        land.corners.push(Corner { y: g.height[at], v: skin.part(LAND) + rows * up, ..base })
+        land.corners.push(Corner { y: foot, ..slab })
+        land.corners.push(slab)
+        let level = g.shore(x, z)
+        let deep = ((level - g.height[at]) / (0.0 - floor).max(1.0)).max(0.0).min(0.998)
+        let blue = Corner { u: (f.to_f32() + 0.25) * 0.25, ..base }
+        water.corners.push(Corner { y: g.height[at], v: skin.part(LAND + HIGH) + rows * deep.max(0.002), ..blue })
+        water.corners.push(Corner { y: level, v: skin.part(LAND + HIGH) + rows * 0.002, ..blue })
+        if n == 0 { continue }
+        let r = rock + n * 4
+        square(mut land, r - 3, r - 4, r + 1, r)
+        square(mut land, r - 1, r - 2, r + 3, r + 2)
+        let w = wet + n * 2
+        square(mut water, w - 1, w - 2, w + 1, w)
+    }
+}
