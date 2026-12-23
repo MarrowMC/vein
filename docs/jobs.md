@@ -30,6 +30,11 @@ itself; use `Noise.bend2` for warped noise so it is the same to the last bit. A 
 change it makes by `Atlas.inside`, so it fades out at the border. Water crosses a border only at a `Gate`, at its level. Steps 4096
 to 1 must agree on shape. `blood test vein.standard` checks the borders; add your own fields to it.
 
+**Beat them all.** `docs/inspiration.md` has a list of targets for your stage, and ends with shapes no other mod has. Hit the
+targets, then go for those shapes. Frames from every mod we studied are in `C:\Users\itzOn\dev\vein-ref\frames` (contact sheets,
+`g-*.jpg` galleries, `big\` close-ups). Open the ones for your stage with Read before you start, and put your own picture beside the
+best of them before you finish: say honestly which is better and why. Look and learn only; copy nothing into this repository.
+
 **Your loop**: change, `tools/run.sh map ...` or `slice ...`, open the PNG with Read, judge it, repeat. Try several seeds
 and both near and far views. Aim for something that makes a person stop and look. If it looks like plain noise, it is wrong.
 
@@ -38,7 +43,9 @@ country is there to make the next wall look impossible, and it still has to be g
 
 **Speed matters as much as looks.** Hot loops do not allocate. Use `Noise.fill2`, `bend2` and `fill3`, never one point at a time, and
 skip work that cannot change the result. Budgets on this PC for the whole pipeline: a wide land under 2 s, a realm under 3 s, a
-column under 1 ms, a cube under 1 ms. Take a small share, measure before and after, and say what you measured.
+column under 1 ms, a cube under 1 ms. `tools/run.sh speed x=.. z=..` shows where we stand. Take a small share, and say what you
+measured before and after. Use what Blood is good at: SIMD kernels like `api/noise_kernel.blood`, allocation-free loops held to it by
+`@budget(max_heap_allocs: 0)` tests, worker threads without locks, and results that are the same to the last bit on any thread count.
 
 **This PC is shared and the user games on it.** Use `blood` through `tools/env.sh` only, which queues builds. Prefer
 `blood test NAME` over a full check. Never stop a process that is not yours. No subagents. No Codex or other providers.

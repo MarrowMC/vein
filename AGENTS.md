@@ -20,6 +20,7 @@ Read `docs/architecture.md` first. Load the `blood` skill before writing Blood.
     blood test NAME      while working
     tools/run.sh map view=relief size=512 step=16 out=out/a.png     a picture from above
     tools/run.sh slice size=1024 step=4 out=out/b.png               a cut through the world
+    tools/run.sh speed x=0 z=0                                      time for each scale against its budget
     tools/run.sh knobs                                              every setting
     tools/gate.sh        before you finish: check, lint, tests, build, same world on 1 thread and many
 

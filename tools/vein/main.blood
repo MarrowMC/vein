@@ -3,6 +3,7 @@ namespace vein.tool
 const HELP: str = """
 vein map    [view=relief] [x=0 z=0] [size=1024] [step=64]   a picture from above, centred on x, z
 vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the world along x
+vein speed  [x=0 z=0]                                       how long each scale takes there, against its budget
 vein knobs                                                  every setting, with its range
 Common: seed=1 profile=profiles/standard.toml out=out/vein.png, and any knob, such as terrain.peak_height=3000.
 Views: relief, biome, height, water, temperature, rain, hardness, sediment, soil, fertility, slope, or a named layer.
@@ -21,7 +22,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         std.sys.IoError { .. } => complain("cannot read or write a file")
         std.Malformed { .. } => complain("the profile is not text")
         vein.Unloaded { .. } => complain("that realm is not worked out")
-        image.Error { .. } => complain("cannot make the picture file")
+        image.Error.Malformed => complain("the picture came out broken")
+        image.Error.Unsupported => complain("that kind of picture cannot be written")
+        image.Error.PixelLimit { w, h } => complain("$w x $h pixels is too large a picture")
     }
 }
 
@@ -64,6 +67,12 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             let t1 = std.perf.now_ns()
             let pic = vein.render.slice(land, cx, o.size / 32, o.z, o.step, low, high)?
             save(o.out, pic, t0, t1)?
+        }
+        "speed" => {
+            let land = vein.Land.new(move w)
+            for t in vein.bench.measure(land, o.x, o.z)? {
+                std.sys.Stdio.write_out("${t.name}: ${t.each_us.to_u64()} us each over ${t.runs}, budget ${t.budget_us.to_u64()} us\n")?
+            }
         }
         "knobs" => for k in w.catalog.knobs {
             std.sys.Stdio.write_out("${k.name} = ${k.default}  (${k.min} to ${k.max})  ${k.help}\n")?

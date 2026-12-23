@@ -1,0 +1,40 @@
+namespace vein.bench
+
+/// How long one kind of work took: `runs` times in a row, on one thread unless it splits itself.
+pub struct Timing { pub name: str, pub runs: u64, pub each_us: f64, pub budget_us: f64 }
+
+/// Times every scale of the pipeline on a mountainous place, so changes can be compared.
+pub fn measure(l: vein.Land, x: i64, z: i64) -> Vec<Timing> needs { std.tasks.Tasks, vein.Pipeline } fails { vein.Unloaded } {
+    let out: Vec<Timing> = []
+    let w = l.world.clone()
+    let fresh = vein.Land.new(move w)
+    let home = l.world.realm_at(x, z)
+    let t0 = std.perf.now_ns()
+    vein.engine.open_far(mut fresh, l.world.tile_at(home.x * l.world.realm, home.z * l.world.realm))
+    let t1 = std.perf.now_ns()
+    vein.engine.open_near(mut fresh, home)
+    let t2 = std.perf.now_ns()
+    out.push(timing("wide land", 1, t0, t1, 2000000.0))
+    out.push(timing("realm", 1, t1, t2, 3000000.0))
+    let cx = x.div_floor(32)
+    let cz = z.div_floor(32)
+    vein.engine.reach(mut fresh, cx, cz, 16, 16, 1)
+    let t3 = std.perf.now_ns()
+    let ground: Vec<vein.Column> = []
+    for i in 0..256i64 { ground.push(vein.engine.column(fresh, cx + i % 16, cz + i / 16, 1)?) }
+    let t4 = std.perf.now_ns()
+    out.push(timing("column", 256, t3, t4, 1000.0))
+    let made: u64 = 0
+    let t5 = std.perf.now_ns()
+    for c in ground {
+        let top = vein.engine.top_of(c, c.features).div_floor(32)
+        for cy in top - 7..=top { if vein.engine.cube(fresh, c, c.features, cy)? is .Some(_) { made += 1 } }
+    }
+    let t6 = std.perf.now_ns()
+    out.push(timing("cube near the surface", made, t5, t6, 1000.0))
+    out
+}
+
+priv fn timing(name: str, runs: u64, from: u64, to: u64, budget_us: f64) -> Timing {
+    Timing { name: name.clone(), runs, each_us: (to - from).to_f64() / 1000.0 / runs.to_f64(), budget_us }
+}
