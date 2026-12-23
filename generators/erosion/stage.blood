@@ -7,6 +7,7 @@ pub layer Stage: vein.Erosion needs { std.tasks.Tasks } {
         c.knob("erosion.rounds", 8.0, 1.0, 60.0, "How often rivers look for better ways. More gives longer, smoother river trees.")
         c.knob("erosion.talus", 1.0, 0.2, 5.0, "How steep slopes stand before they slide. Low is rounded, high is sheer.")
         c.knob("erosion.basin_depth", 260.0, 0.0, 4000.0, "Blocks the land sinks from the border of a realm toward its middle.")
+        c.knob("erosion.divides", 1.0, 0.0, 1.3, "How far the land between two realms wears down toward the valleys beside it.")
         c.knob("erosion.roughness", 1.0, 0.0, 4.0, "Unevenness that water finds its first ways through.")
         c.knob("erosion.benches", 0.6, 0.0, 1.0, "How much hard and soft layers of rock step the walls of valleys.")
     }

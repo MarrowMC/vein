@@ -1,0 +1,23 @@
+namespace vein.erosion
+
+test "neighbours find the same valley floors, also when a realm is an odd number of cells wide" {
+    for realm in [14336i64, 32768, 38912] {
+        let s: Map<str, f32> = Map.new()
+        s.insert("world.realm", realm.to_f32())
+        let w = vein.World.new("floors", 5, vein.Catalog.new(5), s)
+        let here = floors_of(w, 0)
+        let east = floors_of(w, 1)
+        let apart = (realm / 64).to_u64() / here.cells
+        for k in 2..here.side - 2 {
+            for i in 2..here.side - apart - 2 { assert here.low[k * here.side + i + apart] == east.low[k * here.side + i] }
+        }
+    }
+}
+
+/// The valley floors of a realm on land that is rough from point to point.
+priv fn floors_of(w: vein.World, x: i64) -> Floors {
+    let a = vein.Atlas.near(w, vein.Realm { x, z: 0 })
+    let s = w.stream("rough")
+    for k in 0..a.side { for i in 0..a.side { a.height[k * a.side + i] = 1.0 + vein.unit(s.at2(a.x(i), a.z(k))) * 900.0 } }
+    valley_floors(a, w.realm)
+}

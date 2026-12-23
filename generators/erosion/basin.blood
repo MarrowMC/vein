@@ -15,7 +15,7 @@ priv fn first_ways(w: vein.World, a: vein.Atlas, bits: [u64]) -> Vec<f32> needs 
             let gate = gate_distance(a, a.x(i).to_f32(), a.z(k).to_f32())
             let near = (1.0 - (a.edge[at] / wide).max(0.0).min(1.0)) * (gate / wide).min(1.0)
             let grain = (bits[at] >> 48).to_f32() / 65536.0
-            row[i] = h + near * near * 700.0 + (row[i] * (50.0 + h * 0.3) + grain * 12.0) * rough
+            row[i] = h + near * near * 300.0 + (row[i] * (50.0 + h * 0.3) + grain * 12.0) * rough
         }
     }
     out
@@ -28,23 +28,72 @@ priv fn gate_distance(a: vein.Atlas, x: f32, z: f32) -> f32 {
 }
 
 /// Lets the land sink from the border of a realm toward its middle and ruffles it, so that water has somewhere to go.
-/// Both realms at a border work out the same ground there, since only the distance to it counts.
+/// Border land wears down toward the valleys near it, to low passes here and high ground there. Both realms at a border
+/// work out the same ground, since only the place, the land around it and the distance to the border count.
 priv fn sink_middle(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let depth = w.knob("erosion.basin_depth")
     let rough = w.knob("erosion.roughness")
+    let wear = w.knob("erosion.divides")
     let ruffles = vein.Noise { stream: w.stream("erosion.ruffles"), period: 2600.0, octaves: 5, gain: 0.6 }
+    let passes = vein.Noise { stream: w.stream("erosion.passes"), period: 5200.0, octaves: 5, gain: 0.75 }
+    let valleys = valley_floors(a, w.realm)
     let height = std.mem.take(mut a.height)
     let wide = w.realm.to_f32() * 0.25
     std.tasks.par_for_chunks_mut(mut height, a.side) { k, mut row =>
         let ruffle = std.Vec.filled<f32>(a.side, 0.0)
+        let pass = std.Vec.filled<f32>(a.side, 0.0)
         ruffles.fill2(mut ruffle, a.side, a.x0, a.z(k), a.cell)
+        passes.fill2(mut pass, a.side, a.x0, a.z(k), a.cell)
         for i in 0..a.side {
             let h = row[i]
             if h <= 0.0 { continue }
             let t = (a.edge[k * a.side + i].abs() / wide).min(1.0)
-            let sunk = (h * 0.45).min(depth) * t * t * (3.0 - 2.0 * t)
+            let inner = t * t * (3.0 - 2.0 * t)
+            let above = (h - valleys.at(i, k) * 0.8).max(0.0)
+            let worn = above * (wear * (0.75 + pass[i] * 1.4)).max(0.0).min(0.95)
+            let sunk = worn + ((h * 0.45).min(depth) - worn) * inner
             row[i] = (h - sunk + ruffle[i] * rough * (4.0 + h * 0.03) * (h * 0.1).min(1.0)).max(0.5)
         }
     }
     a.height = move height
+}
+
+/// The lowest land within a few blocks of a coarse grid, which a near atlas knows for every point on its border. The
+/// blocks divide a realm evenly, so neighbours share them.
+priv struct Floors { side: u64, cells: u64, low: Vec<f32> }
+
+priv fn valley_floors(a: vein.Atlas, realm: i64) -> Floors {
+    let cells = std.num.max(realm / 64 / a.cell, 1).to_u64()
+    while realm.to_u64() % (cells * a.cell.to_u64()) != 0 { cells -= 1 }
+    let side = a.side / cells
+    let least = std.Vec.filled<f32>(side * side, 100000.0)
+    for k in 0..side * cells {
+        for i in 0..side * cells {
+            let c = k / cells * side + i / cells
+            least[c] = least[c].min(a.height[k * a.side + i].max(0.0))
+        }
+    }
+    let low = least.clone()
+    for k in 2..side - 2 {
+        for i in 2..side - 2 {
+            let min: f32 = 100000.0
+            for n in k - 2..k + 3 { for m in i - 2..i + 3 { min = min.min(least[n * side + m]) } }
+            low[k * side + i] = min
+        }
+    }
+    Floors { side, cells, low: move low }
+}
+
+/// The valley floor near a point of the atlas, blended between the four coarse cells around it.
+@inline
+priv fn Floors.at(f: Floors, i: u64, k: u64) -> f32 {
+    let last = (f.side - 1).to_f32()
+    let u = ((i.to_f32() + 0.5) / f.cells.to_f32() - 0.5).max(0.0).min(last - 0.001)
+    let v = ((k.to_f32() + 0.5) / f.cells.to_f32() - 0.5).max(0.0).min(last - 0.001)
+    let c = v.to_u64() * f.side + u.to_u64()
+    let s = u - u.floor()
+    let t = v - v.floor()
+    let near = f.low[c] + (f.low[c + 1] - f.low[c]) * s
+    let next = f.low[c + f.side] + (f.low[c + f.side + 1] - f.low[c + f.side]) * s
+    near + (next - near) * t
 }
