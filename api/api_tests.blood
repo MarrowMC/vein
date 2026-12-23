@@ -107,3 +107,21 @@ test "a fine grid is the same in one piece and point by point, at any step" {
         }
     }
 }
+
+test "the last cover that fits wins and one with an unknown name is left out and listed" {
+    let c = Catalog.new()
+    c.material("turf", .Soil, 0)
+    c.material("snow", .Loose, 0)
+    let any = Span { lo: -100.0, hi: 100.0 }
+    c.biomes.push(Biome { name: "field", color: 0, temperature: any, rain: any, surface: "turf", filler: "turf", tags: ["cold"] })
+    c.biomes.push(Biome { name: "sea", color: 0, temperature: any, rain: any, surface: "lost", filler: "turf" })
+    c.covers.push(Cover { top: "rock", under: "rock", biomes: ["#cold"] })
+    c.covers.push(Cover { top: "snow", under: "snow", biomes: ["field"], temperature: Span { lo: -100.0, hi: 0.0 } })
+    c.covers.push(Cover { top: "marble", under: "turf" })
+    c.covers.push(Cover { top: "turf", under: "turf", biomes: ["moor"] })
+    let w = World.new("covers", 5, move c, Map.new())
+    assert [w.catalog.materials[g.top.to_u64()].name.clone() for g in w.grounds[0]] == ["snow", "rock", "turf"]
+    assert w.grounds[0][0].fits(0.0, -5.0, 0.0, 0.5) && !w.grounds[0][0].fits(0.0, 5.0, 0.0, 0.5)
+    assert w.grounds[1].len() == 1 && w.grounds[1][0].top == ROCK
+    assert [m.name.clone() for m in w.missing] == ["marble", "moor", "lost"]
+}

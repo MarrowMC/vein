@@ -6,6 +6,7 @@ pub struct Catalog {
     pub knobs: Vec<Knob>
     pub materials: Vec<Material>
     pub biomes: Vec<Biome>
+    pub covers: Vec<Cover>
     pub deposits: Vec<Deposit>
     pub plants: Vec<Plant>
     pub creatures: Vec<Creature>
@@ -20,7 +21,8 @@ pub struct Knob { pub name: str, pub default: f32, pub min: f32, pub max: f32, p
 
 @derive(Copy, Eq) pub enum MaterialKind { Air, Fluid, Rock, Ore, Loose, Soil, Plant, Built }
 
-pub struct Material { pub name: str, pub kind: MaterialKind, pub color: u32 }
+/// `tint` makes its colour follow heat and rain, as grass does.
+pub struct Material { pub name: str, pub kind: MaterialKind, pub color: u32, pub tint: bool = false }
 
 /// `surface` and `filler` name materials. `temperature` is in °C, `rain` in mm a year, `height` in blocks above the sea.
 pub struct Biome {
@@ -91,7 +93,7 @@ pub const ROCK: u16 = 1
 pub const WATER: u16 = 2
 
 pub fn Catalog.new() -> Catalog {
-    let c = Catalog { knobs: [], materials: [], biomes: [], deposits: [], plants: [], creatures: [], structures: [] }
+    let c = Catalog { knobs: [], materials: [], biomes: [], covers: [], deposits: [], plants: [], creatures: [], structures: [] }
     c.material("air", .Air, 0x000000)
     c.material("rock", .Rock, 0x7d7d7d)
     c.material("water", .Fluid, 0x2f5fb0)
@@ -99,6 +101,7 @@ pub fn Catalog.new() -> Catalog {
     c.knob("world.realm", 32768.0, 2048.0, 131072.0, "Usual width of a river basin in blocks. Each is simulated whole, so larger is slower.")
     c.knob("world.floor", -2032.0, -30000.0, 0.0, "Lowest block of the world. The sea is at 0.")
     c.knob("world.ceiling", 2032.0, 64.0, 30000.0, "Highest block of the world. The sea is at 0.")
+    c.knob("world.patch_size", 48.0, 8.0, 1024.0, "Usual width in blocks of a patch of different ground, such as moss in a forest.")
     c
 }
 

@@ -5,7 +5,8 @@ const REFERENCE: str = "tools/render/look.png"
 /// A bay, a round hill with an overhang and a white peak behind them.
 layer Shape: vein.Terrain {
     fn declare(mut c: vein.Catalog) {
-        c.material("turf", .Soil, 0x6f8f43)
+        let turf = c.material("turf", .Soil, 0x6f8f43)
+        c.materials[turf.to_u64()].tint = true
         c.biomes.push(vein.Biome { name: "field", color: 0x7da050, temperature: vein.Span { lo: 0.0, hi: 20.0 }, rain: vein.Span { lo: 0.0, hi: 2000.0 }, surface: "turf", filler: "turf" })
     }
     fn column(_: vein.World, _: vein.Atlas, mut c: vein.Column) {

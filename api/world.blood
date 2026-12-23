@@ -14,6 +14,10 @@ pub struct World {
     /// The material on top of each biome, and the one under it, by the biome's number.
     pub surface: Vec<u16>
     pub filler: Vec<u16>
+    /// What the ground of each biome can be, first choice first, by the biome's number.
+    pub grounds: Vec<Vec<Ground>>
+    /// Names that covers and biomes use and nobody declared. Tell the owner about them.
+    pub missing: Vec<Missing>
     priv settings: Map<str, f32>
 }
 
@@ -25,6 +29,8 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
         values.insert(k.name.clone(), v.max(k.min).min(k.max))
     }
 
+    let missing: Vec<Missing> = []
+    let grounds = lay_grounds(catalog, mut missing)
     let surface = [catalog.find_material(b.surface) ?? ROCK for b in catalog.biomes]
     let filler = [catalog.find_material(b.filler) ?? ROCK for b in catalog.biomes]
     World {
@@ -37,6 +43,8 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
         ceiling: read(values, "world.ceiling").to_i64()
         surface
         filler
+        grounds: move grounds
+        missing: move missing
         settings: move values
     }
 }
@@ -55,9 +63,6 @@ pub fn World.knob(w: World, name: str) -> f32 {
     assert v.is_some()
     v ?? 0.0
 }
-
-/// The number of a material, or plain rock when nothing by that name exists.
-pub fn World.material(w: World, name: str) -> u16 { w.catalog.find_material(name) ?? ROCK }
 
 /// Random numbers that belong to one use, such as `caves.shafts`.
 pub fn World.stream(w: World, name: str) -> Stream { Stream.named(w.seed, name) }

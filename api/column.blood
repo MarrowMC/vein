@@ -23,6 +23,9 @@ pub struct Column {
     pub slope: Vec<f32>
     pub bedrock: Vec<u16>
     pub biome: Vec<u16>
+    /// The material on top and the one under it. `ROCK` where the bare stone of the place shows.
+    pub top: Vec<u16>
+    pub under: Vec<u16>
     /// Things that stand here or start here. Each cube gets those that reach into it, from this column or one beside it.
     pub features: Vec<Feature>
     /// How far solid ground may rise above, or open space reach below, `height` because of overhangs. Set by `column`.
@@ -72,6 +75,8 @@ pub fn Column.new(cx: i64, cz: i64, step: i64) -> Column {
         slope: blank(COLUMN_AREA, 0.0)
         bedrock: std.Vec.filled<u16>(COLUMN_AREA, ROCK)
         biome: std.Vec.filled<u16>(COLUMN_AREA, 0)
+        top: std.Vec.filled<u16>(COLUMN_AREA, ROCK)
+        under: std.Vec.filled<u16>(COLUMN_AREA, ROCK)
         features: []
         above: 0.0
         below: 0.0

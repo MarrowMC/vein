@@ -70,6 +70,7 @@ priv fn ground_all(w: vein.World, a: vein.Atlas, mut c: vein.Column) needs { vei
 priv fn cover_all(w: vein.World, a: vein.Atlas, mut c: vein.Column) needs { vein.Pipeline } {
     vein.Soil.column(w, a, mut c)
     vein.Biomes.column(w, a, mut c)
+    cover_ground(w, mut c)
     vein.Caves.column(w, a, mut c)
     vein.Minerals.column(w, a, mut c)
     vein.Vegetation.column(w, a, mut c)

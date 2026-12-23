@@ -3,7 +3,8 @@ namespace vein.biomes
 /// Picks the biome whose climate fits best.
 pub layer Stage: vein.Biomes {
     fn declare(mut c: vein.Catalog) {
-        c.material("grass", .Soil, 0x6a9b4b)
+        let grass = c.material("grass", .Soil, 0x6a9b4b)
+        c.materials[grass.to_u64()].tint = true
         c.material("dirt", .Soil, 0x7a5a3c)
         c.material("sand", .Loose, 0xd9cc94)
         c.material("snow", .Loose, 0xf2f6fa)
@@ -17,12 +18,22 @@ pub layer Stage: vein.Biomes {
         plain(mut c, "savanna", 0xb8b04f, 24.0, 60.0, 300.0, 1100.0, sky, "grass", "dirt")
         plain(mut c, "tundra", 0xa9b8a0, -6.0, 3.0, 0.0, 9000.0, sky, "grass", "dirt")
         plain(mut c, "ice", 0xe8f0f5, -100.0, -6.0, 0.0, 9000.0, sky, "snow", "snow")
+        declare_covers(mut c)
     }
     fn atlas(w: vein.World, mut a: vein.Atlas) {
         choose(w.catalog.biomes, a.temperature, a.rain, a.height, mut a.biome)
     }
     fn column(w: vein.World, _: vein.Atlas, mut c: vein.Column) {
-        choose(w.catalog.biomes, c.temperature, c.rain, c.height, mut c.biome)
+        // A little noise in the climate makes two biomes meet in patches instead of along a line.
+        let edge = [0.0f32; 1600]
+        vein.Noise { stream: w.stream("biomes.edge"), period: 160.0, octaves: 3 }.fill2(mut edge, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+        let temperature = [0.0f32; 1600]
+        let rain = [0.0f32; 1600]
+        for i in 0..vein.COLUMN_AREA {
+            temperature[i] = c.temperature[i] + edge[i] * 0.8
+            rain[i] = c.rain[i] + edge[i] * 60.0
+        }
+        choose(w.catalog.biomes, temperature, rain, c.height, mut c.biome)
     }
 }
 

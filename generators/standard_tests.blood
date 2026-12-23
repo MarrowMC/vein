@@ -85,3 +85,7 @@ test "a square across a border is the same whichever realm was opened first" {
         for i in 0..a.height.len() { assert a.height[i] == b.height[i] && a.water[i] == b.water[i] && a.biome[i] == b.biome[i] }
     }
 }
+
+test "every name that Vein's own covers and biomes use exists" {
+    provide { std.tasks.PoolTasks, Stages } { assert small()?.world.missing.is_empty() }
+}

@@ -4,13 +4,11 @@ const STRAW: u32 = 0xa0924e
 const MEADOW: u32 = 0x66803f
 const LUSH: u32 = 0x426338
 const HEATH: u32 = 0x6d7248
-const SHORE: u32 = 0xcdbd93
-const SNOW: u32 = 0xf1f5fa
 
 /// One colour for each material: the flat ones that mods gave.
 pub fn colors(c: vein.Catalog) -> Vec<u32> { [m.color for m in c.materials] }
 
-/// Colours of the 32 x 32 points of a square and `rim` more on each side, at most 4, without light. Grass that follows heat and rain, sand at the shore, bare rock where it is steep and snow where it is cold.
+/// Colours of the 32 x 32 points of a square and `rim` more on each side, at most 4, without light: what lies on top, with grass that follows heat and rain.
 pub fn ground(w: vein.World, colors: [u32], c: vein.Column, rim: u64) -> Vec<u32> {
     let patch = std.Vec.filled<f32>(vein.COLUMN_AREA, 0.0)
     let mottle = vein.Noise { stream: w.stream("render.mottle"), period: (c.step.to_f32() * 24.0).max(140.0), octaves: 3 }
@@ -22,22 +20,19 @@ pub fn ground(w: vein.World, colors: [u32], c: vein.Column, rim: u64) -> Vec<u32
     color
 }
 
-/// Colour of the point `at` of a square. `patch` holds a number from -1 to 1 for each point, which breaks up every edge.
+/// Colour of the point `at` of a square. `patch` holds a number from -1 to 1 for each point, which mottles it.
 pub fn cover(w: vein.World, colors: [u32], c: vein.Column, patch: [f32], at: u64) -> u32 {
     let rough = patch[at]
-    let b = w.catalog.biomes[c.biome[at].to_u64()]
-    let top = w.surface[c.biome[at].to_u64()].to_u64()
-    let soil = if w.catalog.materials[top].kind is .Soil {
-        blend(grass(c.temperature[at], c.rain[at] * (1.0 + rough * 0.35)), b.color, 0.35)
+    let top = c.top[at].to_u64()
+    let color = if c.top[at] == vein.ROCK {
+        stone(colors[c.bedrock[at].to_u64()], c.height[at] + rough * 14.0)
+    } else if w.catalog.materials[top].tint {
+        let own = w.catalog.biomes[c.biome[at].to_u64()].color
+        blend(grass(c.temperature[at], c.rain[at] * (1.0 + rough * 0.35)), own, 0.35)
     } else {
-        blend(colors[top], b.color, 0.3)
+        colors[top]
     }
-    let over = c.height[at] - c.water[at].max(0.0)
-    let sandy = blend(soil, SHORE, (1.0 - over / 5.0).max(0.0).min(0.85))
-    let steep = ease(0.75, 1.35, c.slope[at] + rough * 0.35)
-    let bare = blend(sandy, stone(colors[c.bedrock[at].to_u64()], c.height[at] + rough * 14.0), steep)
-    let cold = ease(0.5, -5.0, c.temperature[at] + rough * 4.0) * (1.0 - ease(1.1, 2.0, c.slope[at] + rough * 0.4))
-    shade(blend(bare, SNOW, cold), 1.0 + rough * 0.13)
+    shade(color, 1.0 + rough * 0.13)
 }
 
 priv fn grass(temperature: f32, rain: f32) -> u32 {
