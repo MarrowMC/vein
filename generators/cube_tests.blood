@@ -1,0 +1,82 @@
+namespace vein.standard
+
+@budget(max_heap_allocs: 0)
+priv fn refill(l: vein.Land, c: vein.Column, cy: i64, mut out: vein.Cube) -> bool needs { vein.Pipeline } fails { vein.Unloaded } {
+    vein.engine.cube(l, c, c.features, cy, mut out)?
+}
+
+/// Land around the middle of the home realm, ready for squares from (`cx`, `cz`).
+priv fn opened() -> vein.Land needs { vein.Pipeline } fails { vein.engine.BadSetting } {
+    let l = small()?
+    vein.engine.reach(mut l, 0, 0, 2, 2, 1)
+    l
+}
+
+test "a cube is made without the heap and forgets the cube before it" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let l = opened()?
+        let c = vein.engine.column(l, 1, 1, 1)?
+        let used = vein.Cube.new(0, 0, 0, 1)
+        let top = vein.engine.top_of(c, c.features).div_floor(32)
+        refill(l, c, top, mut used)?
+        for cy in top - 5..=top {
+            assert refill(l, c, cy, mut used)?
+            let fresh = vein.Cube.new(1, cy, 1, 1)
+            assert vein.engine.cube(l, c, c.features, cy, mut fresh)?
+            assert used.x == fresh.x && used.y == fresh.y && used.z == fresh.z
+            assert used.blocks == fresh.blocks
+            assert used.density == fresh.density
+        }
+        assert !refill(l, c, top + 1, mut used)?
+        assert !refill(l, c, l.world.floor.div_floor(32) - 1, mut used)?
+    }
+}
+
+test "blocks follow density, ground and water one by one" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let l = opened()?
+        let c = vein.engine.column(l, 0, 0, 1)?
+        for i in 0..vein.COLUMN_AREA {
+            c.height[i] = (i % 23).to_f32() - 9.0
+            c.water[i] = if i % 5 == 0 { vein.DRY } else { 6.5 }
+        }
+        let out = vein.Cube.new(0, 0, 0, 1)
+        for cy in -1..=0i64 {
+            assert vein.engine.cube(l, c, [], cy, mut out)?
+            for y in 0..32 {
+                let level = (out.y + y.to_i64()).to_f32() + 0.5
+                for z in 0..32 {
+                    for x in 0..32 {
+                        let at = out.at(x, y, z)
+                        let b = out.blocks[at]
+                        let wet = level < c.water[c.at(x, z)] && level > c.height[c.at(x, z)]
+                        if out.density[at] > 0.0 { assert b != vein.AIR && b != vein.WATER }
+                        else { assert b == if wet { vein.WATER } else { vein.AIR } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "many threads and one make the same cubes in any order" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let l = opened()?
+        let made = vein.engine.stacks(l, 0, 0, 2, 2, 1, -200, 2000)?
+        let near = vein.engine.columns(l, -1, -1, 4, 4, 1)?
+        let out = vein.Cube.new(0, 0, 0, 1)
+        for n in 0..4u64 {
+            let s = made[3 - n]
+            let features: Vec<vein.Feature> = []
+            for c in near {
+                if (c.cx - s.column.cx).abs() <= 1 && (c.cz - s.column.cz).abs() <= 1 { features.append_copy(c.features) }
+            }
+            assert s.cubes.len() > 0
+            for k in 0..s.cubes.len() {
+                let want = s.cubes[s.cubes.len() - 1 - k]
+                assert vein.engine.cube(l, s.column, features, want.cy, mut out)?
+                assert out.blocks == want.blocks
+            }
+        }
+    }
+}

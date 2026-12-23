@@ -16,40 +16,46 @@ const SNAP_BITS: u32 = 0x4b400000
     std.simd.u32x8.load(b, 0)
 }
 
-@inline priv fn float8(v: simd<u32, 8>) -> simd<f32, 8> {
+/// Whole numbers below 8388608 as floats.
+@inline pub fn float8(v: simd<u32, 8>) -> simd<f32, 8> {
     let b = [0u8; 32]
     std.simd.u32x8.store(v | u8x(0x4b000000), mut b, 0)
     std.simd.f32x8.load(b, 0) - f8(8388608.0)
 }
 
+/// Random bits for eight lattice corners.
 @inline @overflow(wrap)
-priv fn hash8(x: simd<u32, 8>, z: simd<u32, 8>, key: u32) -> simd<u32, 8> {
+pub fn hash8(x: simd<u32, 8>, z: simd<u32, 8>, key: u32) -> simd<u32, 8> {
     let h = (x * u8x(0x9e3779b1)) ^ (z * u8x(0x85ebca77)) ^ u8x(key)
     h = (h ^ (h >> u8x(15))) * u8x(0x2c1b3c6d)
     h = (h ^ (h >> u8x(12))) * u8x(0x297a2d39)
     h ^ (h >> u8x(15))
 }
 
-/// Where a coordinate falls on an octave's lattice: the whole cell, and how far into it.
-@derive(Copy) priv struct Base { cell: i64, part: f32 }
+/// Where a coordinate falls on a lattice: the whole cell, and how far into it from 0 to 1.
+@derive(Copy) pub struct LatticePoint { pub cell: i64, pub part: f32 }
 
-priv fn base_of(x: i64, period: f64) -> Base {
+/// Exact however far `x` is from 0.
+pub fn lattice_point(x: i64, period: f64) -> LatticePoint {
     let at = x.to_f64() / period
     let cell = at.floor()
-    Base { cell: cell.to_i64(), part: (at - cell).to_f32() }
+    LatticePoint { cell: cell.to_i64(), part: (at - cell).to_f32() }
 }
 
-@inline priv fn floor8(v: simd<f32, 8>) -> simd<f32, 8> {
+/// The whole number at or below each lane, for lanes within 4194304 of 0.
+@inline pub fn floor8(v: simd<f32, 8>) -> simd<f32, 8> {
     let near = (v + f8(SNAP)) - f8(SNAP)
     std.simd.f32x8.select(near > v, near - f8(1.0), near)
 }
 
+/// Corner numbers for `hash8`, from what `floor8` gave and the cell of a `LatticePoint`.
 @inline @overflow(wrap)
-priv fn lattice(whole: simd<f32, 8>, base: i64) -> simd<u32, 8> {
+pub fn lattice(whole: simd<f32, 8>, base: i64) -> simd<u32, 8> {
     bits8(whole + f8(SNAP)) - u8x(SNAP_BITS) + u8x((base & 0xffffffff).to_u32())
 }
 
-@inline priv fn fade8(t: simd<f32, 8>) -> simd<f32, 8> { t * t * t * (t * (t * f8(6.0) - f8(15.0)) + f8(10.0)) }
+/// Eases 0 to 1 with no kink in slope or curve.
+@inline pub fn fade8(t: simd<f32, 8>) -> simd<f32, 8> { t * t * t * (t * (t * f8(6.0) - f8(15.0)) + f8(10.0)) }
 @inline priv fn abs8(v: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.max(v, -v) }
 @inline priv fn lerp8(a: simd<f32, 8>, b: simd<f32, 8>, t: simd<f32, 8>) -> simd<f32, 8> { a + (b - a) * t }
 
@@ -76,8 +82,8 @@ priv fn lattice(whole: simd<f32, 8>, base: i64) -> simd<u32, 8> {
 }
 
 priv fn add2(o: Octave, shape: NoiseShape, mut out: [f32], dx: [f32], dz: [f32], x: i64, z: i64) {
-    let bx = base_of(x, o.period)
-    let bz = base_of(z, o.period)
+    let bx = lattice_point(x, o.period)
+    let bz = lattice_point(z, o.period)
     let inv = f8((1.0 / o.period).to_f32())
     let gain = f8(o.weight)
     let one = f8(1.0)
@@ -109,9 +115,9 @@ priv fn layer8(h: simd<u32, 8>, y: simd<u32, 8>) -> simd<u32, 8> {
 }
 
 priv fn add3(o: Octave, shape: NoiseShape, mut out: [f32], dx: [f32], dy: [f32], dz: [f32], x: i64, y: i64, z: i64) {
-    let bx = base_of(x, o.period)
-    let by = base_of(y, o.period)
-    let bz = base_of(z, o.period)
+    let bx = lattice_point(x, o.period)
+    let by = lattice_point(y, o.period)
+    let bz = lattice_point(z, o.period)
     let inv = f8((1.0 / o.period).to_f32())
     let gain = f8(o.weight)
     let one = f8(1.0)

@@ -3,17 +3,20 @@ namespace vein.soil
 /// A skin of soil that thins with slope, painted in each biome's own materials.
 pub layer Stage: vein.Soil {
     fn blocks(w: vein.World, _: vein.Atlas, c: vein.Column, _: [vein.Feature], mut cube: vein.Cube) {
+        let run = cube.step.to_f32()
         for z in 0..vein.CUBE_SIDE {
             for x in 0..vein.CUBE_SIDE {
                 let at = c.at(x, z)
-                let b = w.catalog.biomes[c.biome[at].to_u64()]
                 let depth = c.soil[at] * (1.0 - c.slope[at] * 0.6)
-                let top = w.material(b.surface)
-                let under = w.material(b.filler)
-                for y in 0..vein.CUBE_SIDE {
-                    let below = c.height[at] - (cube.y + y.to_i64() * cube.step).to_f32()
-                    if cube.blocks[cube.at(x, y, z)] == vein.ROCK && below <= depth.max(cube.step.to_f32()) && depth > 0.2 {
-                        cube.blocks[cube.at(x, y, z)] = if below <= cube.step.to_f32() { top } else { under }
+                let bottom = ((c.height[at] - depth.max(run) - cube.y.to_f32()) / run).ceil().max(0.0)
+                if depth > 0.2 && bottom < 32.0 {
+                    let b = c.biome[at].to_u64()
+                    for y in bottom.to_u64()..vein.CUBE_SIDE {
+                        let i = cube.at(x, y, z)
+                        if cube.blocks[i] == vein.ROCK {
+                            let below = c.height[at] - (cube.y + y.to_i64() * cube.step).to_f32()
+                            cube.blocks[i] = if below <= run { w.surface[b] } else { w.filler[b] }
+                        }
                     }
                 }
             }
