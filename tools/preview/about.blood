@@ -7,8 +7,8 @@ namespace vein.preview
     min: f32
     max: f32
     usual: f32
-    preset: f32
     value: f32
+    changed: bool
     curve: f32
     main: bool
 }
@@ -45,8 +45,8 @@ pub fn Desk.about(d: Desk, id: str, presets: [vein.setup.Preset]) -> str fails {
                 min: v.knob.min
                 max: v.knob.max
                 usual: v.knob.default
-                preset: h.choice.preset.settings.lookup(v.knob.name) ?? v.knob.default
                 value: v.value
+                changed: h.choice.changed.contains(v.knob.name)
                 curve: v.curve
                 main: v.main
             })

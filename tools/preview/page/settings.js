@@ -33,7 +33,7 @@ export class Settings {
     this.preset = about.preset;
     this.seed = about.seed;
     this.changed.clear();
-    for (const g of about.groups) for (const d of g.dials) if (d.value !== d.preset) this.changed.set(d.name, d.value);
+    for (const g of about.groups) for (const d of g.dials) if (d.changed) this.changed.set(d.name, d.value);
     this.build();
   }
 
@@ -74,8 +74,7 @@ export class Settings {
     const back = make('button', { textContent: '↺', title: `Back to the preset`, ariaLabel: `Put ${d.title} back` });
     const row = make('div', { className: 'dial' }, make('label', { htmlFor: id }, d.title), back, type, slide);
     const set = v => {
-      const now = this.now(d.name);
-      if (v === now.preset) this.changed.delete(d.name); else this.changed.set(d.name, v);
+      this.changed.set(d.name, v);
       this.show(d.name);
       this.soon();
     };
@@ -100,7 +99,7 @@ export class Settings {
 
   show(name) {
     const { row, slide, type, place } = this.dials.get(name);
-    const v = this.changed.get(name) ?? this.now(name).preset;
+    const v = this.changed.get(name) ?? this.now(name).value;
     row.classList.toggle('changed', this.changed.has(name));
     if (document.activeElement !== slide) slide.value = place(v);
     type.value = plain(v);

@@ -3,7 +3,7 @@ namespace vein.setup
 /// What an owner has chosen for a new world: a preset, a seed, and the settings changed since.
 pub struct Choice { pub preset: Preset, pub seed: u64, pub changed: Map<str, f32> }
 
-/// Every setting that differs from the defaults.
+/// Every setting that is not left to the world's own character.
 pub fn Choice.settings(c: Choice) -> Map<str, f32> { vein.engine.merge(c.preset.settings.clone(), c.changed) }
 
 /// A profile with these settings, which reads back as the same preset. The seed is not part of it.
