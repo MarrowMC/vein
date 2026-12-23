@@ -100,8 +100,8 @@ priv fn starts_well(seed: u64) -> bool needs { vein.Pipeline } fails { vein.Unlo
 priv fn highest_near(l: vein.Land, s: vein.Spot) -> f32 needs { vein.Pipeline } fails { vein.Unloaded } {
     let what = vein.render.layer(l.world, "height")
     let high: f32 = 0.0
-    for z in -7..8 {
-        for x in -7..8 { high = high.max(read(l, what, s.x + x * 384, s.z + z * 384, l.world.cell * 2)?.value) }
+    for k in 0..15 {
+        for i in 0..15 { high = high.max(read(l, what, s.x + (i.to_i64() - 7) * 384, s.z + (k.to_i64() - 7) * 384, l.world.cell * 2)?.value) }
     }
     high
 }
