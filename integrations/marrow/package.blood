@@ -10,5 +10,6 @@ Package {
         Dep { name: "vein.minecraft" }
         Dep { name: "vein.setup" }
         Dep { name: "vein.standard" }
+        Dep { name: "vein.terrain" }
     ]
 }

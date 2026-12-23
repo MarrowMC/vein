@@ -13,9 +13,10 @@ test "every knob is in one group, and a slider's middle is the default" {
         tall.settings.insert("terrain.peak_height", 900.0)
         let all = groups(w, [tall])
         let seen: u64 = 0
-        for g in all {
-            for d in g.dials {
+        for g in mut all {
+            for d in mut g.dials {
                 seen += 1
+                if d.main { d.end_at(4000.0) }
                 assert d.main == (d.knob.name == "terrain.peak_height")
                 let half = d.knob.min + (d.knob.max - d.knob.min) * 0.5f32.pow(d.curve)
                 let ends = d.knob.default == d.knob.min || d.knob.default == d.knob.max

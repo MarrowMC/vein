@@ -44,7 +44,7 @@ priv fn Screen.list(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
             y += ROW
             if row.y + ROW <= r.y || row.y >= r.y + r.h { continue }
             let v = s.value(d)
-            if slider(d, d.title, vein.setup.short(v), place_of(d, v), row) is .Some(t) { next = .Some((d.knob.name.clone(), value_at(d, t))) }
+            if slider(d, d.title, vein.setup.short(s.comes_out(d.knob.name, v)), place_of(d, v), row) is .Some(t) { next = .Some((d.knob.name.clone(), value_at(d, t))) }
             if marrow.UiV2.hit_test(row) { marrow.UiV2.tooltip("vein.help", d.knob.help) }
         }
     }

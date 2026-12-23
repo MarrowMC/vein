@@ -31,10 +31,14 @@ priv fn work(desk: std.sync.Shared<std.sync.Mutex<Screen>>, order: Order) needs 
     let l = vein.Land.new(move w)
     let layers = vein.look.layers(l.world)
     let groups = vein.setup.groups(l.world, [])
+    for g in mut groups {
+        for d in mut g.dials { if d.knob.name == PEAK { d.end_at(PEAK_MOST) } }
+    }
     std.sync.Shared.with_mutex(desk) { mut s =>
         s.problem = ""
         s.layers = move layers
         s.cell = l.world.cell
+        s.ceiling = l.world.ceiling.to_f32()
         if s.groups.is_empty() { s.groups = move groups }
     }
     let p = Painter.new(l.world, Ask { layer: "", step: 1, cx: 0, cz: 0, side: 0 })

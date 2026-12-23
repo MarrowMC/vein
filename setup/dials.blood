@@ -25,8 +25,18 @@ pub fn groups(w: vein.World, presets: [Preset]) -> Vec<Group> {
     out
 }
 
-priv fn dial(w: vein.World, k: vein.Knob, presets: [Preset]) -> Dial {
+/// Ends the slider at `most`, for a world that has no room for more.
+pub fn Dial.end_at(mut d: Dial, most: f32) {
+    d.knob.max = most
+    d.curve = curve_of(d.knob)
+}
+
+priv fn curve_of(k: vein.Knob) -> f32 {
     let share = (k.default - k.min) / (k.max - k.min).max(0.000001)
+    if share > 0.0 && share < 1.0 { share.ln() / 0.5f32.ln() } else { 1.0 }
+}
+
+priv fn dial(w: vein.World, k: vein.Knob, presets: [Preset]) -> Dial {
     let main = false
     for p in presets { if p.settings.contains(k.name) { main = true } }
     Dial {
@@ -34,7 +44,7 @@ priv fn dial(w: vein.World, k: vein.Knob, presets: [Preset]) -> Dial {
         title: titled(k.name[std.num.min(table_of(k.name).len() + 1, k.name.len())..].clone())
         value: w.knob(k.name)
         main
-        curve: if share > 0.0 && share < 1.0 { share.ln() / 0.5f32.ln() } else { 1.0 }
+        curve: curve_of(k)
     }
 }
 

@@ -58,7 +58,7 @@ test "the key opens the screen on the player and closes it again" {
         on_server_tick()
         play(sim)
         assert peek() { mut s => s.open && s.me == Place { x: 5000, z: -7001 } }
-        assert says(sim, "Around you") && says(sim, "Mountains")
+        assert says(sim, "Around you") && says(sim, "New seed")
         press(sim)
         assert !peek() { mut s => s.open }
         assert !marrow.Core.gui_screen_open()
@@ -159,7 +159,11 @@ test "the thread builds the block, then the map, and a dial or another seed star
         let before = peek() { mut s => s.turn }
         marrow.sim_set_slider(sim, "vein.dial.terrain.peak_height", 0.9)
         on_hud_2d()
-        assert peek() { mut s => s.changed.contains("terrain.peak_height") && s.turn == before + 1 }
+        assert peek() { mut s => (s.changed.lookup(PEAK) ?? PEAK_MOST) < PEAK_MOST && s.turn == before + 1 }
+        marrow.sim_click(sim, "vein.preset.Extreme")
+        on_hud_2d()
+        play(sim)
+        assert says(sim, "1980 blocks")
         marrow.sim_click(sim, "vein.preset.Islands")
         on_hud_2d()
         assert peek() { mut s => s.changed.is_empty() && s.settings().lookup("planet.land_share") == .Some(0.2) }
@@ -210,6 +214,31 @@ test "the thread leaves at once when the game asks it to, or when nobody looks" 
         assert peek() { mut s => s.next.shot.is_none() && s.start.is_none() }
         on_shutdown()
     } }
+    marrow.sim_close(move sim)
+}
+
+fn Builder.finish(mut b: Builder) needs { marrow.Core, vein.Pipeline, std.tasks.Tasks } {
+    let l = vein.Land.new(vein.engine.open("a", 42, Map.new()) catch { vein.engine.BadSetting { .. } => return })
+    let desk = desk_of(marrow.Core.state_handle_get())
+    while b.carry_on(mut l, desk, peek() { mut s => s.wish() }) {}
+    std.sync.Shared.release_mutex(move desk)
+}
+
+test "the block follows when the exact start is far from the likely one" {
+    let sim = world_of_one()
+    provide { std.tasks.PoolTasks } { provide { marrow.SimHostV2(sim) } { provide { vein.standard.Stages } {
+        on_init()
+        let guess = Place { x: 60000, z: 60000 }
+        peek() { mut s =>
+            s.show(guess)
+            s.found_start(guess)
+        }
+        let b = Builder { start: .Some(guess) }
+        b.finish()
+        assert b.exact && peek() { mut s => s.start.is_some() && s.start != .Some(guess) }
+        assert peek() { mut s => if s.next.shot is .Some(shot) { shot.pin.is_some() } else { false } }
+        on_shutdown()
+    } } }
     marrow.sim_close(move sim)
 }
 
@@ -308,11 +337,13 @@ test "all settings can be searched, and a typed seed is looked at" {
     marrow.sim_close(move sim)
 }
 
-test "a world opens with its start in the block and high land behind it" {
+test "a world opens with its start in the middle of the block and high land behind it" {
     let start = Place { x: 1000, z: 2000 }
-    assert framed(start, Place { x: 3000, z: 0 }, 16384) == Place { x: 3000, z: 0 }
-    let far = framed(start, Place { x: 13000, z: 2000 }, 4096)
-    assert far.x - start.x == 1433 && far.z == start.z
+    for step in [4i64, 32, 256] {
+        let b = block_round(start, step, ACROSS)
+        let middle = step * 32 * (ACROSS / 2).to_i64()
+        assert (b.cx * 32 * step + middle - start.x).abs() <= step * 16 && (b.cz * 32 * step + middle - start.z).abs() <= step * 16
+    }
     let s = Screen {}
     s.show(Place { x: 0, z: 0 })
     s.belongs(7)

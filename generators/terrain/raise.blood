@@ -79,12 +79,13 @@ pub fn lean(grid: [f32], side: u64, k: u64, step: i64, mut gx: [f32], mut gz: [f
 }
 
 /// Bends the last tenth under the ceiling and over the floor, so no summit is cut flat.
-pub fn keep_inside(p: Plan, h: f32) -> f32 {
-    let top = p.ceiling - 24.0
+pub fn keep_inside(p: Plan, h: f32) -> f32 { keep_under(p.ceiling, h).max(p.floor + 24.0) }
+
+/// The height that land meant to stand at `h` gets in a world with this ceiling.
+pub fn keep_under(ceiling: f32, h: f32) -> f32 {
+    let top = ceiling - 24.0
     let soft = top * 0.12
-    let low = p.floor + 24.0
-    if h > top - soft { return top - soft * soft / (h - top + 2.0 * soft) }
-    h.max(low)
+    if h > top - soft { top - soft * soft / (h - top + 2.0 * soft) } else { h }
 }
 
 priv fn layer_of(a: vein.Atlas, name: str) -> Vec<f32> {

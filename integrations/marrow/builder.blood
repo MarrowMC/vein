@@ -5,9 +5,8 @@ const ROUGH_FROM: i64 = 32
 
 /// Builds the block of land and the small pictures of the views piece by piece, so that a newer wish never waits long.
 struct Builder {
-    /// A likely start, and the middle of the land that shows it best.
+    /// A likely start, and later the exact one.
     start: Option<Place> = .None
-    middle: Place = Place { x: 0, z: 0 }
     exact: bool = false
     layer: str = ""
     cut: vein.setup.Block = vein.setup.Block { step: 0, cx: 0, cz: 0, across: 0 }
@@ -25,11 +24,10 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
             return true
         } }
         b.start = .Some(start)
-        b.middle = Place { x: view.x, z: view.z }
         std.sync.Shared.with_mutex(desk) { mut s => s.opened(start, vein.setup.turn_to(view.peak.x - start.x, view.peak.z - start.z)) }
         return true
     }
-    let middle = wish.round ?? framed(start, b.middle, wish.step * 32 * ACROSS.to_i64())
+    let middle = wish.round ?? start
     let mark = wish.mark ?? start
     let cut = block_round(middle, wish.step, ACROSS)
     if cut != b.cut || wish.layer != b.layer {
@@ -61,7 +59,10 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
         if b.exact || wish.mark != .Some(start) { return false }
         b.exact = true
         if (try vein.engine.spawn(mut l)).ok() is .Some(spot) {
-            std.sync.Shared.with_mutex(desk) { mut s => s.found_start(Place { x: spot.x, z: spot.z }) }
+            // The block follows, since this may be far from the likely start.
+            let found = Place { x: spot.x, z: spot.z }
+            b.start = .Some(found)
+            std.sync.Shared.with_mutex(desk) { mut s => s.found_start(found) }
         }
         vein.engine.trim(mut l, middle.x, middle.z, NEAR_HELD)
         return true
@@ -78,12 +79,6 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
 fn opening(l: vein.Land, size: i64) -> (Place, vein.setup.Prospect) needs { vein.Pipeline } fails { vein.Unloaded } {
     let start = vein.setup.spawn(l)?
     (Place { x: start.x, z: start.z }, vein.setup.prospect(l, start, size)?)
-}
-
-/// The middle of a block of `size` blocks that comes as near to `best` as the start allows, which stays well inside.
-fn framed(start: Place, best: Place, size: i64) -> Place {
-    let most = vein.setup.slack(size)
-    Place { x: start.x + std.num.clamp(best.x - start.x, 0 - most, most), z: start.z + std.num.clamp(best.z - start.z, 0 - most, most) }
 }
 
 /// Works out the first missing piece of land under a block. False when all of it is there.

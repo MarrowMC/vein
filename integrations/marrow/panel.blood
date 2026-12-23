@@ -14,6 +14,9 @@ priv fn mains() -> [Main; 6] {
     ]
 }
 
+/// The setting for the tallest mountains, and where its slider ends: past that, land only gets flatter at the top.
+const PEAK: str = "terrain.peak_height"
+const PEAK_MOST: f32 = 4000.0
 /// Pixels of the picture of a preset.
 const SAMPLE_WIDE: u64 = 148
 const SAMPLE_HIGH: u64 = 92
@@ -103,7 +106,7 @@ priv fn Screen.dial(mut s: Screen, m: Main, r: marrow.Rect) needs { marrow.UiV2 
             if d.knob.name != m.knob { continue }
             let v = s.value(d)
             let own = place_of(d, v)
-            let to = slider(d, m.title, worth(m, v), if m.other_way { 1.0 - own } else { own }, r)
+            let to = slider(d, m.title, worth(m, s.comes_out(m.knob, v)), if m.other_way { 1.0 - own } else { own }, r)
             if to is .Some(t) { next = .Some(value_at(d, if m.other_way { 1.0 - t } else { t })) }
         }
     }

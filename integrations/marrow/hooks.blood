@@ -77,7 +77,8 @@ priv fn Screen.tick(mut s: Screen) needs { marrow.Core, marrow.Input, marrow.Wor
         return
     }
     if !pressed || marrow.Core.gui_screen_open() { return }
-    let at = marrow.WorldRead.player_pos()
+    // `player_pos` stays at 0, 0 in a client tick of the real game.
+    let at = marrow.Core.camera_pose()
     let who = marrow.Core.event_context().player_id
     if marrow.WorldWrite.open_screen(if who == 0 { 1 } else { who }, SCREEN_ID, marrow.WorldRead.player_dim(), 0, 0, 0) {
         s.show(Place { x: at.x.floor().to_i64(), z: at.z.floor().to_i64() })

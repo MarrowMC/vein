@@ -72,6 +72,8 @@ struct Screen {
     layers: Vec<vein.look.Layer> = []
     /// The widest step at which rivers and sediment are worked out.
     cell: i64 = CLOSEST
+    /// The top of the world.
+    ceiling: f32 = 0.0
     groups: Vec<vein.setup.Group> = []
     unfilled: Vec<str> = []
     /// The block that is on its way to the graphics card, and the one that is there.
@@ -210,6 +212,9 @@ fn Screen.value(s: Screen, d: vein.setup.Dial) -> f32 {
     if s.changed.lookup(d.knob.name) is .Some(v) { return v }
     s.presets[s.preset].settings.lookup(d.knob.name) ?? d.knob.default
 }
+
+/// What the world makes of a setting: mountains stay under its ceiling.
+fn Screen.comes_out(s: Screen, knob: str, v: f32) -> f32 { if knob == PEAK { vein.terrain.keep_under(s.ceiling, v) } else { v } }
 
 fn Screen.turn_dial(mut s: Screen, knob: str, v: f32) {
     s.changed.insert(knob.clone(), v)
