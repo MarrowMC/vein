@@ -11,6 +11,5 @@ Package {
         Dep { name: "vein.standard" }
         Dep { name: "toml", source: .Blood }
         Dep { name: "image", source: .Blood }
-        Dep { name: "zip", source: .Blood }
     ]
 }

@@ -58,7 +58,8 @@ test "a noise in the rules becomes patches over half the ground" {
 test "a block without a texture is still added, and reported" {
     let p = sample()
     let c = read_mods(mut p, Guide.read(GUIDE)?)
-    let .Some(id) = c.find_material("demo:peat[age=1,wet=true]") else { panic("no peat") }
+    let id = c.find_material("demo:peat[age=1,wet=true]") ?? 0
+    assert c.materials[id.to_u64()].name == "demo:peat[age=1,wet=true]"
     assert c.materials[id.to_u64()].kind == .Soil
     assert p.notes.any { n => n.what == "demo:peat" }
 }

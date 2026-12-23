@@ -35,11 +35,11 @@ priv fn is_grey(color: u32) -> bool {
 
 priv fn color_of(p: Pack, block: str) -> Option<u32> {
     let (space, name) = split_id(block)
-    let .Some(states) = p.files.get_view("assets/$space/blockstates/$name.json") else { return .None }
+    let .Some(states) = p.files.lookup("assets/$space/blockstates/$name.json") else { return .None }
     let model = first_model(std.json.Cursor.new(states)) catch { std.json.Bad { .. } => return .None }
     let texture = texture_of(p, model, 0) ?? "$space:block/$name"
     let (from, file) = split_id(texture)
-    let .Some(png) = p.files.get_view("assets/$from/textures/$file.png") else { return .None }
+    let .Some(png) = p.files.lookup("assets/$from/textures/$file.png") else { return .None }
     let picture = image.decode(png, image.Caps {}) catch { _ => return .None }
     average(picture.pixels)
 }
@@ -64,7 +64,7 @@ priv fn first_model(c: std.json.Cursor) -> str fails { std.json.Bad } {
 /// The texture seen from above, or else the one that covers most of the block.
 priv fn texture_of(p: Pack, model: str, depth: u64) -> Option<str> {
     let (space, name) = split_id(model)
-    let .Some(file) = p.files.get_view("assets/$space/models/$name.json") else { return .None }
+    let .Some(file) = p.files.lookup("assets/$space/models/$name.json") else { return .None }
     let found = texture_in(std.json.Cursor.new(file)) catch { std.json.Bad { .. } => return .None }
     if found.is_some() || depth > 8 { return found }
     let parent = (std.json.Cursor.new(file).str_or("parent", "") catch { std.json.Bad { .. } => return .None })

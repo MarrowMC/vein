@@ -24,14 +24,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         for path in o.guides { guide.add(std.sys.Fs.read_text(path)?)? }
         let added = vein.compatibility.read_mods(mut pack, guide)
         for n in pack.notes { std.sys.Stdio.eprintln("${n.what}: ${n.why}") }
-        provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(added) } { run(o)? }
+        provide { std.tasks.PoolTasks, vein.standard.Stages, vein.compatibility.Mods(move added) } { run(o)? }
         0
     } catch {
         OverBudget { name } => complain("too slow: $name")
         BadOption { text } => complain("cannot read option: $text")
         vein.engine.BadSetting { key, why } => complain("$key: $why")
         toml.Error { line, msg, .. } => complain("profile line $line: $msg")
-        zip.Error { .. } => complain("a mod is not a jar that can be read")
+        vein.compatibility.BadMod { path } => complain("cannot read the mod $path")
         std.sys.IoError { .. } => complain("cannot read or write a file")
         std.Malformed { .. } => complain("the profile is not text")
         vein.Unloaded { .. } => complain("that realm is not worked out")

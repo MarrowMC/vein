@@ -15,8 +15,9 @@ priv struct Place {
 /// A condition cuts a place in two. A part that is `.None` is empty.
 priv struct Cut { yes: Option<Place>, no: Option<Place> }
 
-/// One reading of the rules: for one biome, at one depth in blocks below the top.
-priv struct Reading { biome: str, depth: i64, layers: Vec<Layer> = [] }
+/// One reading of the rules: for one biome, at one depth in blocks below the top. `whole` when they leave no ground open, so
+/// that the last layer is the usual ground.
+priv struct Reading { biome: str, depth: i64, layers: Vec<Layer> = [], whole: bool = false }
 
 /// Blocks from the bottom of a Minecraft world to its sea.
 const SEA: f32 = 63.0
@@ -28,22 +29,23 @@ const NOISE_SPREAD: f32 = 0.3
 const STEEP: f32 = 0.75
 
 /// What the rules put on this biome at a depth, first choice first.
-priv fn layers_of(mut p: Pack, roots: [str], biome: str, depth: i64) -> Vec<Layer> {
+priv fn layers_of(mut p: Pack, roots: [str], biome: str, depth: i64) -> Reading {
     let r = Reading { biome: biome.clone(), depth }
     let at = Place {}
-    for root in roots { if p.follow(root, mut r, mut at) { break } }
-    r.layers
+    for root in roots { if p.follow(root, mut r, mut at) {
+        r.whole = true
+        break
+    } }
+    r
 }
 
 /// Follows a rule by its id. True when nothing of the place is left for the next rule.
 priv fn Pack.follow(mut p: Pack, id: str, mut r: Reading, mut at: Place) -> bool {
-    let found = file_of(p, "lithostitched/surface_rule", id)
-    let .Some(file) = found else {
+    let .Some(file) = file_of(p, "lithostitched/surface_rule", id) else {
         p.note(id, "no such surface rule")
         return false
     }
-    let bytes = file.clone()
-    p.lay(std.json.Cursor.new(bytes), mut r, mut at) catch { std.json.Bad { .. } => {
+    p.lay(std.json.Cursor.new(file), mut r, mut at) catch { std.json.Bad { .. } => {
         p.note(id, "a surface rule Vein cannot read")
         false
     } }

@@ -37,10 +37,8 @@ priv fn add_biomes(mut c: vein.Catalog, mut p: Pack, g: Guide) {
             continue
         }
         let said = g.about(id)
-        let file = file_of(p, "worldgen/biome", id)
-        let .Some(bytes) = file else { continue }
-        let own = bytes.clone()
-        let biome = read_biome(std.json.Cursor.new(own), id) catch { std.json.Bad { .. } => {
+        let .Some(file) = file_of(p, "worldgen/biome", id) else { continue }
+        let biome = read_biome(std.json.Cursor.new(file), id) catch { std.json.Bad { .. } => {
             p.note(id, "a biome Vein cannot read")
             continue
         } }
@@ -127,19 +125,21 @@ priv fn span(v: toml.Value, key: str) -> Option<vein.Span> {
     .Some(vein.Span { lo, hi })
 }
 
-/// Gives a biome the ground its mod's rules lay there: the one that fits everywhere as its own, the others as covers.
+/// Gives a biome the ground its mod's rules lay there: the last one as its own when they leave no ground open, the others as covers.
 priv fn lay_ground(mut c: vein.Catalog, mut p: Pack, roots: [str], mut b: vein.Biome) {
     let top = layers_of(mut p, roots, b.name, 0)
     let below = layers_of(mut p, roots, b.name, 2)
     let made: Vec<vein.Cover> = []
-    for l in top {
+    for i in 0..top.layers.len() {
+        let l = top.layers[i]
         let under = l.block.clone()
-        for u in below { if lies_within(l.at, u.at) {
+        for u in below.layers { if lies_within(l.at, u.at) {
             under = u.block.clone()
             break
         } }
-        for name in [l.block, under] { add_material(mut c, mut p, name) }
-        if l.at.fits_all() {
+        add_material(mut c, mut p, l.block)
+        add_material(mut c, mut p, under)
+        if top.whole && i + 1 == top.layers.len() {
             b.surface = l.block.clone()
             b.filler = under
             break
@@ -150,9 +150,4 @@ priv fn lay_ground(mut c: vein.Catalog, mut p: Pack, roots: [str], mut b: vein.B
         made.push(move v)
     }
     while !made.is_empty() { c.covers.push(made.pop() catch { NotFound => return }) }
-}
-
-/// Whether a place holds all the ground that Vein gives a biome by default.
-priv fn Place.fits_all(at: Place) -> bool {
-    at.patch.lo <= 0.0 && at.patch.hi >= 1.0 && at.over_water.lo <= 0.0 && at.over_water.hi >= 1000.0 && at.temperature.hi >= 1000.0 && at.slope.lo <= 0.0
 }

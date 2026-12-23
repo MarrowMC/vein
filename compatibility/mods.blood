@@ -8,7 +8,7 @@ pub fn read_mods(mut p: Pack, g: Guide) -> vein.Catalog {
 }
 
 /// Puts what mods add on top of whatever the world has already.
-pub layer Mods(added: view vein.Catalog): vein.Biomes needs { vein.Biomes } {
+pub layer Mods(move added: vein.Catalog): vein.Biomes needs { vein.Biomes } {
     fn declare(mut c: vein.Catalog) {
         vein.Biomes.declare(mut c)
         for m in added.materials {

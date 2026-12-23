@@ -11,14 +11,19 @@ pub struct Pack {
 /// Something of a mod that Vein left out or had to guess.
 pub struct Note { pub what: str, pub why: str }
 
+/// A jar or zip that cannot be read.
+pub struct BadMod { pub path: str }
+
 pub fn Pack.new() -> Pack { Pack { files: Map.new(), tags: Map.new(), notes: [] } }
 
 /// Adds a mod: a jar, a zip or the folder either unpacks to.
-pub fn Pack.add(mut p: Pack, path: str) needs { std.sys.Fs } fails { std.sys.IoError, zip.Error } {
+pub fn Pack.add(mut p: Pack, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadMod } {
     if path.ends_with(".jar") || path.ends_with(".zip") {
-        let a = zip.Archive.from_bytes(std.sys.Fs.read(path)?)?
+        let a = zip.Archive.from_bytes(std.sys.Fs.read(path)?) catch { _ => fail BadMod { path: path.clone() } }
         let names = [e.path.clone() for e in a.entries()]
-        for i in 0..names.len() { if wanted(names[i]) { p.put(names[i], a.bytes_at(i, zip.Options {})?) } }
+        for i in 0..names.len() { if wanted(names[i]) {
+            p.put(names[i], a.bytes_at(i, zip.Options {}) catch { _ => fail BadMod { path: path.clone() } })
+        } }
     } else {
         for top in ["data", "assets"] { if std.sys.Fs.exists("$path/$top")? { p.add_folder(path, top)? } }
     }
@@ -64,9 +69,9 @@ pub fn Pack.note(mut p: Pack, what: str, why: str) {
 }
 
 /// The JSON file that `id`, such as `mod:tree/oak`, names among those of a `kind`, such as `worldgen/placed_feature`.
-priv fn file_of(p: Pack, kind: str, id: str) -> Option<view Vec<u8>> {
+priv fn file_of(p: Pack, kind: str, id: str) -> Option<Vec<u8>> {
     let (space, name) = split_id(id)
-    p.files.get_view("data/$space/$kind/$name.json")
+    p.files.lookup("data/$space/$kind/$name.json")
 }
 
 /// The ids of every file of a kind, in order of name.
