@@ -18,8 +18,8 @@ priv fn item(id: u32) -> content.ItemDef {
         id_hash: 0, name_off: 0, name_len: 0
         max_stack: 64, durability: 0, rarity: content.RARITY_COMMON, category: content.ITEM_BLOCK_ITEM
         attack_dmg: 0.0, attack_speed: 0.0, mining_speed: 0.0, harvest_tier: 0, enchantability: 0
-        armor_slot: content.ARMOR_NONE, armor_pts: 0.0, toughness: 0, knockback_res: 0
-        energy_cap: 0, nutrition: 0, saturation: 0, flags: 0
+        armor_slot: content.ARMOR_NONE, armor_pts: 0.0, toughness: 0.0, knockback_res: 0.0
+        energy_cap: 0, nutrition: 0, saturation: 0.0, flags: 0
         block_id: id, model_id: id, tab_id: 0
     }
 }
