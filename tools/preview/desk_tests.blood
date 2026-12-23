@@ -1,0 +1,42 @@
+namespace vein.preview
+
+priv fn desk() -> Desk needs { vein.Pipeline } fails { vein.engine.BadSetting } {
+    let w = vein.engine.open("first", 7, std.Map.new())?
+    let d = Desk { worlds: [], opening: [], turns: 0 }
+    let info = vein.WorldInfo {
+        id: "first"
+        seed: 7
+        profile: "standard"
+        settings: std.Map.new()
+        spawn: vein.Spot { x: 0, y: 0, z: 0 }
+        state: .Ready
+        created: 1
+    }
+    d.put(move info, vein.render.Spot { x: 0, z: 0, look: 0.0, tilt: 0.0 }, vein.Land.new(move w))
+    d
+}
+
+priv fn height(tile: [u8], at: u64) -> f32 {
+    let bits: u32 = 0
+    for b in 0..4 { bits |= tile[at * 4 + b].to_u32() << (b * 8).to_u32() }
+    std.f32.from_bits(bits)
+}
+
+test "neighbouring land tiles meet, and an old turn is refused" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let shared = std.sync.Shared.new_mutex(desk()?)
+        defer std.sync.Shared.release_mutex(move shared)
+        for step in [1i64, 1024] {
+            let made = answer(shared, Query { world: "first", turn: 1, ask: .Land { squares: [Square { step, x: 0, z: 0 }, Square { step, x: 1, z: 0 }] } })?
+            let size = made.len() / 2
+            assert size == HEIGHTS * HEIGHTS * 8 + COLORS * COLORS * 4
+            for z in 0..HEIGHTS {
+                let west = height(made, z * HEIGHTS + LAND_CELLS + 1)
+                let east = height(made[size..], z * HEIGHTS + 1)
+                assert (west - east).abs() < 0.001
+            }
+        }
+        let late: Option<Vec<u8>> = try answer(shared, Query { world: "first", turn: 9, ask: .Facts { x: 0, z: 0 } })
+        assert late.is_none()
+    }
+}

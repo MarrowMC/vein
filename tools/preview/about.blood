@@ -1,0 +1,35 @@
+namespace vein.preview
+
+@derive(std.Json) priv struct AboutKnob { name: str, default: f32, min: f32, max: f32, value: f32, help: str }
+@derive(std.Json) priv struct AboutLayer { name: str, title: str, unit: str, lo: f32, hi: f32, stops: Vec<u32> }
+
+@derive(std.Json, Copy) priv struct AboutSpot { x: i64, z: i64, look: f32, tilt: f32 }
+
+/// Everything the page needs to show a world: what it is called, what can be drawn and what can be set.
+@derive(std.Json) priv struct About {
+    id: str
+    seed: str
+    profile: str
+    turn: u64
+    start: AboutSpot
+    floor: i64
+    ceiling: i64
+    knobs: Vec<AboutKnob>
+    layers: Vec<AboutLayer>
+}
+
+pub fn Desk.about(d: Desk, id: str) -> str fails { vein.WorldError } {
+    let h = d.worlds[d.find(id)?]
+    let w = h.land.world
+    std.json.encode(About {
+        id: h.info.id.clone()
+        seed: "${w.seed}"
+        profile: h.info.profile.clone()
+        turn: h.turn
+        start: AboutSpot { x: h.start.x, z: h.start.z, look: h.start.look, tilt: h.start.tilt }
+        floor: w.floor
+        ceiling: w.ceiling
+        knobs: [AboutKnob { name: k.name.clone(), default: k.default, min: k.min, max: k.max, value: w.knob(k.name), help: k.help.clone() } for k in w.catalog.knobs]
+        layers: [AboutLayer { name: v.name.clone(), title: v.title.clone(), unit: v.unit.clone(), lo: v.scale.lo, hi: v.scale.hi, stops: v.scale.stops.clone() } for v in vein.render.layers(w)]
+    })
+}

@@ -1,0 +1,23 @@
+namespace vein.preview
+
+/// What the command line asked for. Any other `name=value` sets a knob.
+priv struct Options { port: u16, seed: u64, profile: str, settings: Map<str, f32> }
+
+priv struct BadOption { text: str }
+
+/// Reads `name=value` words.
+pub fn Options.read(args: [str]) -> Options fails { BadOption } {
+    let o = Options { port: 3400, seed: 1, profile: "standard", settings: Map.new() }
+    for text in args {
+        let bad = BadOption { text: text.clone() }
+        let cut = text.find("=") catch { NotFound => fail bad }
+        let v = text[cut + 1..].clone()
+        match text[..cut] {
+            "port" => o.port = (std.num.parse_u64(v) catch { _ => fail bad }).to_u16()
+            "seed" => o.seed = std.num.parse_u64(v) catch { _ => fail bad }
+            "profile" => o.profile = v
+            name => o.settings.insert(name.clone(), (std.num.parse_f64(v) catch { _ => fail bad }).to_f32())
+        }
+    }
+    o
+}

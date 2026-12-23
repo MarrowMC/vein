@@ -10,13 +10,15 @@ const SNOW: u32 = 0xf1f5fa
 /// One colour for each material: the flat ones that mods gave.
 pub fn colors(c: vein.Catalog) -> Vec<u32> { [m.color for m in c.materials] }
 
-/// Colours of the 32 x 32 points of a square, without light. Grass that follows heat and rain, sand at the shore, bare rock where it is steep and snow where it is cold.
-pub fn ground(w: vein.World, colors: [u32], c: vein.Column) -> Vec<u32> {
+/// Colours of the 32 x 32 points of a square and `rim` more on each side, at most 4, without light. Grass that follows heat and rain, sand at the shore, bare rock where it is steep and snow where it is cold.
+pub fn ground(w: vein.World, colors: [u32], c: vein.Column, rim: u64) -> Vec<u32> {
     let patch = std.Vec.filled<f32>(vein.COLUMN_AREA, 0.0)
     let mottle = vein.Noise { stream: w.stream("render.mottle"), period: (c.step.to_f32() * 24.0).max(140.0), octaves: 3 }
     mottle.fill2(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
-    let color = std.Vec.filled<u32>(1024, 0)
-    for z in 0..32 { for x in 0..32 { color[z * 32 + x] = cover(w, colors, c, patch, c.at(x, z)) } }
+    let side = 32 + 2 * rim
+    let color = std.Vec.filled<u32>(side * side, 0)
+    let first = c.at(0, 0) - rim * vein.COLUMN_SIDE - rim
+    for z in 0..side { for x in 0..side { color[z * side + x] = cover(w, colors, c, patch, first + z * vein.COLUMN_SIDE + x) } }
     color
 }
 

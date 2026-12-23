@@ -1,13 +1,5 @@
 namespace vein.render
 
-/// Dark blue through teal and yellow to white, for 0 to 1. Even steps in value look like even steps in brightness.
-pub fn ramp(t: f32) -> u32 {
-    let stops = [0x0d1b3eu32, 0x155d7au32, 0x2f9e7bu32, 0xb5cf5cu32, 0xfff6d5u32]
-    let at = t.max(0.0).min(1.0) * 3.999
-    let i = at.to_u64()
-    vein.look.blend(stops[i], stops[i + 1], at - i.to_f32())
-}
-
 pub fn put(mut px: [u8], at: u64, c: u32) {
     px[at] = ((c >> 16) & 255).to_u8()
     px[at + 1] = ((c >> 8) & 255).to_u8()

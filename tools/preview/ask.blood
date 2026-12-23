@@ -1,0 +1,50 @@
+namespace vein.preview
+
+/// What a page wants to know about a world. Every answer is bytes, ready to send.
+pub enum Ask {
+    Map { layer: str, squares: Vec<Square> }
+    Land { squares: Vec<Square> }
+    Facts { x: i64, z: i64 }
+}
+
+/// What a page asks, of which world, and which turn of it the page knows.
+pub struct Query { world: str, turn: u64, ask: Ask }
+
+/// One tile of a view: its points are `step` blocks apart.
+@derive(Copy) pub struct Square { step: i64, x: i64, z: i64 }
+
+/// The answer, or what land is `missing` before there can be one.
+pub fn Ask.run(a: Ask, l: vein.Land, turn: u64, mut missing: Vec<Plot>) -> Option<Vec<u8>> needs { vein.Pipeline, std.tasks.Tasks } {
+    match a {
+        .Map { layer, squares } => {
+            let what = vein.render.layer(l.world, layer)
+            gather(std.tasks.par_map_dynamic(squares, 1) { s => try map_tile(l, what, s) }, l.world.cell, squares, turn, mut missing)
+        }
+        .Land { squares } =>
+            gather(std.tasks.par_map_dynamic(squares, 1) { s => try land_tile(l, s) }, l.world.cell, squares, turn, mut missing)
+        .Facts { x, z } => {
+            let made = try facts(l, x, z)
+            match made {
+                .Ok(text) => .Some(std.bytes.of_str(text))
+                .Err(e) => {
+                    missing.push(Plot { turn, far: false, at: e.at })
+                    .None
+                }
+            }
+        }
+    }
+}
+
+priv fn gather(made: [Result<Vec<u8>, vein.Unloaded>], cell: i64, squares: [Square], turn: u64, mut missing: Vec<Plot>) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    for i in 0..made.len() {
+        match made[i] {
+            .Ok(bytes) => out.append_copy(bytes)
+            .Err(e) => {
+                let p = Plot { turn, far: squares[i].step > cell, at: e.at }
+                if !missing.contains(p) { missing.push(p) }
+            }
+        }
+    }
+    if missing.is_empty() { .Some(move out) } else { .None }
+}

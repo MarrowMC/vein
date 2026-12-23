@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Vein</title>
+<link rel="stylesheet" href="/page/style.css">
+<canvas id="fly" tabindex="0" aria-label="The world from an eye you can fly"></canvas>
+<canvas id="map" tabindex="0" aria-label="Map of the world" hidden></canvas>
+<header>
+  <h1>Vein</h1>
+  <p id="world"></p>
+  <nav>
+    <button data-view="fly">Fly</button>
+    <button data-view="map">Map</button>
+  </nav>
+</header>
+<aside id="panel"></aside>
+<section id="facts" hidden></section>
+<footer>
+  <span id="where"></span>
+  <span id="status" role="status"></span>
+</footer>
+<div id="scale"></div>
+<script type="module" src="/page/main.js"></script>
+</html>
