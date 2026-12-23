@@ -1,0 +1,59 @@
+namespace vein.engine
+
+/// How far from the middle of the world to look for a start, in squares of 32 far points.
+pub const SPAWN_RINGS: i64 = 16
+
+/// Where a player starts: dry, gentle and mild land near the middle of the world, checked block by block. A world
+/// with no such land starts in its middle.
+pub fn spawn(mut l: vein.Land) -> vein.Spot needs { vein.Pipeline } fails { vein.Unloaded } {
+    let step = l.world.cell * 2
+    for ring in 0..SPAWN_RINGS {
+        let wide = (ring * 2 + 2).to_u64()
+        reach(mut l, 0 - ring - 1, 0 - ring - 1, wide, wide, step)
+        for s in likely_spawns(l, ring)? {
+            // The one square that covers the ground this far point stands for, then the blocks around its best spot.
+            if closer(mut l, s, step / 32)? is .Some(near) {
+                if closer(mut l, near, 1)? is .Some(found) { return found }
+            }
+        }
+    }
+    vein.Spot { x: 0, y: 1, z: 0 }
+}
+
+/// Every point of a ring that is dry, gentle and mild as the far atlas sees it, the nearest to the middle first.
+pub fn likely_spawns(l: vein.Land, ring: i64) -> Vec<vein.Spot> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let out: Vec<vein.Spot> = []
+    for cz in 0 - ring - 1..ring + 1 {
+        for cx in 0 - ring - 1..ring + 1 {
+            if cx != 0 - ring - 1 && cx != ring && cz != 0 - ring - 1 && cz != ring { continue }
+            push_mild(l, cx, cz, l.world.cell * 2, mut out)?
+        }
+    }
+    out.sort_by { a, b => a.away().cmp(b.away()) }
+    out
+}
+
+/// The best spot of the square around `s`, seen in finer steps.
+priv fn closer(mut l: vein.Land, s: vein.Spot, step: i64) -> Option<vein.Spot> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let cx = s.x.div_floor(32 * step)
+    let cz = s.z.div_floor(32 * step)
+    reach(mut l, cx, cz, 1, 1, step)
+    let found: Vec<vein.Spot> = []
+    push_mild(l, cx, cz, step, mut found)?
+    found.sort_by { a, b => a.away().cmp(b.away()) }
+    found.get_cloned(0)
+}
+
+priv fn push_mild(l: vein.Land, cx: i64, cz: i64, step: i64, mut out: Vec<vein.Spot>) needs { vein.Pipeline } fails { vein.Unloaded } {
+    let c = column(l, cx, cz, step)?
+    for k in 0..32 {
+        for i in 0..32 {
+            let at = c.at(i, k)
+            if c.height[at] < 3.0 || c.water[at] > c.height[at] || c.slope[at] > 0.35 || c.temperature[at] < 0.0 { continue }
+            let y = c.height[at].ceil().to_i64() + 1
+            out.push(vein.Spot { x: (cx * 32 + i.to_i64()) * step, y, z: (cz * 32 + k.to_i64()) * step })
+        }
+    }
+}
+
+priv fn vein.Spot.away(s: vein.Spot) -> i64 { s.x * s.x + s.z * s.z }
