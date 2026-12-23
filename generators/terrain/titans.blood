@@ -24,8 +24,8 @@ pub fn find_titans(w: vein.World, p: Plan, a: vein.Atlas) -> Vec<Titan> {
                 let size = vein.unit(bulk)
                 let facing = vein.mix(bulk)
                 out.push(Titan {
-                    x: i * gap + (vein.unit(bits) * gap.to_f32()).to_i64()
-                    z: k * gap + (vein.unit(more) * gap.to_f32()).to_i64()
+                    x: i * gap + (vein.between(bits, 0.2, 0.8) * gap.to_f32()).to_i64()
+                    z: k * gap + (vein.between(more, 0.2, 0.8) * gap.to_f32()).to_i64()
                     reach: reach * (0.7 + 0.6 * size)
                     top: p.peak * (0.9 + 0.22 * size)
                     sides: 3 + (facing & 1)

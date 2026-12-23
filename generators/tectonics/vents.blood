@@ -18,8 +18,8 @@ pub fn find_vents(w: vein.World, m: Motion, a: vein.Atlas) -> Vec<Vent> {
             let bits = s.at2(i, k)
             let more = vein.mix(bits)
             let last = vein.mix(more)
-            let x = i * gap + (vein.unit(bits) * gap.to_f32()).to_i64()
-            let z = k * gap + (vein.unit(more) * gap.to_f32()).to_i64()
+            let x = i * gap + (vein.between(bits, 0.2, 0.8) * gap.to_f32()).to_i64()
+            let z = k * gap + (vein.between(more, 0.2, 0.8) * gap.to_f32()).to_i64()
             let push = m.push_at(x, z)
             let edge = if push > 0.0 { rise(0.12, 0.4, push) * 0.2 } else { rise(0.2, 0.6, -push) * 0.22 }
             let chance = (edge + rise(0.82, 0.96, hot.at2(x, z)) * 0.4) * many

@@ -99,7 +99,8 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             if late is .Some(name) { fail OverBudget { name: name.clone() } }
         }
         "knobs" => for k in w.catalog.knobs {
-            std.sys.Stdio.write_out("${k.name} = ${k.default}  (${k.min} to ${k.max})  ${k.help}\n")?
+            let varies = if k.spread > 1.0 { ", up to ${k.spread} times more or less from world to world" } else { "" }
+            std.sys.Stdio.write_out("${k.name} = ${k.default}  (${k.min} to ${k.max}$varies)  ${k.help}\n")?
         }
         _ => std.sys.Stdio.write_out(HELP)?
     }

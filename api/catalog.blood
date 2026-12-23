@@ -13,8 +13,9 @@ pub struct Catalog {
     pub structures: Vec<Structure>
 }
 
-/// A setting. `name` is its TOML path, such as `terrain.peak_height`.
-pub struct Knob { pub name: str, pub default: f32, pub min: f32, pub max: f32, pub help: str }
+/// A setting. `name` is its TOML path, such as `terrain.peak_height`. A world whose owner leaves it alone gets the
+/// default times its own number, from 1/`spread` to `spread`.
+pub struct Knob { pub name: str, pub default: f32, pub min: f32, pub max: f32, pub help: str, pub spread: f32 = 1.0 }
 
 /// An inclusive range.
 @derive(Copy, Eq) pub struct Span { pub lo: f32, pub hi: f32 }
@@ -102,11 +103,24 @@ pub fn Catalog.new() -> Catalog {
     c.knob("world.floor", -2032.0, -30000.0, 0.0, "Lowest block of the world. The sea is at 0.")
     c.knob("world.ceiling", 2032.0, 64.0, 30000.0, "Highest block of the world. The sea is at 0.")
     c.knob("world.patch_size", 48.0, 8.0, 1024.0, "Usual width in blocks of a patch of different ground, such as moss in a forest.")
+    c.knob("world.variety", 1.0, 0.0, 1.0, "How far worlds and the regions inside them differ. 0 gives every world the same settings.")
     c
 }
 
 pub fn Catalog.knob(mut c: Catalog, name: str, default: f32, min: f32, max: f32, help: str) {
     c.knobs.push(Knob { name: name.clone(), default, min, max, help: help.clone() })
+}
+
+/// Lets worlds differ in a setting their owner leaves alone, by up to `spread` times either way.
+pub fn Catalog.vary(mut c: Catalog, name: str, spread: f32) {
+    let known = false
+    for k in mut c.knobs {
+        if k.name == name {
+            k.spread = spread
+            known = true
+        }
+    }
+    assert known
 }
 
 /// Adds a material, or finds the one already there. The number is what cubes store.

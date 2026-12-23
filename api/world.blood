@@ -18,11 +18,14 @@ pub struct World {
     priv settings: Map<str, f32>
 }
 
-/// `settings` holds what the owner changed. Every other knob keeps its default.
+/// `settings` holds what the owner changed. Every other knob keeps its default, or this world's own turn of it.
 pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f32>) -> World {
     let values: Map<str, f32> = Map.new()
+    let variety = (settings.get("world.variety") ?? 1.0).max(0.0).min(1.0)
+    let character = Stream.named(seed, "character")
     for k in catalog.knobs {
-        let v = settings.get(k.name) ?? k.default
+        let turn = unit(Stream.named(character.key, k.name).key) * 2.0 - 1.0
+        let v = settings.get(k.name) ?? k.default * k.spread.pow(turn * variety)
         values.insert(k.name.clone(), v.max(k.min).min(k.max))
     }
 

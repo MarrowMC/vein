@@ -9,6 +9,12 @@ pub layer Stage: vein.Tectonics needs { std.tasks.Tasks } {
         c.knob("tectonics.uplift", 520.0, 0.0, 10000.0, "How far a collision lifts the whole land around it, in blocks.")
         c.knob("tectonics.volcanoes", 1.0, 0.0, 4.0, "How many volcanoes stand along plate edges and over hot spots.")
         c.knob("tectonics.volcano_width", 11000.0, 500.0, 200000.0, "Usual width of a volcano at its foot, in blocks.")
+        c.vary("tectonics.plate_size", 1.5)
+        c.vary("tectonics.belt_width", 1.6)
+        c.vary("tectonics.force", 1.25)
+        c.vary("tectonics.uplift", 1.7)
+        c.vary("tectonics.volcanoes", 2.0)
+        c.vary("tectonics.volcano_width", 1.4)
     }
     fn far(w: vein.World, mut a: vein.Atlas) { drift(w, mut a) }
     fn atlas(w: vein.World, mut a: vein.Atlas) { drift(w, mut a) }

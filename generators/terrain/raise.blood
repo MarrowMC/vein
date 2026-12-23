@@ -19,7 +19,7 @@ pub fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let titans = find_titans(w, p, a)
     let all = std.Vec.filled<Ground>(n, Ground { height: 0.0, towers: 0.0, bands: 0.0 })
     std.tasks.par_for_chunks_mut(mut all, side * ROWS) { block, mut rows =>
-        let f = Fields.new(side)
+        let f = Fields.new(w, side)
         let row = std.Vec.filled<Place>(side, Place { land: 0.0, push: 0.0, uplift: 0.0, age: 0.0, vent: 0.0, edge: 0.0 })
         for r in 0..rows.len() / side {
             let k = block * ROWS + r

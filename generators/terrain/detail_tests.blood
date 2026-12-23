@@ -21,6 +21,7 @@ priv fn bare() -> vein.World {
     add_knobs(mut c)
     let s: Map<str, f32> = Map.new()
     s.insert("world.realm", 4096.0)
+    s.insert("world.variety", 0.0)
     vein.World.new("bare", 7, move c, s)
 }
 

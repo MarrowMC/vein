@@ -10,6 +10,7 @@ pub struct Motion {
     pub bend_z: vein.Noise
     pub old: vein.Noise
     pub age: vein.Noise
+    pub passes: vein.Noise
 }
 
 /// Reads the knobs and names the noise the plates move by.
@@ -24,13 +25,14 @@ pub fn Motion.new(w: vein.World) -> Motion {
         bend_z: vein.Noise { stream: w.stream("tectonics.bend_z"), period: size * 0.5, octaves: 6, gain: 0.5 }
         old: vein.Noise { stream: w.stream("tectonics.old_ranges"), period: size * 0.9, octaves: 3, gain: 0.4, shape: .Ridged }
         age: vein.Noise { stream: w.stream("tectonics.age"), period: size * 1.4, octaves: 3 }
+        passes: vein.Noise { stream: w.stream("tectonics.passes"), period: size * 0.4, octaves: 3 }
     }
 }
 
 const BEND: f32 = 0.55
 
 /// Buffers for one row, kept from row to row.
-pub struct Room { pub dx: Vec<f32>, priv dz: Vec<f32>, priv range: Vec<f32>, priv worn: Vec<f32>, priv around: Around }
+pub struct Room { pub dx: Vec<f32>, priv dz: Vec<f32>, priv range: Vec<f32>, priv worn: Vec<f32>, priv pass: Vec<f32>, priv around: Around }
 
 /// Room for rows of `wide` points.
 pub fn Room.new(m: Motion, wide: u64) -> Room {
@@ -39,6 +41,7 @@ pub fn Room.new(m: Motion, wide: u64) -> Room {
         dz: std.Vec.filled<f32>(wide, 0.0)
         range: std.Vec.filled<f32>(wide, 0.0)
         worn: std.Vec.filled<f32>(wide, 0.0)
+        pass: std.Vec.filled<f32>(wide, 0.0)
         around: Around.new(m.plates)
     }
 }
@@ -54,8 +57,9 @@ pub fn Motion.fill(m: Motion, mut r: Room, mut out: [Spot], x: i64, z: i64, step
     }
     m.old.bend2(mut r.range, n, r.dx, r.dz, x, z, step)
     m.age.fill2(mut r.worn, n, x, z, step)
+    m.passes.fill2(mut r.pass, n, x, z, step)
     for i in 0..n {
-        out[i] = m.spot(mut r.around, x + i.to_i64() * step, z, r.dx[i], r.dz[i], r.range[i], r.worn[i])
+        out[i] = m.spot(mut r.around, x + i.to_i64() * step, z, r.dx[i], r.dz[i], r.range[i], r.worn[i], r.pass[i])
     }
 }
 
@@ -64,16 +68,17 @@ pub fn Motion.push_at(m: Motion, x: i64, z: i64) -> f32 {
     let dx = m.bend_x.at2(x, z) * m.size * BEND
     let dz = m.bend_z.at2(x, z) * m.size * BEND
     let around = Around.new(m.plates)
-    m.spot(mut around, x, z, dx, dz, 0.0, 0.0).push
+    m.spot(mut around, x, z, dx, dz, 0.0, 0.0, m.passes.at2(x, z)).push
 }
 
 /// `range` is where old plates once met: their ranges still stand far from today's edges, worn down.
-priv fn Motion.spot(m: Motion, mut around: Around, x: i64, z: i64, dx: f32, dz: f32, range: f32, worn: f32) -> Spot {
+/// Where `pass` is low, an edge lies quiet and leaves a gap in its range.
+priv fn Motion.spot(m: Motion, mut around: Around, x: i64, z: i64, dx: f32, dz: f32, range: f32, worn: f32, pass: f32) -> Spot {
     let u = (x.to_f64() + dx.to_f64()) / m.size.to_f64()
     let v = (z.to_f64() + dz.to_f64()) / m.size.to_f64()
     let at = around.meet(m.plates, u, v, m.width)
     let suture = ((range - 0.74) * 4.0).max(0.0).min(0.62) * (1.0 - at.near)
-    let push = (at.push * m.force).max(-1.0).min(1.0)
+    let push = (at.push * m.force * (0.85 + pass * 2.2).max(0.0).min(1.25)).max(-1.0).min(1.0)
     let old = (0.25 + worn * 1.6).max(0.0).min(0.7)
     Spot {
         plate: at.plate

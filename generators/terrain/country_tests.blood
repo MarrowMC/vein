@@ -1,0 +1,87 @@
+namespace vein.terrain
+
+priv fn world_of(seed: u64) -> vein.World {
+    let c = vein.Catalog.new()
+    add_knobs(mut c)
+    vein.World.new("country", seed, move c, Map.new())
+}
+
+test "no two regions side by side are of one kind" {
+    let c = Countries.new(world_of(3))
+    let seen = [0u64; 9]
+    for k in -20..20i64 {
+        for i in -20..20i64 {
+            let kind = c.kind(i, k)
+            seen[kind] += 1
+            for dk in -1..=1i64 { for di in -1..=1i64 { if di != 0 || dk != 0 { assert c.kind(i + di, k + dk) != kind } } }
+        }
+    }
+    for n in seen { assert n > 80 && n < 320 }
+}
+
+/// Height range and mean slope of 16 by 16 km of land that starts at (`x`, `z`), under a steady `push`.
+@derive(Copy) priv struct Look { relief: f32, slope: f32 }
+
+priv fn look_at(w: vein.World, mut f: Fields, x: i64, z: i64, push: f32) -> Look {
+    let p = Plan.read(w)
+    let row = [Place { land: 0.8, push, uplift: 0.0, age: 0.2, vent: 0.0, edge: 0.0 }; 64]
+    let lo = std.f32.MAX
+    let hi: f32 = 0.0
+    let slope: f32 = 0.0
+    for k in 0..32i64 {
+        f.fill(w, p, row, x, z + k * 512, 256)
+        let last = shape(p, row[0], f, 0).height
+        for i in 0..64 {
+            let h = shape(p, row[i], f, i).height
+            slope += (h - last).abs() / (256.0 * 2048.0)
+            lo = lo.min(h)
+            hi = hi.max(h)
+            last = h
+        }
+    }
+    Look { relief: hi - lo, slope }
+}
+
+/// The value `share` of the way up a list.
+priv fn at_share(v: Vec<f32>, share: f32) -> f32 {
+    let s = v.clone()
+    s.sort_by { a, b => a.cmp(b) }
+    s[((s.len() - 1).to_f32() * share).to_u64()]
+}
+
+test "regions of one world are far apart in relief and steepness" {
+    let w = world_of(1)
+    let f = Fields.new(w, 64)
+    let relief: Vec<f32> = []
+    let slope: Vec<f32> = []
+    for k in 0..6i64 {
+        for i in 0..6i64 {
+            let l = look_at(w, mut f, i * 61000, k * 61000, 0.0)
+            relief.push(l.relief)
+            slope.push(l.slope)
+        }
+    }
+    assert at_share(relief, 0.9) > at_share(relief, 0.1) * 4.0
+    assert at_share(slope, 0.9) > at_share(slope, 0.1) * 8.0
+}
+
+test "mountains differ from range to range and from world to world" {
+    let mean: Vec<f32> = []
+    let relief: Vec<f32> = []
+    for seed in 0..8u64 {
+        let w = world_of(seed)
+        let f = Fields.new(w, 64)
+        let slope: Vec<f32> = []
+        let sum: f32 = 0.0
+        for n in 0..12i64 {
+            let l = look_at(w, mut f, n % 4 * 90000, n / 4 * 90000, 0.8)
+            slope.push(l.slope)
+            sum += l.slope / 12.0
+            relief.push(l.relief)
+        }
+        assert at_share(slope, 1.0) > at_share(slope, 0.0) * 1.8
+        mean.push(sum)
+    }
+    assert at_share(mean, 1.0) > at_share(mean, 0.0) * 1.25
+    assert at_share(relief, 0.9) > at_share(relief, 0.1) * 1.3
+}
