@@ -3,29 +3,6 @@ namespace vein.engine
 /// A setting that cannot be used. `key` is its TOML path.
 pub struct BadSetting { pub key: str, pub why: str }
 
-/// Reads a profile. `[terrain]` with `peak_height = 1900` sets the knob `terrain.peak_height`. `true` is 1 and `false` is 0.
-pub fn read_settings(text: str) -> Map<str, f32> fails { toml.Error, BadSetting } {
-    let doc = toml.parse(text)?
-    let out: Map<str, f32> = Map.new()
-    flatten(doc, "", mut out)?
-    out
-}
-
-priv fn flatten(v: toml.Value, path: str, mut out: Map<str, f32>) fails { BadSetting } {
-    match v {
-        .Table(entries) => {
-            for e in entries {
-                let key = if path.is_empty() { e.key.clone() } else { "$path.${e.key}" }
-                flatten(e.value, key, mut out)?
-            }
-        }
-        .Int(n) => out.insert(path.clone(), n.to_f32())
-        .Float(n) => out.insert(path.clone(), n.to_f32())
-        .Bool(b) => out.insert(path.clone(), if b { 1.0 } else { 0.0 })
-        _ => fail BadSetting { key: path.clone(), why: "expected a number, true or false" }
-    }
-}
-
 /// Puts `over` on top of `base`.
 pub fn merge(move base: Map<str, f32>, over: Map<str, f32>) -> Map<str, f32> {
     over.for_each { k, v => base.insert(k.clone(), v) }

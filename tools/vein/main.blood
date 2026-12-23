@@ -42,7 +42,7 @@ priv fn complain(text: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein.Pipeline }
     fails { std.sys.IoError, std.Malformed, toml.Error, vein.engine.BadSetting, vein.Unloaded, image.Error, OverBudget } {
-    let base = vein.engine.read_settings(std.sys.Fs.read_text(o.profile)?)?
+    let base = vein.profiles.read_settings(std.sys.Fs.read_text(o.profile)?)?
     let w = vein.engine.open("tool", o.seed, vein.engine.merge(move base, o.settings))?
     for m in w.missing { std.sys.Stdio.eprintln("no material or biome named ${m.name}, wanted by ${m.by}") }
     match o.verb {
