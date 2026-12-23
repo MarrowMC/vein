@@ -17,7 +17,7 @@ pub struct World {
     pub flora: Vec<Flora>
     /// The materials each plant stands on, by its number.
     pub footing: Vec<Vec<u16>>
-    /// Names that covers, plants and biomes use and nobody declared. Tell the owner about them.
+    /// Names that covers, plants, deposits and biomes use and nobody declared. Tell the owner about them.
     pub missing: Vec<Missing>
     priv settings: Map<str, f32>
 }
@@ -37,6 +37,12 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
     let grounds = lay_grounds(catalog, mut missing)
     let flora = lay_flora(catalog, mut missing)
     let footing = lay_footing(catalog, mut missing)
+    for d in catalog.deposits {
+        if catalog.find_material(d.block).is_none() { missing.push(Missing { name: d.block.clone(), by: "deposit ${d.name}" }) }
+        for h in d.hosts {
+            if catalog.find_material(h).is_none() { missing.push(Missing { name: h.clone(), by: "deposit ${d.name}" }) }
+        }
+    }
     World {
         id: id.clone()
         seed

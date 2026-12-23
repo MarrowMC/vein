@@ -16,9 +16,9 @@ priv fn mood_of(w: vein.World, c: vein.Column) -> Mood {
     let m = Mood { u: [0.0; 1600], v: [0.0; 1600], glade: [0.0; 1600] }
     let s = w.stream("vegetation.mood")
     let period = w.knob("vegetation.grove_size")
-    vein.Noise { stream: s.fork(1), period, octaves: 3 }.fill2(mut m.u, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
-    vein.Noise { stream: s.fork(2), period, octaves: 3 }.fill2(mut m.v, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
-    vein.Noise { stream: s.fork(3), period: period * 0.6, octaves: 3 }.fill2(mut m.glade, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    vein.Noise { stream: s.fork(1), period, octaves: 3 }.fill_smooth(mut m.u, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    vein.Noise { stream: s.fork(2), period, octaves: 3 }.fill_smooth(mut m.v, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    vein.Noise { stream: s.fork(3), period: period * 0.6, octaves: 3 }.fill_smooth(mut m.glade, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
     m
 }
 

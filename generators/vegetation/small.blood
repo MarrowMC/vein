@@ -95,9 +95,9 @@ priv fn declare_small(mut c: vein.Catalog) {
     let kelp = c.material("kelp_plant", .Plant, 0x4a6e26)
     let tip = c.material("kelp", .Plant, 0x5a7e2e)
     let short_kelp = column_of(mut c, kelp, tip, 3, 7)
-    c.plants.push(vein.Plant { name: "kelp", looks: move short_kelp, ground: bed.to_vec(), over_water: vein.Span { lo: -45.0, hi: -9.0 }, temperature: vein.Span { lo: -4.0, hi: 20.0 }, cover: 90.0, share: 0.55 })
+    c.plants.push(vein.Plant { name: "kelp", looks: move short_kelp, biomes: ["ocean"], ground: bed.to_vec(), over_water: vein.Span { lo: -45.0, hi: -9.0 }, temperature: vein.Span { lo: -4.0, hi: 20.0 }, cover: 90.0, share: 0.55 })
     let long_kelp = column_of(mut c, kelp, tip, 10, 22)
-    c.plants.push(vein.Plant { name: "kelp_forest", looks: move long_kelp, ground: bed.to_vec(), over_water: vein.Span { lo: -60.0, hi: -24.0 }, temperature: vein.Span { lo: -4.0, hi: 20.0 }, cover: 130.0, share: 0.35 })
+    c.plants.push(vein.Plant { name: "kelp_forest", looks: move long_kelp, biomes: ["ocean"], ground: bed.to_vec(), over_water: vein.Span { lo: -60.0, hi: -24.0 }, temperature: vein.Span { lo: -4.0, hi: 20.0 }, cover: 130.0, share: 0.35 })
 }
 
 priv fn flower(mut c: vein.Catalog, name: str, color: u32, biome: str, temperature: vein.Span, cover: f32) {
