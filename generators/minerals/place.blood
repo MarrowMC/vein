@@ -1,0 +1,81 @@
+namespace vein.minerals
+
+/// Where a deposit's bodies may lie: one lattice cell holds `each` of them on average.
+@derive(Copy) priv struct Lattice { stream: vein.Stream, wide: i64, reach: i64, each: f32, half: vein.Span }
+
+/// Turns rock into ore wherever a body of a deposit reaches into the cube. Bodies depend on position alone, so
+/// neighbouring cubes agree about them. Far cubes are left alone: ore is too small to see there.
+@budget(max_heap_allocs: 0)
+pub fn place(w: vein.World, a: vein.Atlas, c: vein.Column, mut cube: vein.Cube) {
+    let amount = w.knob("minerals.amount")
+    let large = w.knob("minerals.vein_size")
+    if cube.step != 1 || amount <= 0.0 { return }
+    let below = highest(c) - cube.y.to_f32()
+    if below < 0.0 { return }
+    let all = w.stream("minerals")
+    for d in w.catalog.deposits {
+        let own = vein.Stream.named(all.key, d.name)
+        for n in 0..d.formations.len() {
+            if formation_of(d.formations[n]) is .Some(f) {
+                if f.depth.lo <= below { seek(w, a, c, d, f, lattice(d, f, own.fork(n), amount, large), below, mut cube) }
+            }
+        }
+    }
+}
+
+priv fn highest(c: vein.Column) -> f32 {
+    let top = vein.DRY
+    for z in 0..vein.CUBE_SIDE { for x in 0..vein.CUBE_SIDE { top = top.max(c.height[c.at(x, z)]) } }
+    top + c.above
+}
+
+/// Half the length of a body that holds `blocks` of ore.
+priv fn half_length(f: Formation, blocks: f32) -> f32 {
+    (blocks / f.blocks(1.0)).pow(0.33333334)
+}
+
+priv fn lattice(d: vein.Deposit, f: Formation, stream: vein.Stream, amount: f32, large: f32) -> Lattice {
+    let half = vein.Span { lo: half_length(f, d.size.lo * large), hi: half_length(f, d.size.hi * large) }
+    let reach = (half.hi + f.wave * 2.0).ceil().to_i64()
+    let wide = std.num.max(reach * 2, 16)
+    let side = wide.to_f32()
+    // The mean cube of a half length drawn evenly from the span.
+    let cubed = (half.lo + half.hi) * (half.lo * half.lo + half.hi * half.hi) * 0.25
+    Lattice { stream, wide, reach, each: d.share * amount * side * side * side / f.blocks(cubed), half }
+}
+
+priv fn seek(w: vein.World, a: vein.Atlas, c: vein.Column, d: vein.Deposit, f: Formation, l: Lattice, below: f32, mut cube: vein.Cube) {
+    let ore: Option<u16> = .None
+    let last = vein.CUBE_SIDE.to_i64() - 1
+    for j in (cube.y - l.reach).div_floor(l.wide)..=(cube.y + last + l.reach).div_floor(l.wide) {
+        for k in (cube.z - l.reach).div_floor(l.wide)..=(cube.z + last + l.reach).div_floor(l.wide) {
+            for i in (cube.x - l.reach).div_floor(l.wide)..=(cube.x + last + l.reach).div_floor(l.wide) {
+                let bits = l.stream.at3(i, j, k)
+                for n in 0..(l.each + vein.unit(bits)).to_u64() {
+                    let at = vein.mix(bits ^ (n + 1))
+                    let x = i * l.wide + part(at, 0, l.wide)
+                    let y = j * l.wide + part(at, 21, l.wide)
+                    let z = k * l.wide + part(at, 42, l.wide)
+                    let key = vein.mix(at)
+                    let half = vein.between(key, l.half.lo, l.half.hi)
+                    let far = (half + f.wave * 2.0).ceil().to_i64()
+                    if away(x, cube.x) > far || away(y, cube.y) > far || away(z, cube.z) > far { continue }
+                    let cover = vein.between(vein.mix(key ^ 2), f.depth.lo, f.depth.hi)
+                    if cover > below || !d.height.holds(y.to_f32()) { continue }
+                    if vein.unit(vein.mix(key ^ 3)) >= f.suits(a, x, z) { continue }
+                    let b = Body.new(f, half, cover, l.stream, x, y, z, vein.mix(key ^ 1))
+                    if !b.meets(cube) { continue }
+                    if ore.is_none() { ore = w.catalog.find_material(d.block) }
+                    let .Some(put) = ore else { return }
+                    for h in d.hosts { if w.catalog.find_material(h) is .Some(host) { b.draw(host, put, c, mut cube) } }
+                }
+            }
+        }
+    }
+}
+
+/// A number from 0 up to `wide`, out of 21 of the bits.
+@inline priv fn part(bits: u64, shift: u32, wide: i64) -> i64 { ((bits >> shift & 0x1fffff) * wide.to_u64() >> 21).to_i64() }
+
+/// Blocks from `v` to the 32 that start at `from`, along one axis.
+@inline priv fn away(v: i64, from: i64) -> i64 { std.num.max(from - v, v - from - 31) }

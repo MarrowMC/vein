@@ -1,4 +1,11 @@
 namespace vein.minerals
 
-/// Does nothing yet.
-pub layer Stage: vein.Minerals {}
+/// Places every deposit of the catalog in the rock, each in the formations it names.
+pub layer Stage: vein.Minerals {
+    fn declare(mut c: vein.Catalog) {
+        c.knob("minerals.amount", 1.0, 0.0, 10.0, "How much ore there is. 2 gives twice as many deposits, 0 none.")
+        c.knob("minerals.vein_size", 1.0, 0.25, 4.0, "How many blocks one deposit holds. 2 gives half as many, each twice as large.")
+        declare_deposits(mut c)
+    }
+    fn blocks(w: vein.World, a: vein.Atlas, c: vein.Column, _: [vein.Feature], mut cube: vein.Cube) { place(w, a, c, mut cube) }
+}

@@ -4,7 +4,9 @@ const HOME: vein.Realm = vein.Realm { x: 0, z: 0 }
 const EAST: vein.Realm = vein.Realm { x: 1, z: 0 }
 
 /// The real pipeline on small realms, so a test takes moments.
-priv fn small() -> vein.Land needs { vein.Pipeline } fails { vein.engine.BadSetting } {
+priv fn small() -> vein.Land needs { vein.Pipeline } fails { vein.engine.BadSetting } { small_world(11)? }
+
+priv fn small_world(seed: u64) -> vein.Land needs { vein.Pipeline } fails { vein.engine.BadSetting } {
     let s: Map<str, f32> = Map.new()
     s.insert("world.realm", 4096.0)
     s.insert("world.cell", 16.0)
@@ -12,7 +14,7 @@ priv fn small() -> vein.Land needs { vein.Pipeline } fails { vein.engine.BadSett
     s.insert("planet.land_share", 0.7)
     s.insert("tectonics.plate_size", 20000.0)
     s.insert("tectonics.belt_width", 4000.0)
-    vein.Land.new(vein.engine.open("small", 11, s)?)
+    vein.Land.new(vein.engine.open("small", seed, s)?)
 }
 
 test "far atlases agree where they meet" {

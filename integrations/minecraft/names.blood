@@ -1,8 +1,5 @@
 namespace vein.minecraft
 
-/// Rock far below the sea. Rock above it is what `block_of` says.
-pub const DEEP_ROCK: str = "minecraft:deepslate[axis=y]"
-
 /// The block state a material becomes. A material whose own name holds a colon, such as `mymod:marble`, is that block.
 pub fn block_of(m: vein.Material) -> str {
     if m.name.contains(":") { return m.name.clone() }
@@ -19,6 +16,14 @@ pub fn block_of(m: vein.Material) -> str {
         "clay" => "minecraft:clay"
         "sandstone" => "minecraft:sandstone"
         "packed_ice" => "minecraft:packed_ice"
+        "coal_ore" => "minecraft:coal_ore"
+        "iron_ore" => "minecraft:iron_ore"
+        "copper_ore" => "minecraft:copper_ore"
+        "gold_ore" => "minecraft:gold_ore"
+        "redstone_ore" => "minecraft:redstone_ore[lit=false]"
+        "lapis_ore" => "minecraft:lapis_ore"
+        "diamond_ore" => "minecraft:diamond_ore"
+        "emerald_ore" => "minecraft:emerald_ore"
         _ => match m.kind {
             .Air => "minecraft:air"
             .Fluid => "minecraft:water[level=0]"
@@ -28,6 +33,16 @@ pub fn block_of(m: vein.Material) -> str {
             _ => "minecraft:stone"
         }
     }
+}
+
+/// The block state a material becomes far below the sea, where rock and the ores in it are deepslate.
+pub fn deep_block_of(m: vein.Material) -> str {
+    let name = block_of(m)
+    if name == "minecraft:stone" { return "minecraft:deepslate[axis=y]" }
+    for ore in ["coal", "iron", "copper", "gold", "redstone", "lapis", "diamond", "emerald"] {
+        if name.starts_with("minecraft:${ore}_ore") { return name.replace("minecraft:", "minecraft:deepslate_") }
+    }
+    name
 }
 
 priv struct Climate { name: str, temperature: f32, rain: f32 }

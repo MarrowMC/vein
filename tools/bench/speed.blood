@@ -79,6 +79,24 @@ priv fn parts(l: vein.Land, ground: [vein.Column], mut out: Vec<Timing>) needs {
     out.push(timing("  biomes", 256, t4, t5, .None))
     out.push(timing("  cheap noise for a cube", 64, t6, t7, .None))
     out.push(timing("  exact noise for a cube", 64, t7, t8, .None))
+    let (cubes, spent) = minerals(w, a, ground)
+    out.push(timing("  minerals in a cube of rock", cubes, 0, spent, .Some(15.0)))
+}
+
+/// Fills cubes of rock at eight depths under each column with ore: how many, and the nanoseconds it took.
+priv fn minerals(w: vein.World, a: vein.Atlas, ground: [vein.Column]) -> (u64, u64) needs { vein.Pipeline } {
+    let spent: u64 = 0
+    for c in ground {
+        let top = vein.engine.top_of(c, []).div_floor(32)
+        for n in 0..8i64 {
+            let cube = vein.Cube.new(c.cx, top - 1 - n * n, c.cz, 1)
+            for b in mut cube.blocks { b = vein.ROCK }
+            let from = std.perf.now_ns()
+            vein.Minerals.blocks(w, a, c, [], mut cube)
+            spent += std.perf.now_ns() - from
+        }
+    }
+    (ground.len() * 8, spent)
 }
 
 /// Whether anything took longer than its budget.

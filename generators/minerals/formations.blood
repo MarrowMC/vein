@@ -1,0 +1,74 @@
+namespace vein.minerals
+
+@derive(Copy, Eq) priv enum Ground { Anywhere, Calm, Lowland, Collision, Volcano, Young }
+
+/// A way ore lies in the rock: a lump, sheet or pipe, all of them ellipsoids. A deposit asks for one by name.
+@derive(Copy) pub struct Formation {
+    priv ground: Ground
+    /// Half its length along the strike, up the dip and through its thickness, as parts of the longest.
+    pub along: f32
+    pub rise: f32
+    pub thick: f32
+    /// How far the thickness points up from level, in radians. Near 0 the body stands, near 1.57 it lies flat.
+    pub lean: vein.Span
+    /// The part of the rock in its heart that is ore.
+    pub rich: f32
+    /// Blocks it waves to each side.
+    pub wave: f32
+    /// Blocks below the ground: none is shallower than `lo`, and past `hi` it is as common as it gets.
+    pub depth: vein.Span
+}
+
+/// The formation of that name, or nothing when there is none.
+pub fn formation_of(name: str) -> Option<Formation> {
+    match name {
+        "pocket" => .Some(lump(.Anywhere, 0.0, 0.0))
+        "deep" => .Some(lump(.Anywhere, 40.0, 220.0))
+        "abyss" => .Some(lump(.Anywhere, 90.0, 400.0))
+        "crest" => .Some(Formation { along: 0.5, thick: 0.4, ..lump(.Young, 0.0, 0.0) })
+        "seam" => .Some(sheet(.Lowland, 1.5, 0.0, 0.0))
+        "lode" => .Some(Formation { rise: 0.7, lean: vein.Span { lo: -0.45, hi: 0.45 }, rich: 0.5, wave: 3.0, ..sheet(.Collision, 0.0, 0.0, 0.0) })
+        "root" => .Some(Formation { rise: 0.7, lean: vein.Span { lo: -0.3, hi: 0.3 }, rich: 0.5, wave: 3.0, ..sheet(.Anywhere, 0.0, 200.0, 700.0) })
+        "stock" => .Some(Formation { thick: 0.8, rich: 0.3, ..lump(.Volcano, 0.0, 0.0) })
+        "pipe" => .Some(Formation { along: 0.05, thick: 0.05, rise: 1.0, lean: vein.Span { lo: -0.12, hi: 0.12 }, rich: 0.05, ..lump(.Calm, 0.0, 0.0) })
+        _ => .None
+    }
+}
+
+priv fn lump(ground: Ground, lo: f32, hi: f32) -> Formation {
+    Formation { ground, along: 1.0, rise: 0.8, thick: 0.7, lean: vein.Span { lo: -1.5, hi: 1.5 }, rich: 1.0, wave: 0.0, depth: vein.Span { lo, hi } }
+}
+
+priv fn sheet(ground: Ground, wave: f32, lo: f32, hi: f32) -> Formation {
+    Formation { ground, along: 1.0, rise: 1.0, thick: 0.055, lean: vein.Span { lo: 1.45, hi: 1.69 }, rich: 0.8, wave, depth: vein.Span { lo, hi } }
+}
+
+/// The blocks of ore in a body, from the cube of half its length. Its edges are thinner than its heart.
+pub fn Formation.blocks(f: Formation, cubed: f32) -> f32 {
+    4.19 * cubed * f.along * f.rise * f.thick * f.rich * (1.0 - 0.28 * f.rich)
+}
+
+/// How well the geology of a place suits the formation, from 0 to 1.
+pub fn Formation.suits(f: Formation, a: vein.Atlas, x: i64, z: i64) -> f32 {
+    if f.ground == .Anywhere { return 1.0 }
+    let i = a.index(x, z)
+    let push = a.stress[i]
+    match f.ground {
+        .Collision => ease(0.08, 0.4, push)
+        .Young => ease(0.12, 0.4, push) * ease(0.75, 0.4, layer(a, "tectonics.age", i))
+        .Volcano => ease(0.02, 0.35, layer(a, "tectonics.volcano", i))
+        .Lowland => ease(0.35, 0.1, push.abs()) * ease(0.2, 0.0, layer(a, "tectonics.volcano", i))
+        .Calm => ease(0.35, 0.1, push.abs())
+        .Anywhere => 1.0
+    }
+}
+
+priv fn layer(a: vein.Atlas, name: str, i: u64) -> f32 {
+    if a.extra.find(name) is .Some(grid) { return grid[i] }
+    0.0
+}
+
+priv fn ease(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}

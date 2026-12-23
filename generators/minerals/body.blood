@@ -1,0 +1,104 @@
+namespace vein.minerals
+
+/// One axis of an ellipsoid, already divided by its half length.
+@derive(Copy) pub struct Axis { x: f32, y: f32, z: f32 }
+
+/// One body of ore around (`x`, `y`, `z`).
+@derive(Copy) pub struct Body {
+    x: i64
+    y: i64
+    z: i64
+    /// Blocks it reaches along x, y and z.
+    reach: [i64; 3]
+    along: Axis
+    rise: Axis
+    thick: Axis
+    /// Waves to each side as parts of the thickness.
+    wave: f32
+    phase: f32
+    rich: f32
+    /// Blocks of ground that must lie over its ore.
+    cover: f32
+    key: u64
+}
+
+/// Bodies within 512 blocks of each other strike much the same way, as they do where one push cracked the rock.
+pub fn Body.new(f: Formation, half: f32, cover: f32, s: vein.Stream, x: i64, y: i64, z: i64, key: u64) -> Body {
+    let more = vein.mix(key)
+    let strike = vein.unit(s.at2(x.div_floor(512), z.div_floor(512))) * 3.1415927 + vein.between(key, -0.35, 0.35)
+    let lean = vein.between(more, f.lean.lo, f.lean.hi)
+    let (sin, cos) = (strike.sin(), strike.cos())
+    let (up, out) = (lean.sin(), lean.cos())
+    let a = 1.0 / (half * f.along)
+    let r = 1.0 / (half * f.rise)
+    let t = 1.0 / (half * f.thick)
+    let slack = f.wave * 2.0
+    Body {
+        x
+        y
+        z
+        reach: [
+            extent(sin / a, cos * up / r, cos * out / t, slack * (cos * out).abs())
+            extent(0.0, out / r, up / t, slack * up.abs())
+            extent(cos / a, sin * up / r, sin * out / t, slack * (sin * out).abs())
+        ]
+        along: Axis { x: -sin * a, y: 0.0, z: cos * a }
+        rise: Axis { x: -cos * up * r, y: out * r, z: -sin * up * r }
+        thick: Axis { x: cos * out * t, y: up * t, z: sin * out * t }
+        wave: f.wave * t
+        phase: vein.unit(vein.mix(more)) * 6.2831853
+        rich: f.rich * 2.5
+        cover
+        key
+    }
+}
+
+/// How far an ellipsoid reaches along an axis its three half lengths span by `a`, `b` and `c`.
+priv fn extent(a: f32, b: f32, c: f32, slack: f32) -> i64 { ((a * a + b * b + c * c).sqrt() + slack).ceil().to_i64() }
+
+/// Whether it may reach into the cube.
+pub fn Body.meets(b: Body, cube: vein.Cube) -> bool {
+    away(b.x, cube.x) <= b.reach[0] && away(b.y, cube.y) <= b.reach[1] && away(b.z, cube.z) <= b.reach[2]
+}
+
+/// Puts `ore` in the place of `host` in the part that lies in the cube, one row of blocks at a time. A row meets an ellipsoid in one stretch.
+pub fn Body.draw(b: Body, host: u16, ore: u16, c: vein.Column, mut cube: vein.Cube) {
+    let last = vein.CUBE_SIDE.to_i64() - 1
+    let steep = b.along.x * b.along.x + b.rise.x * b.rise.x + b.thick.x * b.thick.x
+    let flat = 1.0 / steep
+    let first = std.num.max(b.z - b.reach[2] - cube.z, 0)
+    let end = std.num.min(b.z + b.reach[2] - cube.z, last)
+    let sway = [0.0f32; 32]
+    if b.wave > 0.0 { for z in first..=end { sway[z.to_u64()] = ((cube.z + z - b.z).to_f32() * 0.1 - b.phase).sin() * b.wave } }
+    for y in std.num.max(b.y - b.reach[1] - cube.y, 0)..=std.num.min(b.y + b.reach[1] - cube.y, last) {
+        let dy = (cube.y + y - b.y).to_f32()
+        let lift = b.thick.y * dy + if b.wave > 0.0 { (dy * 0.13 + b.phase).sin() * b.wave } else { 0.0 }
+        for z in first..=end {
+            let dz = (cube.z + z - b.z).to_f32()
+            let p = b.along.y * dy + b.along.z * dz
+            let q = b.rise.y * dy + b.rise.z * dz
+            let r = b.thick.z * dz + lift + sway[z.to_u64()]
+            let mid = b.along.x * p + b.rise.x * q + b.thick.x * r
+            let square = p * p + q * q + r * r
+            let room = mid * mid - steep * (square - 1.0)
+            if room <= 0.0 { continue }
+            let span = room.sqrt()
+            let from = std.num.max(((-mid - span) * flat).ceil().to_i64() + b.x - cube.x, 0)
+            let to = std.num.min(((-mid + span) * flat).floor().to_i64() + b.x - cube.x, last)
+            let row = cube.at(0, y.to_u64(), z.to_u64())
+            let ground = c.at(0, z.to_u64())
+            for x in from..=to {
+                let i = row + x.to_u64()
+                if cube.blocks[i] != host || c.height[ground + x.to_u64()] - (cube.y + y).to_f32() < b.cover { continue }
+                let dx = (cube.x + x - b.x).to_f32()
+                let much = b.rich * (1.0 - (steep * dx + 2.0 * mid) * dx - square)
+                if much >= 1.0 || vein.unit(b.grain(cube.x + x, cube.y + y, cube.z + z)) < much { cube.blocks[i] = ore }
+            }
+        }
+    }
+}
+
+/// Random bits of one block, the same from whichever cube it is drawn.
+@inline priv fn Body.grain(b: Body, x: i64, y: i64, z: i64) -> u64 {
+    vein.mix(b.key ^ (x - b.x + 1024).to_u64() ^ ((y - b.y + 1024).to_u64() << 16) ^ ((z - b.z + 1024).to_u64() << 32))
+}
