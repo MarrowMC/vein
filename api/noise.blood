@@ -44,6 +44,49 @@ pub fn Noise.fill2(n: Noise, mut out: [f32], width: u64, x: i64, z: i64, step: i
     }
 }
 
+/// A grid like `fill2` gives, worked out at every fourth point and drawn straight between, about ten times as fast. Bumps
+/// under 16 steps wide fade out. At most 64 x 64 points; grids that start on a multiple of 4 steps meet.
+pub fn Noise.fill_smooth(n: Noise, mut out: [f32], width: u64, x: i64, z: i64, step: i64)
+    requires width <= 64 && out.len() <= width * 64 {
+    let some = [0.0f32; 408]
+    let rows = out.len() / width / 4 + 1
+    n.fill2(mut some[0..rows * 24], 24, x, z, step * 4)
+    widen(some, 24, mut out, width)
+}
+
+/// Draws a grid four times as fine, straight between the points of `some`. Both start at the same place; `some` has a row
+/// and a point more than a quarter of `out`. `width` is a multiple of 8, at most 64.
+pub fn widen(some: [f32], some_width: u64, mut out: [f32], width: u64) requires width <= 64 && width % 8 == 0 {
+    let near = [0.0f32; 64]
+    let far = [0.0f32; 64]
+    stretch(some[0..width / 4 + 1], mut far)
+    for k in 0..out.len() / width {
+        if k % 4 == 0 {
+            near = far
+            let from = (k / 4 + 1) * some_width
+            stretch(some[from..from + width / 4 + 1], mut far)
+        }
+        let t = std.simd.f32x8.splat((k % 4).to_f32() * 0.25)
+        let i: u64 = 0
+        while i < width {
+            let a = std.simd.f32x8.load_slice(near, i)
+            std.simd.f32x8.store_slice(a + (std.simd.f32x8.load_slice(far, i) - a) * t, mut out, k * width + i)
+            i += 8
+        }
+    }
+}
+
+priv fn stretch(some: [f32], mut out: [f32]) {
+    for i in 0..some.len() - 1 {
+        let a = some[i]
+        let up = (some[i + 1] - a) * 0.25
+        out[i * 4] = a
+        out[i * 4 + 1] = a + up
+        out[i * 4 + 2] = a + up * 2.0
+        out[i * 4 + 3] = a + up * 3.0
+    }
+}
+
 /// Fills a box stored layer by layer from the bottom, each layer row by row, x first. `width` is at most 256.
 pub fn Noise.fill3(n: Noise, mut out: [f32], width: u64, depth: u64, x: i64, y: i64, z: i64, step: i64) {
     let offs = [0.0f32; 256]

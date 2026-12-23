@@ -81,15 +81,19 @@ priv fn rock(w: vein.World, c: vein.Column, from: i64) -> Vec<bool> {
 
 test "steep faces overhang" {
     let w = bare()
-    let c = column_at(w, slope_atlas(w), 8, 0, 1)
-    let solid = rock(w, c, 8)
+    let a = slope_atlas(w)
     let hidden: u64 = 0
-    for at in 1024..solid.len() { if solid[at] && !solid[at - 1024] { hidden += 1 } }
-    assert hidden > 50
-    for at in 0..solid.len() {
-        let top = c.height[c.at(at % 32, at / 32 % 32)] + c.above
-        assert !solid[at] || top > 256.0 + (at / 1024).to_f32()
+    for cx in 2..12i64 {
+        let c = column_at(w, a, cx, 0, 1)
+        let from = cx * 32 * 8 / 5 / 32 - 4
+        let solid = rock(w, c, from)
+        for at in 1024..solid.len() { if solid[at] && !solid[at - 1024] { hidden += 1 } }
+        for at in 0..solid.len() {
+            let top = c.height[c.at(at % 32, at / 32 % 32)] + c.above
+            assert !solid[at] || top > (from * 32).to_f32() + (at / 1024).to_f32()
+        }
     }
+    assert hidden > 100
 }
 
 /// How many blocks of `solid` nothing connects to the ground or to the sides.
