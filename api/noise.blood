@@ -57,7 +57,23 @@ pub fn Noise.fill3(n: Noise, mut out: [f32], width: u64, depth: u64, x: i64, y: 
     }
 }
 
-/// Noise at (x + dx[i], z + dz[i]). Feed it offsets bent by other noise to warp the result.
+/// A grid like `fill2` gives, with every point moved by (`dx`, `dz`) blocks first. The same place moved the same way has
+/// the same value to the last bit in every grid whose first point is a multiple of 256 steps.
+pub fn Noise.bend2(n: Noise, mut out: [f32], width: u64, dx: [f32], dz: [f32], x: i64, z: i64, step: i64) {
+    let offs = [0.0f32; 256]
+    for k in 0..out.len() / width {
+        let from: u64 = 0
+        while from < width {
+            let count = std.num.min(width - from, 256)
+            let at = k * width + from
+            for i in 0..count { offs[i] = (i.to_i64() * step).to_f32() + dx[at + i] }
+            n.warp2(mut out[at..at + count], offs[0..count], dz[at..at + count], x + from.to_i64() * step, z + k.to_i64() * step, step)
+            from += count
+        }
+    }
+}
+
+/// Noise at (x + dx[i], z + dz[i]), one row at most. For whole grids use `bend2`.
 pub fn Noise.warp2(n: Noise, mut out: [f32], dx: [f32], dz: [f32], x: i64, z: i64, step: i64) {
     for i in 0..out.len() { out[i] = 0.0 }
     let total: f32 = 0.0
@@ -95,5 +111,5 @@ priv fn Noise.octave(n: Noise, o: u32, step: i64) -> Octave {
 
 priv fn finish(shape: NoiseShape, mut out: [f32], total: f32) {
     let k = if shape is .Smooth { 1.0 / total } else { 2.0 / total }
-    for i in 0..out.len() { out[i] *= k }
+    for v in mut out { v *= k }
 }

@@ -25,7 +25,7 @@ Checked with Blood 0.0.19 on Windows, natively built, on 2026-12-22:
 - On Windows a build in a deep folder fails with `rejected emit: I/O errno 2`. Keep checkouts on short paths.
 - Marrow (commit `6e84d1fd`) defines `HOOK_CHUNK_GEN` but we found nothing in its host that fires it. Its chunk
   buffer also stops at 384 blocks of height. So Vein cannot replace chunks live through Marrow today.
-  We do not modify Marrow. Vein keeps an adapter ready for when the hook fires.
+  Since 2026-12-22 Marrow may be changed to allow live world generation. That work is on a local branch, not proven yet.
 - To reach Minecraft 26.1.2 now, Vein writes region files plus a datapack with a taller dimension type.
   Still to verify against the 26.1.2 jar: the chunk format, the height limits and the world folder layout.
 
@@ -33,12 +33,20 @@ Checked with Blood 0.0.19 on Windows, natively built, on 2026-12-22:
 
 - **Cubes, not chunks.** The unit is a 32³ cube with signed coordinates on all three axes, as in Hytale.
   The profile sets floor and ceiling, and an exporter clamps to its target. The sea is always at y = 0 inside Vein.
-- **Realms.** The world is a grid of realms, 65 km across by default (`world.cell` x `world.cells`). Every realm
-  ends in deep ocean, so plates, climate and rivers are worked out for a whole realm at once and never meet a seam.
-- **Three scales.** An `Atlas` holds one realm at 64 blocks per cell. A `Column` holds 32 x 32 surface points plus a
-  pad of 4, at any step from 1 to 64 blocks, so the same code draws a close-up and a far view. A `Cube` holds voxels.
+- **The world never ends.** Continents, plates, ranges and weather depend on position alone and run on for ever.
+- **Realms are river basins.** The plane is divided into realms of irregular outline, about 33 km across
+  (`world.realm`). What must be simulated whole, erosion and rivers, is simulated one realm at a time. Water crosses a
+  border only at a `Gate`, whose place, level and flow both sides know. At its border a simulation leaves the land as it
+  found it (`Atlas.inside`), so nothing shows where two realms meet.
+- **Four scales.** A far `Atlas` answers for 16 x 16 realms (524 km) at 1024 blocks per cell and holds as much again
+  around them, so that wind and rivers can look upstream. A near `Atlas` holds one realm at 64 blocks per cell and starts
+  from the far one's values. A `Column` holds 32 x 32 surface points plus a pad of 4 at any step, so the same code draws
+  a close-up and a continent: steps up to 64 read near atlases, larger ones read far atlases. A `Cube` holds voxels.
   Each scale reads only the ones above it.
-- **Every stage has the same five optional parts**: `declare` (knobs, materials, biomes), `atlas`, `column`,
+- **Seams.** Two atlases of the same scale agree wherever both answer. `far` may look only a bounded way around a point.
+  A column that lies across a border is made once per realm, and each point comes from the realm that owns it. `density`
+  and `blocks` get the atlas under the middle of the column, so anything that must join up goes through the column.
+- **Every stage has the same six optional parts**: `declare` (knobs, materials, biomes), `far`, `atlas`, `column`,
   `density`, `blocks`. A stage writes the parts it needs and leaves out the rest. See `api/stages.blood`.
 - **Stage order**: planet, tectonics, geology, terrain, climate, erosion, hydrology, soil, biomes, caves, minerals,
   vegetation, ecosystems, civilizations, structures. This differs from `design.md`: climate and erosion come before

@@ -1,0 +1,97 @@
+namespace vein.engine
+
+/// The atlas a square stands on: a far one when points are farther apart than a near atlas resolves.
+priv fn home(l: vein.Land, cx: i64, cz: i64, step: i64) -> view vein.Atlas fails { vein.Unloaded } {
+    if step > l.world.cell { return l.far_atlas(tile_of(l.world, cx, cz, step))? }
+    l.near_atlas(owner_grid(l.world, cx, cz, step)[MIDDLE])?
+}
+
+/// The surface of one 32 x 32 square. `reach` must have covered it.
+pub fn column(l: vein.Land, cx: i64, cz: i64, step: i64) -> vein.Column needs { vein.Pipeline } fails { vein.Unloaded } {
+    let a = home(l, cx, cz, step)?
+    let c = ground(l.world, a, cx, cz, step)
+    if step <= l.world.cell { join(l, a.at, mut c)? }
+    for i in 0..c.water.len() { if c.water[i] < 0.0 && c.height[i] < 0.0 { c.water[i] = 0.0 } }
+    measure_slope(mut c)
+    cover_all(l.world, a, mut c)
+    c
+}
+
+/// The square as one atlas sees it, up to the last stage that moves the ground.
+priv fn ground(w: vein.World, a: vein.Atlas, cx: i64, cz: i64, step: i64) -> vein.Column needs { vein.Pipeline } {
+    let c = vein.Column.new(cx, cz, step)
+    let wide = vein.COLUMN_SIDE
+    enlarge(a, a.height, mut c.height, wide, c.x0, c.z0, step)
+    enlarge(a, a.temperature, mut c.temperature, wide, c.x0, c.z0, step)
+    enlarge(a, a.rain, mut c.rain, wide, c.x0, c.z0, step)
+    enlarge(a, a.hardness, mut c.hardness, wide, c.x0, c.z0, step)
+    enlarge(a, a.sediment, mut c.sediment, wide, c.x0, c.z0, step)
+    enlarge(a, a.soil, mut c.soil, wide, c.x0, c.z0, step)
+    enlarge(a, a.fertility, mut c.fertility, wide, c.x0, c.z0, step)
+    for k in 0..wide {
+        for i in 0..wide {
+            let at = k * wide + i
+            let from = a.index(c.x0 + i.to_i64() * step, c.z0 + k.to_i64() * step)
+            c.bedrock[at] = a.bedrock[from]
+            c.biome[at] = a.biome[from]
+            c.water[at] = a.water[from]
+        }
+    }
+    ground_all(w, a, mut c)
+    c
+}
+
+/// Where a square lies across a border, each point comes from the realm that owns it.
+priv fn join(l: vein.Land, home: vein.Realm, mut c: vein.Column) needs { vein.Pipeline } fails { vein.Unloaded } {
+    let own = owner_grid(l.world, c.cx, c.cz, c.step)
+    let done: Vec<vein.Realm> = [home]
+    for r in own {
+        if !done.contains(r) {
+            done.push(r)
+            let other = ground(l.world, l.near_atlas(r)?, c.cx, c.cz, c.step)
+            take(own, r, other, mut c)
+        }
+    }
+}
+
+priv fn take(own: [vein.Realm], r: vein.Realm, from: vein.Column, mut c: vein.Column) {
+    for i in 0..own.len() {
+        if own[i] == r {
+            c.height[i] = from.height[i]
+            c.water[i] = from.water[i]
+            c.temperature[i] = from.temperature[i]
+            c.rain[i] = from.rain[i]
+            c.hardness[i] = from.hardness[i]
+            c.sediment[i] = from.sediment[i]
+            c.soil[i] = from.soil[i]
+            c.fertility[i] = from.fertility[i]
+            c.bedrock[i] = from.bedrock[i]
+            c.biome[i] = from.biome[i]
+        }
+    }
+    c.above = c.above.max(from.above)
+    c.below = c.below.max(from.below)
+    for name in from.extra.names() {
+        if from.extra.find(name) is .Some(g) {
+            let grid = std.Vec.filled<f32>(own.len(), 0.0)
+            if c.extra.find(name) is .Some(mine) { for i in 0..own.len() { grid[i] = mine[i] } }
+            for i in 0..own.len() { if own[i] == r { grid[i] = g[i] } }
+            c.extra.put(name, move grid)
+        }
+    }
+}
+
+priv fn measure_slope(mut c: vein.Column) {
+    let side = vein.COLUMN_SIDE
+    let inv = 0.5 / c.step.to_f32()
+    for k in 0..side {
+        for i in 0..side {
+            let ix = std.num.clamp(i, 1, side - 2)
+            let kz = std.num.clamp(k, 1, side - 2)
+            let at = kz * side + ix
+            let dx = (c.height[at + 1] - c.height[at - 1]) * inv
+            let dz = (c.height[at + side] - c.height[at - side]) * inv
+            c.slope[k * side + i] = (dx * dx + dz * dz).sqrt()
+        }
+    }
+}

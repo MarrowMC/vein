@@ -1,0 +1,99 @@
+namespace vein
+
+/// The endless plane is divided into realms: river basins of irregular outline, `World.realm` blocks across on average.
+/// Water never crosses from one to the next except at a `Gate`. Realm (0, 0) holds the origin's surroundings.
+@derive(Copy, Eq) pub struct Realm { pub x: i64, pub z: i64 }
+
+/// Where a river leaves realm `from` for realm `to`. `level` is the water level there, `flow` its water in cubic blocks a
+/// second. Both realms see the same gate.
+@derive(Copy) pub struct Gate { pub from: Realm, pub to: Realm, pub x: f32, pub z: f32, pub level: f32, pub flow: f32 }
+
+const BEND_PERIOD: f32 = 0.7
+const BEND: f32 = 0.1875
+
+/// How far a border can wander from a straight grid, in blocks.
+pub fn World.bend(w: World) -> f32 { w.realm.to_f32() * BEND }
+
+/// Which realm a position belongs to.
+pub fn World.realm_at(w: World, x: i64, z: i64) -> Realm {
+    let bent = w.bends()
+    w.owner(x, z, bent.x.at2(x, z), bent.z.at2(x, z))
+}
+
+/// Distance in blocks to the nearest realm border, above 0 inside `r` and below 0 outside, for a grid of points.
+pub fn World.fill_edge(w: World, r: Realm, mut out: [f32], width: u64, x: i64, z: i64, step: i64) {
+    let bent = w.bends()
+    let du = [0.0f32; 256]
+    let dv = [0.0f32; 256]
+    for k in 0..out.len() / width {
+        let pz = z + k.to_i64() * step
+        let from: u64 = 0
+        while from < width {
+            let count = std.num.min(width - from, 256)
+            let px = x + from.to_i64() * step
+            bent.x.fill2(mut du[0..count], count, px, pz, step)
+            bent.z.fill2(mut dv[0..count], count, px, pz, step)
+            for i in 0..count { out[k * width + from + i] = w.edge(r, px + i.to_i64() * step, pz, du[i], dv[i]) }
+            from += count
+        }
+    }
+}
+
+/// A point on the border between `r` and the realm `dx`, `dz` beside it. `t` goes from 0 to 1 along that border.
+pub fn World.border(w: World, r: Realm, dx: i64, dz: i64, t: f32) -> [f32; 2] {
+    let bent = w.bends()
+    let wide = w.realm.to_f32()
+    let along = (t - 0.5) * wide
+    let u = if dx != 0 { dx.to_f32() * wide * 0.5 } else { along }
+    let v = if dz != 0 { dz.to_f32() * wide * 0.5 } else { along }
+    let cx = r.x * w.realm
+    let cz = r.z * w.realm
+    let x = u
+    let z = v
+    for _ in 0..24 {
+        let px = cx + x.to_i64()
+        let pz = cz + z.to_i64()
+        x += (u - x - bent.x.at2(px, pz) * w.bend()) * 0.7
+        z += (v - z - bent.z.at2(px, pz) * w.bend()) * 0.7
+    }
+    [cx.to_f32() + x, cz.to_f32() + z]
+}
+
+@derive(Copy) priv struct Bends { x: Noise, z: Noise }
+
+priv fn World.bends(w: World) -> Bends {
+    let period = w.realm.to_f32() * BEND_PERIOD
+    Bends {
+        x: Noise { stream: w.stream("world.bend_x"), period, octaves: 4, gain: 0.4 }
+        z: Noise { stream: w.stream("world.bend_z"), period, octaves: 4, gain: 0.4 }
+    }
+}
+
+priv fn World.owner(w: World, x: i64, z: i64, du: f32, dv: f32) -> Realm {
+    Realm { x: (x + w.shift(du) + w.realm / 2).div_floor(w.realm), z: (z + w.shift(dv) + w.realm / 2).div_floor(w.realm) }
+}
+
+priv fn World.shift(w: World, d: f32) -> i64 { (d.max(-1.0).min(1.0) * w.bend()).to_i64() }
+
+priv fn World.edge(w: World, r: Realm, x: i64, z: i64, du: f32, dv: f32) -> f32 {
+    let half = w.realm / 2
+    let u = x + w.shift(du) + half
+    let v = z + w.shift(dv) + half
+    let iu = u.rem_floor(w.realm)
+    let iv = v.rem_floor(w.realm)
+    let near = std.num.min(std.num.min(iu, w.realm - iu), std.num.min(iv, w.realm - iv)).to_f32() + 0.5
+    if u.div_floor(w.realm) == r.x && v.div_floor(w.realm) == r.z { near } else { -near }
+}
+
+/// The realm of every point in a grid. Rows are `width` long, a multiple of 8 and at most 256.
+pub fn World.fill_owner(w: World, mut out: [Realm], width: u64, x: i64, z: i64, step: i64) {
+    let bent = w.bends()
+    let du = [0.0f32; 256]
+    let dv = [0.0f32; 256]
+    for k in 0..out.len() / width {
+        let pz = z + k.to_i64() * step
+        bent.x.fill2(mut du[0..width], width, x, pz, step)
+        bent.z.fill2(mut dv[0..width], width, x, pz, step)
+        for i in 0..width { out[k * width + i] = w.owner(x + i.to_i64() * step, pz, du[i], dv[i]) }
+    }
+}

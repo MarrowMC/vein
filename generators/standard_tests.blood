@@ -1,0 +1,87 @@
+namespace vein.standard
+
+const HOME: vein.Realm = vein.Realm { x: 0, z: 0 }
+const EAST: vein.Realm = vein.Realm { x: 1, z: 0 }
+
+/// The real pipeline on small realms, so a test takes moments.
+priv fn small() -> vein.Land needs { vein.Pipeline } fails { vein.engine.BadSetting } {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 4096.0)
+    s.insert("world.cell", 16.0)
+    s.insert("planet.continent_size", 30000.0)
+    s.insert("planet.land_share", 0.7)
+    s.insert("tectonics.plate_size", 20000.0)
+    s.insert("tectonics.belt_width", 4000.0)
+    vein.Land.new(vein.engine.open("small", 11, s)?)
+}
+
+test "far atlases agree where they meet" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let l = small()?
+        vein.engine.open_far(mut l, HOME)
+        vein.engine.open_far(mut l, EAST)
+        let a = l.far_atlas(HOME)?
+        let b = l.far_atlas(EAST)?
+        let x = l.world.tile() / 2
+        for n in 0..64 {
+            let z = (n.to_i64() - 32) * l.world.tile() / 64
+            assert a.sample(a.height, x, z) == b.sample(b.height, x, z)
+            assert a.sample(a.rain, x, z) == b.sample(b.rain, x, z)
+            assert a.sample(a.temperature, x, z) == b.sample(b.temperature, x, z)
+        }
+    }
+}
+
+test "realms agree along their shared border" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let l = small()?
+        vein.engine.open_near(mut l, HOME)
+        vein.engine.open_near(mut l, EAST)
+        let a = l.near_atlas(HOME)?
+        let b = l.near_atlas(EAST)?
+        for n in 0..65 {
+            let p = l.world.border(HOME, 1, 0, n.to_f32() / 64.0)
+            let x = p[0].to_i64()
+            let z = p[1].to_i64()
+            assert (a.sample(a.height, x, z) - b.sample(b.height, x, z)).abs() < 1.0
+            assert (a.sample(a.rain, x, z) - b.sample(b.rain, x, z)).abs() < 1.0
+        }
+    }
+}
+
+test "every river between realms runs downhill and both realms know it" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let l = small()?
+        vein.engine.open_far(mut l, HOME)
+        let gates = l.far_atlas(HOME)?.gates.clone()
+        assert gates.len() > 0
+        for g in gates {
+            assert g.flow > 0.0
+            for h in gates { if h.from == g.to { assert h.level < g.level } }
+        }
+        let g = gates[0]
+        vein.engine.open_near(mut l, g.from)
+        vein.engine.open_near(mut l, g.to)
+        for r in [g.from, g.to] {
+            let found = false
+            for h in l.near_atlas(r)?.gates { if h.from == g.from && h.to == g.to && h.x == g.x && h.level == g.level { found = true } }
+            assert found
+        }
+    }
+}
+
+test "a square across a border is the same whichever realm was opened first" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let one = small()?
+        let two = small()?
+        let p = one.world.border(HOME, 1, 0, 0.5)
+        let cx = p[0].to_i64().div_floor(32)
+        let cz = p[1].to_i64().div_floor(32)
+        vein.engine.open_near(mut two, EAST)
+        vein.engine.reach(mut one, cx, cz, 1, 1, 1)
+        vein.engine.reach(mut two, cx, cz, 1, 1, 1)
+        let a = vein.engine.column(one, cx, cz, 1)?
+        let b = vein.engine.column(two, cx, cz, 1)?
+        for i in 0..a.height.len() { assert a.height[i] == b.height[i] && a.water[i] == b.water[i] && a.biome[i] == b.biome[i] }
+    }
+}

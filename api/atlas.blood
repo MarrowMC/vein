@@ -1,16 +1,24 @@
 namespace vein
 
-/// The regional simulation of one realm: a square of land that ends in deep ocean on every side, so its plates,
-/// weather and rivers can be worked out whole. Grids are `side` x `side`, x first, with `ATLAS_PAD` extra points
-/// around the realm. Point 0 is at (`x0`, `z0`) and points are `cell` blocks apart.
+/// The regional simulation, at one of two scales. A near atlas holds one realm and some land around it, where rivers
+/// and erosion are worked out. A far atlas holds a square of 16 x 16 realms, and as much again around it, where
+/// continents and weather are worked out; near ones start from its values. The world never ends, so two atlases must
+/// agree wherever they overlap: a far one may only look a bounded way around each point, and a near one must leave
+/// the land as it found it at the border of its realm. Grids are `side` x `side`, x first. Point 0 is at (`x0`, `z0`)
+/// and points are `cell` blocks apart.
 pub struct Atlas {
-    pub rx: i64
-    pub rz: i64
+    /// The realm of a near atlas, or which square a far one holds.
+    pub at: Realm
+    pub far: bool
     pub x0: i64
     pub z0: i64
     pub cell: i64
     pub side: u64
 
+    /// Blocks to the nearest realm border: above 0 inside this realm and below 0 outside. Always above 0 in a far atlas.
+    pub edge: Vec<f32>
+    /// Where rivers come into and leave this realm; in a far atlas, those of every realm it answers for.
+    pub gates: Vec<Gate>
     /// Planet: how much a place belongs to land, 1 inland to -1 in the open ocean.
     pub land: Vec<f32>
     /// Tectonics: which plate, how hard plates push together (+) or pull apart (-) from -1 to 1, and rock lifted in blocks.
@@ -22,7 +30,7 @@ pub struct Atlas {
     pub hardness: Vec<f32>
     /// Terrain, then Erosion: ground height in blocks above the sea.
     pub height: Vec<f32>
-    /// Climate: yearly mean in °C, rain in mm a year, and wind in blocks per second.
+    /// Climate: yearly mean in °C (at sea level in a far atlas), rain in mm a year, and wind in blocks per second.
     pub temperature: Vec<f32>
     pub rain: Vec<f32>
     pub wind_x: Vec<f32>
@@ -46,7 +54,6 @@ pub struct Atlas {
     pub extra: Layers
 }
 
-pub const ATLAS_PAD: u64 = 4
 pub const DRY: f32 = -1000000.0
 
 /// A straight piece of a river, from its upstream end `a` to its downstream end `b`.
@@ -76,17 +83,33 @@ pub struct Site {
 
 @derive(Copy) pub struct Route { pub ax: i64, pub az: i64, pub bx: i64, pub bz: i64, pub width: f32, pub since: i32 }
 
-pub fn Atlas.new(w: World, rx: i64, rz: i64) -> Atlas {
-    let side = w.cells + 2 * ATLAS_PAD
+pub fn Atlas.near(w: World, at: Realm) -> Atlas {
+    let wide = w.realm * 3 / 2
+    let a = blank_atlas(at, false, at.x * w.realm - wide / 2, at.z * w.realm - wide / 2, w.cell, wide)
+    w.fill_edge(at, mut a.edge, a.side, a.x0, a.z0, a.cell)
+    a
+}
+
+pub fn Atlas.far(w: World, at: Realm) -> Atlas {
+    let wide = w.tile() * 2
+    let a = blank_atlas(at, true, at.x * w.tile() - wide / 2, at.z * w.tile() - wide / 2, w.cell * 16, wide)
+    w.fill_edge(at, mut a.edge, a.side, a.x0, a.z0, a.cell)
+    for e in mut a.edge { e = e.abs() }
+    a
+}
+
+priv fn blank_atlas(at: Realm, far: bool, x0: i64, z0: i64, cell: i64, wide: i64) -> Atlas {
+    let side = (wide / cell).to_u64()
     let n = side * side
-    let pad = ATLAS_PAD.to_i64() * w.cell
     Atlas {
-        rx
-        rz
-        x0: rx * w.realm() - w.realm() / 2 - pad
-        z0: rz * w.realm() - w.realm() / 2 - pad
-        cell: w.cell
+        at
+        far
+        x0
+        z0
+        cell
         side
+        edge: blank(n, 0.0)
+        gates: []
         land: blank(n, 1.0)
         plate: std.Vec.filled<u16>(n, 0)
         stress: blank(n, 0.0)
@@ -118,15 +141,9 @@ priv fn blank(n: u64, v: f32) -> Vec<f32> { std.Vec.filled<f32>(n, v) }
 pub fn Atlas.x(a: Atlas, i: u64) -> i64 { a.x0 + i.to_i64() * a.cell }
 pub fn Atlas.z(a: Atlas, k: u64) -> i64 { a.z0 + k.to_i64() * a.cell }
 
-/// How far a point is from the edge of its realm: 0 at the edge or beyond, 1 once `margin` blocks inside.
-/// Multiply simulated values by this so realms meet in calm ocean.
-pub fn Atlas.rim(a: Atlas, x: i64, z: i64, margin: f32) -> f32 {
-    let pad = ATLAS_PAD.to_i64() * a.cell
-    let wide = (a.side - 2 * ATLAS_PAD).to_i64() * a.cell
-    let ex = std.num.min(x - a.x0 - pad, a.x0 + pad + wide - x)
-    let ez = std.num.min(z - a.z0 - pad, a.z0 + pad + wide - z)
-    (std.num.min(ex, ez).to_f32() / margin).max(0.0).min(1.0)
-}
+/// 0 on the border of this realm and beyond it, 1 once a grid point lies `margin` blocks inside. Multiply every change
+/// a simulation makes by this, so the land on both sides of a border is the same.
+pub fn Atlas.inside(a: Atlas, i: u64, margin: f32) -> f32 { (a.edge[i] / margin).max(0.0).min(1.0) }
 
 /// The nearest grid point to a position.
 pub fn Atlas.index(a: Atlas, x: i64, z: i64) -> u64 {

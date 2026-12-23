@@ -1,22 +1,24 @@
 namespace vein
 
+const HOME: Realm = Realm { x: 0, z: 0 }
+
 priv fn tiny() -> World {
     let s: Map<str, f32> = Map.new()
-    s.insert("world.cells", 128.0)
+    s.insert("world.realm", 3000.0)
     s.insert("world.cell", 1.0)
     World.new("tiny", 5, Catalog.new(), s)
 }
 
 test "settings change knobs and stay in range" {
     let w = tiny()
-    assert w.cells == 128
+    assert w.realm == 2048
     assert w.cell == 16
     assert w.knob("world.ceiling") == 2032.0
 }
 
 test "sampling passes through grid points and is smooth between them" {
     let w = tiny()
-    let a = Atlas.new(w, 0, 0)
+    let a = Atlas.near(w, HOME)
     for k in 0..a.side { for i in 0..a.side { a.height[k * a.side + i] = i.to_f32() * 2.0 + k.to_f32() } }
     assert (a.sample(a.height, a.x(20), a.z(30)) - 70.0).abs() < 0.001
     assert (a.sample(a.height, a.x(20) + 8, a.z(30)) - 71.0).abs() < 0.001
@@ -24,26 +26,43 @@ test "sampling passes through grid points and is smooth between them" {
 
 test "neighbouring realms sample alike where they meet" {
     let w = tiny()
-    let left = Atlas.new(w, 0, 0)
-    let right = Atlas.new(w, 1, 0)
+    let left = Atlas.near(w, HOME)
+    let right = Atlas.near(w, Realm { x: 1, z: 0 })
     let n = Noise { stream: w.stream("test"), period: 200.0 }
     n.fill2(mut left.height, left.side, left.x0, left.z0, left.cell)
     n.fill2(mut right.height, right.side, right.x0, right.z0, right.cell)
-    let x = w.realm() / 2
-    assert (left.sample(left.height, x, 0) - right.sample(right.height, x, 0)).abs() < 0.001
-    assert left.rim(x, 0, 100.0) == 0.0
-    assert left.rim(0, 0, 100.0) == 1.0
+    for n in 0..9 {
+        let p = w.border(HOME, 1, 0, n.to_f32() / 8.0)
+        let x = p[0].to_i64()
+        let z = p[1].to_i64()
+        assert (left.sample(left.height, x, z) - right.sample(right.height, x, z)).abs() < 0.001
+        assert left.sample(left.edge, x, z).abs() < 24.0
+        assert right.sample(right.edge, x, z).abs() < 24.0
+    }
+}
+
+test "a realm is one piece inside its atlas and the edge grid says who owns a point" {
+    let w = tiny()
+    let a = Atlas.near(w, HOME)
+    let own = std.Vec.filled<Realm>(a.side * a.side, HOME)
+    w.fill_owner(mut own, a.side, a.x0, a.z0, a.cell)
+    for i in 0..own.len() { assert (own[i] == HOME) == (a.edge[i] > 0.0) }
+    for i in 0..a.side {
+        assert a.edge[i] < 0.0 && a.edge[i * a.side] < 0.0
+        assert a.edge[(a.side - 1) * a.side + i] < 0.0 && a.edge[i * a.side + a.side - 1] < 0.0
+    }
+    assert w.realm_at(0, 0) == own[a.index(0, 0)]
 }
 
 test "land answers for realms it holds and refuses others" {
     let w = tiny()
-    let a = Atlas.new(w, 0, 0)
+    let a = Atlas.near(w, HOME)
     a.rivers.push(River { ax: 0.0, az: 0.0, bx: 100.0, bz: 0.0, level_a: 10.0, level_b: 0.0, width: 4.0, depth: 2.0, discharge: 1.0 })
-    let l = Land { world: move w, atlases: [] }
-    l.atlases.push(move a)
+    let l = Land.new(move w)
+    l.near.push(move a)
     let near = l.nearest_river(50, 30)?
     assert near.is_some()
     if near is .Some(n) { assert n.distance == 30.0 && n.level == 5.0 }
-    let gone = try { l.climate_at(l.world.realm(), 0)?; false } catch { Unloaded { rx, .. } => rx == 1 }
+    let gone = try { l.climate_at(l.world.realm * 3, 0)?; false } catch { Unloaded { at } => at.x > 1 }
     assert gone
 }

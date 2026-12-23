@@ -1,10 +1,11 @@
 namespace vein
 
-/// A world with some of its realms worked out. This is what other mods ask questions of.
-pub struct Land { pub world: World, pub atlases: Vec<Atlas> }
+/// A world with some of its land worked out: far atlases for wide questions, near ones for realms in detail.
+/// This is what other mods ask questions of.
+pub struct Land { pub world: World, pub far: Vec<Atlas>, pub near: Vec<Atlas> }
 
-/// Nothing has been worked out there yet. Ask the engine to open that realm first.
-@derive(Copy) pub struct Unloaded { pub rx: i64, pub rz: i64 }
+/// Nothing has been worked out there yet. Ask the engine to reach it first.
+@derive(Copy) pub struct Unloaded { pub at: Realm }
 
 @derive(Copy) pub struct Weather { pub temperature: f32, pub rain: f32, pub wind_x: f32, pub wind_z: f32 }
 
@@ -20,13 +21,18 @@ pub struct Past { pub site: Option<Site>, pub distance: f32, pub routes: Vec<Rou
 pub const RIVER_REACH: f32 = 2048.0
 pub const HISTORY_REACH: f32 = 4096.0
 
-pub fn Land.atlas_at(l: Land, x: i64, z: i64) -> view Atlas fails { Unloaded } {
-    let rx = l.world.realm_of(x)
-    let rz = l.world.realm_of(z)
-    for i in 0..l.atlases.len() {
-        if l.atlases[i].rx == rx && l.atlases[i].rz == rz { return l.atlases[i] }
-    }
-    fail Unloaded { rx, rz }
+pub fn Land.new(move world: World) -> Land { Land { world: move world, far: [], near: [] } }
+
+pub fn Land.atlas_at(l: Land, x: i64, z: i64) -> view Atlas fails { Unloaded } { l.near_atlas(l.world.realm_at(x, z))? }
+
+pub fn Land.near_atlas(l: Land, at: Realm) -> view Atlas fails { Unloaded } {
+    for i in 0..l.near.len() { if l.near[i].at == at { return l.near[i] } }
+    fail Unloaded { at }
+}
+
+pub fn Land.far_atlas(l: Land, tile: Realm) -> view Atlas fails { Unloaded } {
+    for i in 0..l.far.len() { if l.far[i].at == tile { return l.far[i] } }
+    fail Unloaded { at: tile }
 }
 
 pub fn Land.climate_at(l: Land, x: i64, z: i64) -> Weather fails { Unloaded } { l.atlas_at(x, z)?.climate_at(x, z) }

@@ -1,6 +1,8 @@
-// Every stage has the same five steps, each optional and each at one scale:
+// Every stage has the same six steps, each optional and each at one scale:
 //   declare  add settings, materials, biomes, ores, plants or structures before the world opens
-//   atlas    simulate a whole realm; may use std.tasks.Tasks to split its work
+//   far      lay out continents, plates and weather over hundreds of kilometres, looking only a bounded way around
+//            each point; may use std.tasks.Tasks to split its work
+//   atlas    simulate one realm, starting from the far values; must leave its border as it found it
 //   column   shape the surface of a 32 x 32 square, given smooth values from the atlas
 //   density  carve or add solid shape in a cube
 //   blocks   choose the blocks of a cube; gets the features that reach into it, sorted the same way every time
@@ -11,6 +13,7 @@ namespace vein
 /// Where land and ocean lie.
 pub shareable service Planet {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -20,6 +23,7 @@ pub shareable service Planet {
 /// Plates, and the ranges, rifts and arcs where they meet.
 pub shareable service Tectonics {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -29,6 +33,7 @@ pub shareable service Tectonics {
 /// Which rock lies where, and its strata.
 pub shareable service Geology {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -38,6 +43,7 @@ pub shareable service Geology {
 /// The shape of the ground.
 pub shareable service Terrain {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -47,6 +53,7 @@ pub shareable service Terrain {
 /// Temperature, wind and rain.
 pub shareable service Climate {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -56,6 +63,7 @@ pub shareable service Climate {
 /// Wears the ground down with water and slides, and lays sediment.
 pub shareable service Erosion {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -65,6 +73,7 @@ pub shareable service Erosion {
 /// Rivers, lakes, falls and water underground.
 pub shareable service Hydrology {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -74,6 +83,7 @@ pub shareable service Hydrology {
 /// Depth and fertility, and the skin of the ground.
 pub shareable service Soil {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -83,6 +93,7 @@ pub shareable service Soil {
 /// Names each place by its climate and ground.
 pub shareable service Biomes {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -92,6 +103,7 @@ pub shareable service Biomes {
 /// Open space underground.
 pub shareable service Caves {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -101,6 +113,7 @@ pub shareable service Caves {
 /// Ores in the rock.
 pub shareable service Minerals {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -110,6 +123,7 @@ pub shareable service Minerals {
 /// Trees and plants.
 pub shareable service Vegetation {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -119,6 +133,7 @@ pub shareable service Vegetation {
 /// Which creatures live where.
 pub shareable service Ecosystems {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -128,6 +143,7 @@ pub shareable service Ecosystems {
 /// Settlements, roads and what became of them.
 pub shareable service Civilizations {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}
@@ -137,6 +153,7 @@ pub shareable service Civilizations {
 /// Buildings and ruins.
 pub shareable service Structures {
     fn declare(mut _: Catalog) -> () {}
+    fn far(_: World, mut _: Atlas) -> () {}
     fn atlas(_: World, mut _: Atlas) -> () {}
     fn column(_: World, _: Atlas, mut _: Column) -> () {}
     fn density(_: World, _: Atlas, _: Column, mut _: Cube) -> () {}

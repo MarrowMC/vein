@@ -1,17 +1,44 @@
 namespace vein.tectonics
 
-/// Mountain belts along the creases of one ridged noise.
+/// Drifting plates: ranges where they collide, rifts where they part.
 pub layer Stage: vein.Tectonics needs { std.tasks.Tasks } {
     fn declare(mut c: vein.Catalog) {
-        c.knob("tectonics.belt_spacing", 9000.0, 1000.0, 40000.0, "Usual distance between mountain belts in blocks.")
+        c.knob("tectonics.plate_size", 110000.0, 4000.0, 1000000.0, "Usual width of a plate in blocks. Ranges and rifts follow plate edges.")
+        c.knob("tectonics.belt_width", 16000.0, 500.0, 100000.0, "How far from a plate edge its mountains or rift reach, in blocks.")
     }
-    fn atlas(w: vein.World, mut a: vein.Atlas) {
-        let belts = vein.Noise { stream: w.stream("tectonics.belts"), period: w.knob("tectonics.belt_spacing"), octaves: 4, shape: .Ridged }
-        let stress = std.mem.take(mut a.stress)
-        std.tasks.par_for_chunks_mut(mut stress, a.side) { k, mut row =>
-            belts.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
-            for i in 0..a.side { row[i] = row[i].max(-1.0).min(1.0) * a.rim(a.x(i), a.z(k), 4000.0) }
+    fn far(w: vein.World, mut a: vein.Atlas) { drift(w, mut a) }
+    fn atlas(w: vein.World, mut a: vein.Atlas) { drift(w, mut a) }
+}
+
+priv fn drift(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
+    let size = w.knob("tectonics.plate_size")
+    let width = w.knob("tectonics.belt_width") / size
+    let s = w.stream("tectonics.plates")
+    let bend_x = vein.Noise { stream: w.stream("tectonics.bend_x"), period: size * 0.5, octaves: 7, gain: 0.55 }
+    let bend_z = vein.Noise { stream: w.stream("tectonics.bend_z"), period: size * 0.5, octaves: 7, gain: 0.55 }
+    let old = vein.Noise { stream: w.stream("tectonics.old_ranges"), period: size * 0.8, octaves: 4, shape: .Ridged }
+    let all = std.Vec.filled<Meeting>(a.side * a.side, Meeting { plate: 0, push: 0.0, near: 0.0 })
+    std.tasks.par_for_chunks_mut(mut all, a.side) { k, mut row =>
+        let dx = std.Vec.filled<f32>(a.side, 0.0)
+        let dz = std.Vec.filled<f32>(a.side, 0.0)
+        let range = std.Vec.filled<f32>(a.side, 0.0)
+        bend_x.fill2(mut dx, a.side, a.x0, a.z(k), a.cell)
+        bend_z.fill2(mut dz, a.side, a.x0, a.z(k), a.cell)
+        for i in 0..a.side {
+            dx[i] *= size * 0.6
+            dz[i] *= size * 0.6
         }
-        a.stress = move stress
+        old.bend2(mut range, a.side, dx, dz, a.x0, a.z(k), a.cell)
+        let around = Around.new(s)
+        let v = a.z(k).to_f64()
+        for i in 0..a.side {
+            let m = around.meet(s, (a.x(i).to_f64() + dx[i].to_f64()) / size.to_f64(), (v + dz[i].to_f64()) / size.to_f64(), width)
+            let worn = ((range[i] - 0.76) * 3.0).max(0.0).min(0.5)
+            row[i] = Meeting { plate: m.plate, push: m.push + worn * (1.0 - m.near), near: m.near }
+        }
+    }
+    for i in 0..all.len() {
+        a.plate[i] = all[i].plate
+        a.stress[i] = all[i].push
     }
 }
