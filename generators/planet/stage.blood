@@ -6,6 +6,11 @@ pub layer Stage: vein.Planet needs { std.tasks.Tasks } {
         c.knob("planet.land_share", 0.45, 0.0, 1.0, "How much of the world is land.")
         c.knob("planet.continent_size", 180000.0, 4000.0, 2000000.0, "Usual width of a continent in blocks.")
         c.knob("planet.islands", 0.5, 0.0, 1.0, "How many islands rise from the open ocean.")
+        c.knob("planet.coast", 1.0, 0.0, 2.0, "How torn the coast is. 0 gives long smooth shores, 2 bays, capes and skerries everywhere.")
+        c.vary("planet.land_share", 1.25)
+        c.vary("planet.continent_size", 1.7)
+        c.vary("planet.islands", 1.7)
+        c.vary("planet.coast", 1.6)
     }
     fn far(w: vein.World, mut a: vein.Atlas) { lay_land(w, mut a) }
     fn atlas(w: vein.World, mut a: vein.Atlas) { lay_land(w, mut a) }
@@ -22,7 +27,7 @@ priv fn lay_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let islands = w.knob("planet.islands")
     let bend_x = vein.Noise { stream: w.stream("planet.bend_x"), period: size * 0.6, octaves: 4 }
     let bend_z = vein.Noise { stream: w.stream("planet.bend_z"), period: size * 0.6, octaves: 4 }
-    let mass = vein.Noise { stream: w.stream("planet.land"), period: size * 1.6, octaves: 9, gain: 0.52 }
+    let mass = vein.Noise { stream: w.stream("planet.land"), period: size * 1.6, octaves: 9, gain: 0.38 + 0.14 * w.knob("planet.coast") }
     let chain = vein.Noise { stream: w.stream("planet.chains"), period: 60000.0, octaves: 3, shape: .Ridged }
     let isle = vein.Noise { stream: w.stream("planet.islands"), period: 9000.0, octaves: 6 }
     let land = std.mem.take(mut a.land)

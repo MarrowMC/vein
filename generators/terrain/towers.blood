@@ -11,18 +11,20 @@ pub fn raise_towers(w: vein.World, mut c: vein.Column, tall: [f32]) {
         let s = w.stream("terrain.towers")
         let edge = [0.0f32; 1600]
         let rough = vein.Noise { stream: w.stream("terrain.tower_shape"), period: 90.0, octaves: 4, gain: 0.55 }
+        let clumps = vein.Noise { stream: w.stream("terrain.tower_clumps"), period: 800.0, octaves: 2 }
         rough.fill2(mut edge, side, c.x0, c.z0, c.step)
         let wide = side.to_i64() * c.step
         for k in (c.z0 - GAP).div_floor(GAP)..=(c.z0 + wide + GAP).div_floor(GAP) {
             for i in (c.x0 - GAP).div_floor(GAP)..=(c.x0 + wide + GAP).div_floor(GAP) {
                 let bits = s.at2(i, k)
-                if (bits & 7) < 6 {
-                    let more = vein.mix(bits)
+                let more = vein.mix(bits)
+                let crowd = ease(-0.35, 0.1, clumps.at2(i * GAP, k * GAP))
+                if vein.unit(vein.mix(bits ^ 1)) < crowd {
                     let third = vein.mix(more)
                     let size = vein.unit(third)
                     let x = i * GAP + (vein.unit(bits) * GAP.to_f32()).to_i64()
                     let z = k * GAP + (vein.unit(more) * GAP.to_f32()).to_i64()
-                    raise_tower(c, tall, edge, mut top, x, z, 17.0 + 42.0 * size * size, vein.between(vein.mix(third), 0.35, 1.0))
+                    raise_tower(c, tall, edge, mut top, x, z, 15.0 + 52.0 * size * size, 0.3 / vein.between(vein.mix(third), 0.09, 1.0).sqrt())
                 }
             }
         }
