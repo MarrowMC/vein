@@ -19,10 +19,10 @@ priv fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
         bend.fill2(mut dx, n, a.x0, a.z(k), a.cell)
         bend.fill2(mut dz, n, a.x0 + 500000, a.z(k) - 500000, a.cell)
         for i in 0..n {
-            dx[i] = dx[i] * 2600.0 + (i.to_i64() * a.cell).to_f32()
+            dx[i] *= 2600.0
             dz[i] *= 2600.0
         }
-        ridges.warp2(mut row, dx, dz, a.x0, a.z(k), a.cell)
+        ridges.bend2(mut row, n, dx, dz, a.x0, a.z(k), a.cell)
         hills.fill2(mut hill, n, a.x0, a.z(k), a.cell)
         steps.fill2(mut step, n, a.x0, a.z(k), a.cell)
         for i in 0..n {

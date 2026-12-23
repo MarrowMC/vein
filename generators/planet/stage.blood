@@ -26,19 +26,20 @@ priv fn lay_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     std.tasks.par_for_chunks_mut(mut land, a.side) { k, mut row =>
         let dx = std.Vec.filled<f32>(a.side, 0.0)
         let dz = std.Vec.filled<f32>(a.side, 0.0)
+        let line = std.Vec.filled<f32>(a.side, 0.0)
         let extra = std.Vec.filled<f32>(a.side, 0.0)
         bend_x.fill2(mut dx, a.side, a.x0, a.z(k), a.cell)
         bend_z.fill2(mut dz, a.side, a.x0, a.z(k), a.cell)
         for i in 0..a.side {
-            dx[i] = dx[i] * size * 0.3 + (i.to_i64() * a.cell).to_f32()
-            dz[i] = dz[i] * size * 0.3
+            dx[i] *= size * 0.3
+            dz[i] *= size * 0.3
         }
-        mass.warp2(mut row, dx, dz, a.x0, a.z(k), a.cell)
-        chain.fill2(mut dx, a.side, a.x0, a.z(k), a.cell)
+        mass.bend2(mut row, a.side, dx, dz, a.x0, a.z(k), a.cell)
+        chain.bend2(mut line, a.side, dx, dz, a.x0, a.z(k), a.cell)
         isle.fill2(mut extra, a.side, a.x0, a.z(k), a.cell)
         for i in 0..a.side {
             let main = (row[i] * 1.5 - level) / COAST
-            let crowd = ((dx[i] - 0.74) * 5.0).max(0.0).min(1.0)
+            let crowd = ((line[i] - 0.74) * 5.0).max(0.0).min(1.0)
             let small = (extra[i] * 1.7 - 1.05 + crowd * (0.35 + islands)) * 1.3
             row[i] = main.max(small.min(0.45)).max(-1.0).min(1.0)
         }

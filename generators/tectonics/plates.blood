@@ -3,8 +3,8 @@ namespace vein.tectonics
 /// One plate: where its middle lies, in plates, and which way it drifts.
 @derive(Copy) priv struct Plate { x: f32, z: f32, vx: f32, vz: f32, id: u16 }
 
-/// What the plates do at one place. `push` is above 0 where they collide and below 0 where they part, `near` falls from
-/// 1 on the boundary to 0 inside a plate.
+/// What the plates do at one place. `push` is above 0 where they collide and below 0 where they part, and fades to 0
+/// inside a plate. `near` falls from 1 on a boundary to 0 inside.
 @derive(Copy) pub struct Meeting { pub plate: u16, pub push: f32, pub near: f32 }
 
 priv fn plate_of(s: vein.Stream, cx: i64, cz: i64) -> Plate {
@@ -20,7 +20,7 @@ priv fn plate_of(s: vein.Stream, cx: i64, cz: i64) -> Plate {
     }
 }
 
-/// The nine plates around a cell of the plate grid, kept while a row stays in that cell.
+/// The plates around a cell of the plate grid, kept while a row stays in that cell.
 pub struct Around { priv cx: i64, priv cz: i64, priv plates: Vec<Plate> }
 
 pub fn Around.new(s: vein.Stream) -> Around {
@@ -36,37 +36,44 @@ priv fn Around.load(mut a: Around, s: vein.Stream, cx: i64, cz: i64) {
     for k in 0..5 { for i in 0..5 { a.plates.push(plate_of(s, cx + i.to_i64() - 2, cz + k.to_i64() - 2)) } }
 }
 
-/// `u` and `v` count in plates; `width` is how far from a boundary its effects reach, in plates.
+/// `u` and `v` count in plates; `width` is how far from a boundary its effects reach, in plates. Every pair of plates
+/// close by adds its share, so nothing jumps where three of them meet.
 pub fn Around.meet(mut a: Around, s: vein.Stream, u: f64, v: f64, width: f32) -> Meeting {
     let cx = u.floor().to_i64()
     let cz = v.floor().to_i64()
     if cx != a.cx || cz != a.cz { a.load(s, cx, cz) }
     let x = u.to_f32()
     let z = v.to_f32()
+    let away = [0.0f32; 25]
     let first: u64 = 0
-    let second: u64 = 1
-    let d1: f32 = 1000.0
-    let d2: f32 = 1000.0
-    for i in 0..a.plates.len() {
+    for i in 0..25 {
         let p = a.plates[i]
-        let d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z)
-        if d < d1 {
-            second = first
-            d2 = d1
-            first = i
-            d1 = d
-        } else if d < d2 {
-            second = i
-            d2 = d
+        away[i] = ((p.x - x) * (p.x - x) + (p.z - z) * (p.z - z)).sqrt()
+        if away[i] < away[first] { first = i }
+    }
+    let close = [0u64; 25]
+    let part = [0.0f32; 25]
+    let count: u64 = 0
+    for i in 0..25 {
+        let t = 1.0 - (away[i] - away[first]) / (2.0 * width)
+        if t > 0.0 {
+            close[count] = i
+            part[count] = t * t * (3.0 - 2.0 * t)
+            count += 1
         }
     }
-    let p = a.plates[first]
-    let q = a.plates[second]
+    let push: f32 = 0.0
+    let near: f32 = 0.0
+    for i in 0..count {
+        if close[i] != first { near = near.max(part[i]) }
+        for j in i + 1..count { push += collide(a.plates[close[i]], a.plates[close[j]]) * part[i] * part[j] }
+    }
+    Meeting { plate: a.plates[first].id, push: push.max(-1.0).min(1.0), near }
+}
+
+/// How hard two plates press together, below 0 when they part.
+priv fn collide(p: Plate, q: Plate) -> f32 {
     let gx = q.x - p.x
     let gz = q.z - p.z
-    let gap = (gx * gx + gz * gz).sqrt().max(0.001)
-    let push = ((p.vx - q.vx) * gx + (p.vz - q.vz) * gz) / gap * 0.7
-    let away = (d2 - d1) / (2.0 * gap)
-    let t = (1.0 - away / width).max(0.0)
-    Meeting { plate: p.id, push: push.max(-1.0).min(1.0), near: t * t * (3.0 - 2.0 * t) }
+    ((p.vx - q.vx) * gx + (p.vz - q.vz) * gz) / (gx * gx + gz * gz).sqrt().max(0.001) * 0.7
 }

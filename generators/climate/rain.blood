@@ -1,7 +1,6 @@
 namespace vein.climate
 
 const STEPS: u64 = 28
-const STRIDE: i64 = 4
 
 /// Walks into the wind from every other point, then lets the air come back over sea and land. Air fills over water and
 /// empties over land, faster where the ground climbs. The walk has a fixed length, so rain never depends on the atlas.
@@ -18,14 +17,14 @@ priv fn carry_rain(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
 
 priv fn rain_at(a: vein.Atlas, i: u64, k: u64) -> f32 {
     let path = [0u64; 28]
-    let last = a.side.to_i64() - 1
-    let x = i.to_f32()
-    let z = k.to_f32()
+    let stride = (a.side / 256).to_f32() / 8.0
+    let x: f32 = 0.0
+    let z: f32 = 0.0
     for s in 0..STEPS {
-        let at = path_index(a, x, z, last)
+        let at = a.index(a.x(i) + (x + 0.5).floor().to_i64() * a.cell, a.z(k) + (z + 0.5).floor().to_i64() * a.cell)
         path[s] = at
-        x -= a.wind_x[at] * 0.125 * STRIDE.to_f32()
-        z -= a.wind_z[at] * 0.125 * STRIDE.to_f32()
+        x -= a.wind_x[at] * stride
+        z -= a.wind_z[at] * stride
     }
     let air: f32 = 0.55
     let fall: f32 = 0.0
@@ -45,10 +44,4 @@ priv fn rain_at(a: vein.Atlas, i: u64, k: u64) -> f32 {
     }
     let heat = ((a.temperature[path[0]] + 12.0) / 36.0).max(0.25).min(1.4)
     fall * 23000.0 * heat
-}
-
-priv fn path_index(a: vein.Atlas, x: f32, z: f32, last: i64) -> u64 {
-    let i = std.num.clamp((x + 0.5).to_i64(), 0, last).to_u64()
-    let k = std.num.clamp((z + 0.5).to_i64(), 0, last).to_u64()
-    k * a.side + i
 }
