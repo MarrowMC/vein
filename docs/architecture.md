@@ -35,7 +35,7 @@ Checked with Blood 0.0.19 on Windows, natively built, on 2026-12-22:
 - **Three scales.** Regional tiles hold the simulation (plates, drainage, climate). Column tiles hold 2D fields.
   Cubes hold voxels. Each scale reads only the one above it, through the query API.
 - **Bounded reach.** Every query has a fixed maximum distance it may look, so tile borders agree on any order.
-- **Layout** follows `design.md` section 7: `api/`, `engine/`, `generators/`, `compatibility/`, `integrations/`, `tools/`.
+- **Layout** follows `design.md` section 5: `api/`, `engine/`, `generators/`, `compatibility/`, `integrations/`, `tools/`.
 - **Owners** change worlds with TOML. **Modders** add layers in Blood. Both reach the same knobs.
 - **The iteration loop is a product.** A local server on 127.0.0.1 draws maps, slices and cubes in the browser,
   and an edit to config shows within seconds.

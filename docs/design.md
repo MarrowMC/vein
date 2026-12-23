@@ -2,6 +2,8 @@
 
 The owner's design, word for word. Vein was called Worldvein when this was written.
 
+Exactly. **Worldvein should be an extensible world-generation platform** that other mods can integrate with automatically, even when their developers have never heard of Worldvein.
+
 I'd design a public **Worldvein API** written in Blood, with several levels of compatibility.
 
 ## 1. Automatic mod compatibility
