@@ -14,11 +14,8 @@ pub fn on_chunk_gen() needs { marrow.ChunkGen, std.tasks.Tasks } {
 }
 
 priv fn claim(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
-    let bottom = call.world_min_y.to_i64()
-    let w = vein.engine.open(DIMENSION, call.seed, settings(bottom, bottom + call.world_height.to_i64())) catch {
-        // Marrow then leaves the dimension to the game.
-        vein.engine.BadSetting { .. } => return
-    }
+    // Without a world, Marrow leaves the dimension to the game.
+    let .Some(w) = world_of(call) else { return }
     let p = vein.minecraft.Palette.new(w.catalog, { n => marrow.ChunkGen.add_block(n) }, { n => marrow.ChunkGen.add_biome(n) })
     let land = vein.Land.new(move w)
     if call.wants_spawn {
@@ -28,6 +25,12 @@ priv fn claim(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
         .Ok(state) => marrow.ChunkGen.claim(state)
         .Err(l) => l.release()
     }
+}
+
+/// The world with the settings kept in it, as high and as deep as the game has it.
+fn world_of(call: marrow.ChunkCall) -> Option<vein.World> needs { marrow.ChunkGen, vein.Pipeline } {
+    let bottom = call.world_min_y.to_i64()
+    world_with(call.seed, settings(kept_for_dimension(), bottom, bottom + call.world_height.to_i64()))
 }
 
 priv fn fill(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {

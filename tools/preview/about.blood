@@ -55,7 +55,7 @@ pub fn Desk.about(d: Desk, id: str, presets: [vein.setup.Preset]) -> str fails {
         groups.push(AboutGroup { title: g.title.clone(), dials: move dials })
     }
     let layers: Vec<AboutLayer> = []
-    for v in vein.render.layers(w) {
+    for v in vein.look.layers(w) {
         layers.push(AboutLayer {
             name: v.name.clone()
             title: v.title.clone()

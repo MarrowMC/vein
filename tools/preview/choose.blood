@@ -12,7 +12,7 @@ priv fn choice(q: str) -> vein.setup.Choice needs { std.sys.Fs } fails { BadAsk,
         changed.insert(parts[0].clone(), v.to_f32())
     }
     let seed = vein.setup.seed_of(std.url.query_param(q, "seed") ?? "1")
-    for p in vein.setup.presets(PROFILES)? {
+    for p in vein.profiles.presets(PROFILES)? {
         if p.name != name { continue }
         if !p.wrong.is_empty() { fail vein.WorldError.Broken { why: "$name: ${p.wrong}" } }
         return vein.setup.Choice { preset: p.clone(), seed, changed }

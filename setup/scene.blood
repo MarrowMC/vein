@@ -1,0 +1,31 @@
+namespace vein.setup
+
+/// Cuts a block out of the world and paints what a view shows on it. Heights are drawn `tall` times too high.
+pub fn scene(l: vein.Land, b: Block, what: vein.look.Layer, tall: f32) -> Model needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let g = ground(l, b, what, tall)?
+    let low = (g.floor() / tall).floor().to_i64()
+    let cut = faces(l, b, low, (g.high / tall).ceil().to_i64())?
+    let scale: Option<vein.look.Scale> = if what.name == "height" { .Some(what.scale.clone()) } else { .None }
+    let painted = skin(g, cut, scale)
+    let m = model(g, cut, move painted)
+    m.found = g.found(what)
+    m
+}
+
+/// How many times too high land is drawn, so that wide blocks do not look flat.
+pub fn tallness(step: i64) -> f32 { (step.to_f32() / 32.0).sqrt().max(0.7).min(3.0) * 1.5 }
+
+/// The named things of a view that are in the block, the most common first.
+priv fn Ground.found(g: Ground, what: vein.look.Layer) -> Vec<vein.look.Key> {
+    let many = std.Vec.filled<u64>(what.keys.len(), 0)
+    for color in g.color { for i in 0..many.len() { if what.keys[i].color == color { many[i] += 1 } } }
+    let out: Vec<vein.look.Key> = []
+    for _ in 0..many.len() {
+        let best: u64 = 0
+        for i in 0..many.len() { if many[i] > many[best] { best = i } }
+        if many[best] == 0 { break }
+        many[best] = 0
+        out.push(what.keys[best].clone())
+    }
+    out
+}

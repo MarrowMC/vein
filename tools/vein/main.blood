@@ -6,6 +6,7 @@ vein view   [x=0 z=0] [up=2] [look=0] [tilt=0] [fov=70] [far=30000] [size=1280] 
             look is a compass bearing: 0 north, 90 east. view=auto finds a low place facing a tall wall near x, z.
             view=start stands where a new player does.
             Also sun=BEARING sun_height=32 haze=1 detail=800 smooth=2.
+vein block  [view=relief] [x=0 z=0] [step=32] [look=35] [tilt=30] [tall=1.5] [size=1024]   512 x 512 points cut out of the world, round the likely start unless x or z is given
 vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the world along x
 vein speed  [x=0 z=0]                                       how long each scale takes there, against its budget. Fails when over three times running.
 vein horizon [x=0 z=0] [up=2] [look=0] [distance=65536]     works out distant land there and draws it. Prints time and memory against
@@ -70,7 +71,7 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             let land = vein.Land.new(move w)
             vein.engine.reach(mut land, cx, cz, n, n, o.step)
             let t1 = std.perf.now_ns()
-            let what = vein.render.layer(land.world, o.view_as)
+            let what = vein.look.layer(land.world, o.view_as)
             let pic = vein.render.map(land, what, cx, cz, n, n, o.step)?
             save(o.out, pic, t0, t1)?
         }
@@ -92,6 +93,21 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             let t1 = std.perf.now_ns()
             std.sys.Stdio.write_out("ground at ${sight.ground}, ${sight.squares} squares, ${land.near.len()} realms\n")?
             save(o.out, vein.render.draw(sight, o.size, o.size * 9 / 16, eye.smooth), t0, t1)?
+        }
+        "block" => {
+            let t0 = std.perf.now_ns()
+            let wide = 32 * o.step
+            let land = vein.Land.new(move w)
+            vein.engine.reach(mut land, -16, -16, 32, 32, land.world.cell * 2)
+            let spot = if o.x == 0 && o.z == 0 { vein.setup.spawn(land)? } else { vein.Spot { x: o.x, y: 0, z: o.z } }
+            let at = vein.setup.Block { step: o.step, cx: (spot.x - wide * 8).div_floor(wide), cz: (spot.z - wide * 8).div_floor(wide), across: 16 }
+            vein.engine.reach(mut land, at.cx, at.cz, at.across, at.across, at.step)
+            let t1 = std.perf.now_ns()
+            let m = vein.setup.scene(land, at, vein.look.layer(land.world, o.view_as), o.tall)?
+            let eye = vein.setup.Eye { turn: o.camera.look, tilt: o.camera.tilt }
+            let high = o.size * 3 / 4
+            let px = vein.setup.picture(m, eye.matrix(m.extent, 4.0 / 3.0), o.size, high)
+            save(o.out, image.Image { w: o.size.to_u32(), h: high.to_u32(), pixels: move px }, t0, t1)?
         }
         "slice" => {
             let wide = 32 * o.step

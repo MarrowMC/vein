@@ -11,6 +11,7 @@ Package {
         Dep { name: "vein.compatibility" }
         Dep { name: "vein.regions_unexplored" }
         Dep { name: "vein.bench" }
+        Dep { name: "vein.setup" }
         Dep { name: "vein.standard" }
         Dep { name: "toml", source: .Blood }
         Dep { name: "image", source: .Blood }

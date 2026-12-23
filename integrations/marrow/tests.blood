@@ -84,7 +84,7 @@ test "the palette holds each colour where its place says" {
 }
 
 test "a greeting arrives as it was sent, and half of one does not" {
-    let g = Greeting { land: 5, seed: std.u64.MAX - 3, settings: settings(FLOOR, CEILING) }
+    let g = Greeting { land: 5, seed: std.u64.MAX - 3, settings: settings("# Vein\nterrain.hills = 0.5\n", FLOOR, CEILING) }
     let sent = g.write()
     let .Some(got) = Greeting.read(sent) else { assert false; return }
     assert got.land == 5 && got.seed == g.seed && got.settings.len() == g.settings.len()
@@ -101,13 +101,16 @@ priv fn receive(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, g: Greeti
 
 test "a player who joins is told the world, and a client with other land shows none" {
     let sim = marrow.sim_new()
-    provide { marrow.SimHostV2(sim) } { on_player_join() }
+    provide { marrow.SimHostV2(sim) } {
+        on_init()
+        on_player_join()
+    }
     let sent = std.sync.Shared.with_mutex(sim) { mut s => s.sent[0].payload.clone() }
     let .Some(g) = Greeting.read(sent) else { assert false; return }
     assert g.land == vein.horizon.LAND && g.settings.lookup("world.floor") == .Some(-2032.0)
     receive(sim, Greeting { land: g.land + 1, ..g.clone() })
     provide { marrow.SimHostV2(sim) } {
-        assert marrow.Core.state_handle_get() == 0
+        assert (with_far(far_of(marrow.Core.state_handle_get())) { mut f => f.home() } ?? .None).is_none()
         on_world_render_instanced()
         on_shutdown()
     }
@@ -135,8 +138,9 @@ priv fn lowest(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> f32 {
 test "a client draws the land of the server's world, and none once it has left" {
     let sim = marrow.sim_new()
     let over = std.sync.Shared.new_atomic(false)
-    let world = settings(-512, 512)
+    let world = settings("", -512, 512)
     for (k, v) in [("world.realm", 4096.0f32), ("world.cell", 16.0), ("horizon.distance", 12000.0), ("terrain.peak_height", 400.0), ("terrain.ocean_depth", 300.0)] { world.insert(k.clone(), v) }
+    provide { marrow.SimHostV2(sim) } { on_init() }
     receive(sim, Greeting { land: vein.horizon.LAND, seed: 11, settings: move world })
     provide { std.tasks.PoolTasks } {
         scope {
@@ -145,7 +149,7 @@ test "a client draws the land of the server's world, and none once it has left" 
             // Under all land, so that only what shows first and is too high goes lower still.
             std.sync.Shared.with_mutex(sim) { mut s => s.pos.y = -600.0 }
             let sunk = false
-            while !(with_far(state) { mut f => f.shown.change.settled } ?? true) {
+            while !(with_far(far_of(state)) { mut f => f.shown.change.settled } ?? true) {
                 marrow.sim_advance_frame(sim)
                 std.sync.Shared.with_mutex(sim) { mut s => s.mesh_draws.clear() }
                 provide { marrow.SimHostV2(sim) } { on_world_render_instanced() }

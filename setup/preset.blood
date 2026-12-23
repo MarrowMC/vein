@@ -3,29 +3,3 @@ namespace vein.setup
 /// A named set of settings, kept as a TOML file whose first comment says what it is for. `wrong` says why one
 /// cannot be used, and is empty when it can.
 pub struct Preset { pub name: str, pub help: str, pub settings: Map<str, f32>, pub wrong: str = "" }
-
-/// Reads the text of a profile.
-pub fn Preset.read(name: str, text: str) -> Preset {
-    let p = Preset { name: name.clone(), help: "", settings: Map.new() }
-    if text.starts_with("#") { p.help = text.lines()[0][1..].trim() }
-    try { p.settings = vein.profiles.read_settings(text)? } catch {
-        toml.Error { line, msg, .. } => p.wrong = "line $line: $msg"
-        vein.engine.BadSetting { key, why } => p.wrong = "$key: $why"
-    }
-    p
-}
-
-/// Every profile in a folder, by name.
-pub fn presets(folder: str) -> Vec<Preset> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let out: Vec<Preset> = []
-    for f in std.sys.Fs.list(folder)? {
-        if !f.name.ends_with(".toml") { continue }
-        let name = f.name[..f.name.len() - 5].clone()
-        let text: Option<str> = try std.sys.Fs.read_text("$folder/${f.name}")
-        out.push(match text {
-            .Some(t) => Preset.read(name, t)
-            .None => Preset { name, help: "", settings: Map.new(), wrong: "the file cannot be read as text" }
-        })
-    }
-    out
-}

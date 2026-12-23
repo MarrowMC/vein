@@ -28,8 +28,8 @@ pub linear struct Far {
 /// `far` is how many blocks away the land ends, and `cell` how far apart the points of a realm are.
 priv linear struct Board { turn: u64, far: f32, cell: i64, link: std.sync.Shared<std.sync.Mutex<vein.horizon.Board>> }
 
-pub fn Far.new(move g: Greeting) -> Far {
-    Far { world: .Some(move g), turn: 1, since: std.perf.now_ns(), told: .Nothing, boards: Vec.new_linear<Board>(), shown: Shown.new() }
+pub fn Far.new() -> Far {
+    Far { world: .None, turn: 0, since: 0, told: .Nothing, boards: Vec.new_linear<Board>(), shown: Shown.new() }
 }
 
 /// Goes to another world, or to none.
@@ -66,31 +66,35 @@ pub fn with_far<R>(state: u64, f: |mut Far| -> R from { f }) -> Option<R> {
     }
 }
 
-/// Makes land for the world that was met, until another is met or the client leaves.
-pub fn work(state: u64) needs { marrow.Background, vein.Pipeline, std.tasks.Tasks } {
+/// The world the player is in, if its server has said which.
+fn Far.home(f: Far) -> Option<Greeting> { f.world.clone() }
+
+/// Makes land for the world that was met, until another is met or the client leaves, and works for the setup screen in
+/// between. False when there is no such land to make.
+fn work(state: u64, desk: std.sync.Shared<std.sync.Mutex<Screen>>) -> bool needs { marrow.Background, vein.Pipeline, std.tasks.Tasks } {
     let turn = with_far(state) { mut f => f.turn } ?? 0
-    let g = with_far(state) { mut f => f.world.clone() } ?? .None
-    let .Some(g) = g else { return }
-    let h = open(g) catch { vein.engine.BadSetting { .. } => return }
+    let .Some(g) = with_far(state) { mut f => f.home() } ?? .None else { return false }
+    let .Some(h) = open(g) else { return false }
     let link = std.sync.Shared.new_mutex(std.sync.Mutex.into_inner(h.link()))
     let _ = with_far(state) { mut f => f.boards.push_linear(Board { turn, far: h.range.far.to_f32(), cell: h.world.cell, link: std.sync.Shared.share(link) }) }
     std.sync.Shared.with(link) { l =>
         scope {
             let job = fork { h.work(l) }
-            while !marrow.Background.stopping() && (with_far(state) { mut f => f.turn } ?? 0) == turn && rest() {}
+            while !marrow.Background.stopping() && (with_far(state) { mut f => f.turn } ?? 0) == turn && (tend(desk) || rest()) {}
             vein.horizon.stop(l)
             std.tasks.Task.join_ok(move job)
         }
     }
     std.sync.Shared.release_mutex(move link)
     let _ = with_far(state) { mut f => f.end(turn) }
+    true
 }
 
 /// The land of the server's world, seen as this client likes.
-priv fn open(g: Greeting) -> vein.horizon.Horizon needs { vein.Pipeline } fails { vein.engine.BadSetting } {
-    let w = vein.engine.open(DIMENSION, g.seed, g.settings)?
+priv fn open(g: Greeting) -> Option<vein.horizon.Horizon> needs { vein.Pipeline } {
+    let .Some(w) = world_with(g.seed, g.settings) else { return .None }
     let paint = vein.minecraft.paint(w.catalog)
-    vein.horizon.Horizon.open(move w, move paint)?
+    (try vein.horizon.Horizon.open(move w, move paint)).ok()
 }
 
 /// Lets some time go by. False once the work is called off.
