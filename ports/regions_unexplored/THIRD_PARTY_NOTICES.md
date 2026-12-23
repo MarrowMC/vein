@@ -14,8 +14,12 @@
 
 ## What is in this folder
 
-`vein.toml` restates the mod's own list of biome places as climates and shares. Nothing else comes from the mod: no code,
-texture, model, sound, shape or world generation file. Vein reads those from a jar the player already has.
+- `vein.toml` restates the mod's own list of biome places as climates and shares.
+- `growth/` is Blood written after the mod's Java for its redwoods, maples, branches, fallen trees and leaf litter
+  (`src/main/java/net/regions_unexplored/worldgen`, at the commit above). The open question covers it too. It was added
+  in a commit of its own, so it can be taken out.
+
+No texture, model, sound or world generation file is here. Vein reads those from a jar the player already has.
 
 ## Open question
 

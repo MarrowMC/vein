@@ -55,10 +55,6 @@ priv fn read_biome(c: std.json.Cursor, id: str) -> vein.Biome fails { std.json.B
     if c.opt_field("effects")? is .Some(e) { color = color_text(e, "grass_color", color_text(e, "foliage_color", color)?)? }
     let t = bend(warmth, [(-1.0, -20.0), (0.15, 0.0), (0.8, 12.0), (0.95, 24.0), (2.0, 32.0)])
     let r = bend(damp, [(0.0, 100.0), (0.4, 700.0), (0.8, 1500.0), (1.0, 2600.0)])
-    let hex = std.num.parse_u64_radix(color.replace("#", ""), 16) catch {
-        std.Malformed { .. } => 0x79a04d
-        std.Overflow { .. } => 0x79a04d
-    }
     vein.Biome {
         name: id.clone()
         color: (hex & 0xffffff).to_u32()
@@ -156,4 +152,13 @@ priv fn lay_ground(mut c: vein.Catalog, mut p: Pack, roots: [str], mut b: vein.B
         if v.over_water.lo < v.over_water.hi { made.push(move v) }
     }
     while !made.is_empty() { c.covers.push(made.pop() catch { NotFound => return }) }
+}
+
+/// A colour written as `#rrggbb`, or `other` when it is not one.
+priv fn hex(text: str, other: u32) -> u32 {
+    let n = std.num.parse_u64_radix(text.replace("#", ""), 16) catch {
+        std.Malformed { .. } => return other
+        std.Overflow { .. } => return other
+    }
+    n.to_u32()
 }

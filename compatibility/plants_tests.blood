@@ -133,3 +133,14 @@ test "merging gives shapes and materials the numbers of the world" {
     assert named.len() == added.shapes[0].parts.len()
     assert world.materials.filter { m => m.name == "oak_log" }.len() == 1
 }
+
+test "grey leaves take the colour of the biome they grow in" {
+    let p = growing(HERE, oak("minecraft:blob_foliage_placer"))
+    put(mut p, "data/demo/worldgen/biome/bog.json", r##"{"effects": {"foliage_color": "#ff8000"}, "features": [["demo:thing"]]}"##)
+    let c = plain(mut p, Guide.read("")?)
+    let leaf = c.materials[(c.find_material("demo:leaves[distance=1,persistent=false]") ?? 0).to_u64()]
+    assert leaf.tint
+    assert leaf.color == 0x804000
+    let log = c.materials[(c.find_material("oak_log") ?? 0).to_u64()]
+    assert !log.tint && log.color != 0
+}

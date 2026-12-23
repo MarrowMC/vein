@@ -5,6 +5,7 @@ pub fn read_mods(mut p: Pack, g: Guide, seed: u64 = 0) -> vein.Catalog needs { G
     let c = vein.Catalog.new(seed)
     add_biomes(mut c, mut p, g)
     add_plants(mut c, mut p)
+    dye(mut c, p)
     c
 }
 
