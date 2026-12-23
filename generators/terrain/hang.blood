@@ -17,7 +17,12 @@ priv fn hang_of(w: vein.World, c: vein.Column) -> [f32; 1600] {
             let dx = (c.height[at + 3] - c.height[at - 3]) * inv
             let dz = (c.height[at + 3 * side] - c.height[at - 3 * side]) * inv
             let s = (dx * dx + dz * dz).sqrt()
-            out[at] = (much * s * ease(0.7, 1.3, s)).min(REACH)
+            let a = (much * s * ease(0.7, 1.3, s)).min(REACH)
+            if a > 0.0 {
+                // A bulge leans out a / s blocks. It may stand no higher than the ground climbs over that distance.
+                let climb = c.height[at - 4].max(c.height[at + 4]).max(c.height[at - 4 * side]).max(c.height[at + 4 * side]) - c.height[at]
+                out[at] = a.min(climb * (a / (s * 4.0 * c.step.to_f32())).max(1.0))
+            }
         }
     }
     out

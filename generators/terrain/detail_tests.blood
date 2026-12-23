@@ -69,10 +69,10 @@ test "columns and cubes are shaped without the heap" {
     assert shaped.height[820] != plain.height[820]
 }
 
-/// Rock in the column at (8, 0), 384 blocks tall, from 256 up.
-priv fn rock(w: vein.World, c: vein.Column) -> Vec<bool> {
+/// Rock in a column, 384 blocks tall, from the bottom of cube `from` up.
+priv fn rock(w: vein.World, c: vein.Column, from: i64) -> Vec<bool> {
     let out: Vec<bool> = []
-    for cy in 8..20i64 {
+    for cy in from..from + 12 {
         let cube = cube_of(w, c, cy)
         for at in 0..32768 { out.push(cube.density[at] > 0.0) }
     }
@@ -82,7 +82,7 @@ priv fn rock(w: vein.World, c: vein.Column) -> Vec<bool> {
 test "steep faces overhang" {
     let w = bare()
     let c = column_at(w, slope_atlas(w), 8, 0, 1)
-    let solid = rock(w, c)
+    let solid = rock(w, c, 8)
     let hidden: u64 = 0
     for at in 1024..solid.len() { if solid[at] && !solid[at - 1024] { hidden += 1 } }
     assert hidden > 50
@@ -92,9 +92,8 @@ test "steep faces overhang" {
     }
 }
 
-test "no rock floats" {
-    let w = bare()
-    let solid = rock(w, column_at(w, slope_atlas(w), 8, 0, 1))
+/// How many blocks of `solid` nothing connects to the ground or to the sides.
+priv fn floating(move solid: Vec<bool>) -> u64 {
     let todo: Vec<u64> = []
     for at in 0..solid.len() {
         let x = at % 32
@@ -124,7 +123,14 @@ test "no rock floats" {
     }
     let loose: u64 = 0
     for r in solid { if r { loose += 1 } }
-    assert loose == 0
+    loose
+}
+
+test "no rock floats on cliffs or over towers" {
+    let w = bare()
+    let a = slope_atlas(w)
+    assert floating(rock(w, column_at(w, a, 8, 0, 1), 8)) == 0
+    for n in 0..100i64 { assert floating(rock(w, column_at(w, a, n % 10 * 4 - 50, n / 10 * 4 - 20, 1), 0)) == 0 }
 }
 
 test "flat ground stays flat" {
