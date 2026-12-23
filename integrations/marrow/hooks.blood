@@ -40,16 +40,17 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Net, marrow.Wo
         s.open && !s.making && s.own.is_none()
     }
     if lost {
-        if with_far(far) { mut f => f.home() } ?? .None is .Some(g) { std.sync.Shared.with_mutex(desk) { mut s => s.belongs(g) } }
+        let home = with_far(far) { mut f => f.home() } ?? .None
+        if home is .Some(g) { std.sync.Shared.with_mutex(desk) { mut s => s.belongs(g) } }
     }
     std.sync.Shared.release_mutex(move desk)
 }
 
 /// Takes the greetings of a server. Asked every tick, since a game that is its own server calls no hook for it.
 priv fn listen(far: u64) needs { marrow.Core, marrow.Net } {
-    let bytes = [0u8; GREETING_MOST]
+    let bytes = [0u8; 4096]
     while marrow.Net.recv(marrow.channel_hash(CHANNEL), mut bytes) is .Some((_, long)) {
-        let g: Option<Greeting> = if long.to_u64() <= GREETING_MOST { Greeting.read(bytes[0..long.to_u64()]) } else { .None }
+        let g: Option<Greeting> = if long.to_u64() <= bytes.len() { Greeting.read(bytes[0..long.to_u64()]) } else { .None }
         let same = if g is .Some(w) { w.land == vein.horizon.LAND } else { false }
         if !same { marrow.Core.log(.Warn, "no distant land: this server runs another version of Vein, so yours would show land that is not there") }
         let _ = with_far(far) { mut f => f.meet(if same { g.clone() } else { .None }) }

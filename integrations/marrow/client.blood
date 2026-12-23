@@ -44,7 +44,8 @@ fn desk_of(state: u64) -> std.sync.Shared<std.sync.Mutex<Screen>> {
 /// The handle on the distant land, for `with_far`.
 fn far_of(state: u64) -> u64 {
     loop {
-        if std.hot.try_with_box<Client, u64>(state) { c => c.far } is .Some(far) { return far }
+        let free = std.hot.try_with_box<Client, u64>(state) { c => c.far }
+        if free is .Some(far) { return far }
         continue()
     }
 }
