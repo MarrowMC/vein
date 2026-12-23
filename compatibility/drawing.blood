@@ -12,7 +12,7 @@ pub shareable service Growth {
 }
 
 /// No ways beyond those of the game.
-pub layer PlainGrowth: Growth { .. }
+pub layer PlainGrowth: Growth {}
 
 @derive(Copy, Eq, Hash) priv struct Spot { x: i64, y: i64, z: i64 }
 

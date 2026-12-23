@@ -39,7 +39,7 @@ priv fn ways() -> Vec<Way> {
 /// One to four leaves on the ground. Each amount faces its own way, which saves the world twelve more states.
 priv fn cover_states(block: str) -> Vec<str> {
     let out: Vec<str> = []
-    for w in ways() { out.push("$block[facing=${w.facing},segment_amount=${out.len() + 1}]") }
+    for w in ways() { out.push("$block[facing=${w.facing},flower_amount=${out.len() + 1}]") }
     out
 }
 
