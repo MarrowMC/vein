@@ -17,6 +17,7 @@ namespace vein.minerals
     wave: f32
     phase: f32
     rich: f32
+    solid: bool
     /// Blocks of ground that must lie over its ore.
     cover: f32
     key: u64
@@ -27,8 +28,8 @@ pub fn Body.new(f: Formation, half: f32, cover: f32, s: vein.Stream, x: i64, y: 
     let more = vein.mix(key)
     let strike = vein.unit(s.at2(x.div_floor(512), z.div_floor(512))) * 3.1415927 + vein.between(key, -0.35, 0.35)
     let lean = vein.between(more, f.lean.lo, f.lean.hi)
-    let (sin, cos) = (strike.sin(), strike.cos())
-    let (up, out) = (lean.sin(), lean.cos())
+    let (sin, cos) = turned(strike)
+    let (up, out) = turned(lean)
     let a = 1.0 / (half * f.along)
     let r = 1.0 / (half * f.rise)
     let t = 1.0 / (half * f.thick)
@@ -48,6 +49,7 @@ pub fn Body.new(f: Formation, half: f32, cover: f32, s: vein.Stream, x: i64, y: 
         wave: f.wave * t
         phase: vein.unit(vein.mix(more)) * 6.2831853
         rich: f.rich * 2.5
+        solid: f.rich >= 1.0
         cover
         key
     }
@@ -61,44 +63,103 @@ pub fn Body.meets(b: Body, cube: vein.Cube) -> bool {
     away(b.x, cube.x) <= b.reach[0] && away(b.y, cube.y) <= b.reach[1] && away(b.z, cube.z) <= b.reach[2]
 }
 
-/// Puts `ore` in the place of `host` in the part that lies in the cube, one row of blocks at a time. A row meets an ellipsoid in one stretch.
+/// Puts `ore` in the place of `host` in the part that lies in the cube. A row of blocks along x meets an ellipsoid in
+/// one stretch, so eight rows at a time are solved for their middle and half their length.
 pub fn Body.draw(b: Body, host: u16, ore: u16, c: vein.Column, mut cube: vein.Cube) {
-    let last = vein.CUBE_SIDE.to_i64() - 1
     let steep = b.along.x * b.along.x + b.rise.x * b.rise.x + b.thick.x * b.thick.x
-    let flat = 1.0 / steep
-    let first = std.num.max(b.z - b.reach[2] - cube.z, 0)
-    let end = std.num.min(b.z + b.reach[2] - cube.z, last)
+    let first = std.num.max(b.z - b.reach[2] - cube.z, 0).to_u64()
+    let end = std.num.min(b.z + b.reach[2] - cube.z, 31).to_u64()
     let sway = [0.0f32; 32]
-    if b.wave > 0.0 { for z in first..=end { sway[z.to_u64()] = ((cube.z + z - b.z).to_f32() * 0.1 - b.phase).sin() * b.wave } }
-    for y in std.num.max(b.y - b.reach[1] - cube.y, 0)..=std.num.min(b.y + b.reach[1] - cube.y, last) {
+    if b.wave > 0.0 { for z in first..=end { sway[z] = wave((cube.z + z.to_i64() - b.z).to_f32() * 0.1 - b.phase) * b.wave } }
+    let rows = Rows { middle: [0.0; 32], square: [0.0; 32], from: [0.0; 32], to: [0.0; 32] }
+    for y in std.num.max(b.y - b.reach[1] - cube.y, 0)..=std.num.min(b.y + b.reach[1] - cube.y, 31) {
         let dy = (cube.y + y - b.y).to_f32()
-        let lift = b.thick.y * dy + if b.wave > 0.0 { (dy * 0.13 + b.phase).sin() * b.wave } else { 0.0 }
+        let lift = if b.wave > 0.0 { wave(dy * 0.13 + b.phase) * b.wave } else { 0.0 }
+        for n in first / 8..=end / 8 { b.solve(1.0 / steep, dy, lift, sway, cube, n * 8, mut rows) }
+        let buried = all(b.cover + (cube.y + y).to_f32())
         for z in first..=end {
-            let dz = (cube.z + z - b.z).to_f32()
-            let p = b.along.y * dy + b.along.z * dz
-            let q = b.rise.y * dy + b.rise.z * dz
-            let r = b.thick.z * dz + lift + sway[z.to_u64()]
-            let mid = b.along.x * p + b.rise.x * q + b.thick.x * r
-            let square = p * p + q * q + r * r
-            let room = mid * mid - steep * (square - 1.0)
-            if room <= 0.0 { continue }
-            let span = room.sqrt()
-            let from = std.num.max(((-mid - span) * flat).ceil().to_i64() + b.x - cube.x, 0)
-            let to = std.num.min(((-mid + span) * flat).floor().to_i64() + b.x - cube.x, last)
-            let row = cube.at(0, y.to_u64(), z.to_u64())
-            let ground = c.at(0, z.to_u64())
-            for x in from..=to {
-                let i = row + x.to_u64()
-                if cube.blocks[i] != host || c.height[ground + x.to_u64()] - (cube.y + y).to_f32() < b.cover { continue }
-                let dx = (cube.x + x - b.x).to_f32()
-                let much = b.rich * (1.0 - (steep * dx + 2.0 * mid) * dx - square)
-                if much >= 1.0 || vein.unit(b.grain(cube.x + x, cube.y + y, cube.z + z)) < much { cube.blocks[i] = ore }
+            if rows.square[z] <= 0.0 { continue }
+            let grain = if b.solid { 0.0 } else { b.grain(cube.x, dy.to_i64(), cube.z + z.to_i64()) }
+            let next = whole(rows.from[z])
+            let last = whole(rows.to[z])
+            while next <= last {
+                let at = std.num.min(next, 24)
+                let x = steps(at.to_f32())
+                let off = x - all(rows.middle[z])
+                let much = all(rows.square[z]) - off * off
+                let some = if b.solid { much >= all(0.0) } else { fraction(all(grain) + x * all(GOLDEN)) < much * all(b.rich * steep) }
+                let under = std.simd.f32x8.load_slice(c.height, c.at(at, z)) >= buried
+                let hits = std.simd.boolx8.bitmask(some) & std.simd.boolx8.bitmask(under)
+                let start = std.num.min(at, 16)
+                let row = cube.at(start, y.to_u64(), z)
+                swap(mut cube.blocks, row, (hits << (at - start).to_u32()).to_u16(), host, ore)
+                next += 8
             }
         }
     }
 }
 
-/// Random bits of one block, the same from whichever cube it is drawn.
-@inline priv fn Body.grain(b: Body, x: i64, y: i64, z: i64) -> u64 {
-    vein.mix(b.key ^ (x - b.x + 1024).to_u64() ^ ((y - b.y + 1024).to_u64() << 16) ^ ((z - b.z + 1024).to_u64() << 32))
+/// Where the row at (`dy`, `z`) starts in the endless sequence that spreads its ore, for blocks counted from `x`.
+@inline pub fn Body.grain(b: Body, x: i64, dy: i64, z: i64) -> f32 {
+    vein.unit(vein.mix(b.key ^ (dy * 4096 + z - b.z).to_u64())) + (x - b.x + 4096).to_f32() * GOLDEN
+}
+
+const BITS: [u16; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
+
+/// Turns `host` into `ore` in the 16 blocks from `at` where `hits` has a bit. Without a branch, as no processor could guess it.
+@inline priv fn swap(mut blocks: [u16], at: u64, hits: u16, host: u16, ore: u16) {
+    let old = std.simd.u16x16.load_slice(blocks, at)
+    let bits = std.simd.u16x16.from_array(BITS)
+    let hit = std.simd.u16x16.select(std.simd.u16x16.splat(hits) & bits == bits, std.simd.u16x16.splat(ore), old)
+    std.simd.u16x16.store_slice(std.simd.u16x16.select(old == std.simd.u16x16.splat(host), hit, old), mut blocks, at)
+}
+
+/// Steps of this spread ore along a row evenly, yet without a pattern.
+const GOLDEN: f32 = 0.618034
+
+/// For each row along x in a layer of the cube: the middle of the body, the square of half its length there, and the
+/// blocks to look at, plus `WHOLE`.
+priv struct Rows { middle: [f32; 32], square: [f32; 32], from: [f32; 32], to: [f32; 32] }
+
+/// Added to a small number it rounds it, and leaves it in the lowest bits. Far cheaper than turning it into an integer.
+const WHOLE: f32 = 8388608.0
+
+@inline priv fn whole(v: f32) -> u64 { (std.f32.to_bits(v) & 31).to_u64() }
+
+/// Solves the eight rows from `z` on. The square is below 0 where a row misses the body.
+@inline pub fn Body.solve(b: Body, flat: f32, dy: f32, lift: f32, sway: [f32; 32], cube: vein.Cube, z: u64, mut rows: Rows) {
+    let start = (cube.z + z.to_i64() - b.z).to_f32()
+    let dz = steps(start)
+    let p = all(b.along.y * dy) + all(b.along.z) * dz
+    let q = all(b.rise.y * dy) + all(b.rise.z) * dz
+    let r = all(b.thick.y * dy + lift) + all(b.thick.z) * dz + std.simd.f32x8.load_slice(sway, z)
+    let back = (all(b.along.x) * p + all(b.rise.x) * q + all(b.thick.x) * r) * all(flat)
+    let square = back * back - (p * p + q * q + r * r - all(1.0)) * all(flat)
+    let middle = all((b.x - cube.x).to_f32()) - back
+    let half = std.simd.f32x8.sqrt(std.simd.f32x8.max(square, all(0.0)))
+    std.simd.f32x8.store_slice(middle, mut rows.middle, z)
+    std.simd.f32x8.store_slice(std.simd.f32x8.clamp(middle - half, 0.0, 31.0) + all(WHOLE), mut rows.from, z)
+    std.simd.f32x8.store_slice(std.simd.f32x8.clamp(middle + half, 0.0, 31.0) + all(WHOLE), mut rows.to, z)
+    std.simd.f32x8.store_slice(square, mut rows.square, z)
+}
+
+@inline priv fn all(v: f32) -> simd<f32, 8> { std.simd.f32x8.splat(v) }
+
+@inline priv fn steps(from: f32) -> simd<f32, 8> { std.simd.f32x8.from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]) + all(from) }
+
+/// Adding and taking away so large a number rounds it: what is left lies between 0 and 1.
+@inline priv fn fraction(v: simd<f32, 8>) -> simd<f32, 8> { v - ((v + all(12582912.0)) - all(12582912.0)) + all(0.5) }
+
+/// Close to a sine, and several times cheaper.
+@inline priv fn wave(angle: f32) -> f32 {
+    let turns = angle * 0.15915494
+    let u = (turns - (turns + 0.5).floor()) * 2.0
+    4.0 * u * (1.0 - u.abs())
+}
+
+/// Close to the sine and cosine of an angle. Together they are exactly one long, so bodies keep their size.
+@inline priv fn turned(angle: f32) -> (f32, f32) {
+    let (s, c) = (wave(angle), wave(angle + 1.5707964))
+    let long = 1.0 / (s * s + c * c).sqrt()
+    (s * long, c * long)
 }

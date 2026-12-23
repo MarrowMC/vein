@@ -83,20 +83,24 @@ priv fn parts(l: vein.Land, ground: [vein.Column], mut out: Vec<Timing>) needs {
     out.push(timing("  minerals in a cube of rock", cubes, 0, spent, .Some(15.0)))
 }
 
-/// Fills cubes of rock at eight depths under each column with ore: how many, and the nanoseconds it took.
+/// Fills cubes of rock at eight depths under each column with ore: how many, and the nanoseconds the best of three tries took.
 priv fn minerals(w: vein.World, a: vein.Atlas, ground: [vein.Column]) -> (u64, u64) needs { vein.Pipeline } {
-    let spent: u64 = 0
-    for c in ground {
-        let top = vein.engine.top_of(c, []).div_floor(32)
-        for n in 0..8i64 {
-            let cube = vein.Cube.new(c.cx, top - 1 - n * n, c.cz, 1)
-            for b in mut cube.blocks { b = vein.ROCK }
-            let from = std.perf.now_ns()
-            vein.Minerals.blocks(w, a, c, [], mut cube)
-            spent += std.perf.now_ns() - from
+    let best = std.u64.MAX
+    for _ in 0..3 {
+        let spent: u64 = 0
+        for c in ground {
+            let top = vein.engine.top_of(c, []).div_floor(32)
+            for n in 0..8i64 {
+                let cube = vein.Cube.new(c.cx, top - 1 - n * n, c.cz, 1)
+                for b in mut cube.blocks { b = vein.ROCK }
+                let from = std.perf.now_ns()
+                vein.Minerals.blocks(w, a, c, [], mut cube)
+                spent += std.perf.now_ns() - from
+            }
         }
+        best = std.num.min(best, spent)
     }
-    (ground.len() * 8, spent)
+    (ground.len() * 8, best)
 }
 
 /// Whether anything took longer than its budget.

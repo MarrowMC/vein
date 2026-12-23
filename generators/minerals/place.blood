@@ -5,7 +5,6 @@ namespace vein.minerals
 
 /// Turns rock into ore wherever a body of a deposit reaches into the cube. Bodies depend on position alone, so
 /// neighbouring cubes agree about them. Far cubes are left alone: ore is too small to see there.
-@budget(max_heap_allocs: 0)
 pub fn place(w: vein.World, a: vein.Atlas, c: vein.Column, mut cube: vein.Cube) {
     let amount = w.knob("minerals.amount")
     let large = w.knob("minerals.vein_size")
@@ -15,29 +14,29 @@ pub fn place(w: vein.World, a: vein.Atlas, c: vein.Column, mut cube: vein.Cube) 
     let all = w.stream("minerals")
     for d in w.catalog.deposits {
         let own = vein.Stream.named(all.key, d.name)
-        for n in 0..d.formations.len() {
-            if formation_of(d.formations[n]) is .Some(f) {
-                if f.depth.lo <= below { seek(w, a, c, d, f, lattice(d, f, own.fork(n), amount, large), below, mut cube) }
-            }
+        let ways = std.num.max(d.formations.len(), 1)
+        for n in 0..ways {
+            let f = formation_of(if d.formations.is_empty() { "pocket" } else { d.formations[n] })
+            if f.depth.lo > below { continue }
+            seek(w, a, c, d, f, lattice(d, f, own.fork(n), amount / ways.to_f32(), large), below, mut cube)
         }
     }
 }
 
+/// No ground of the column lies above this.
 priv fn highest(c: vein.Column) -> f32 {
-    let top = vein.DRY
-    for z in 0..vein.CUBE_SIDE { for x in 0..vein.CUBE_SIDE { top = top.max(c.height[c.at(x, z)]) } }
-    top + c.above
+    let top = std.simd.f32x8.splat(vein.DRY)
+    for i in 0..c.height.len() / 8 { top = std.simd.f32x8.max(top, std.simd.f32x8.load_slice(c.height, i * 8)) }
+    std.simd.f32x8.reduce_max(top) + c.above
 }
 
 /// Half the length of a body that holds `blocks` of ore.
-priv fn half_length(f: Formation, blocks: f32) -> f32 {
-    (blocks / f.blocks(1.0)).pow(0.33333334)
-}
+priv fn half_length(f: Formation, blocks: f32) -> f32 { std.f32.cbrt(blocks.max(1.0) / f.blocks(1.0)) }
 
 priv fn lattice(d: vein.Deposit, f: Formation, stream: vein.Stream, amount: f32, large: f32) -> Lattice {
     let half = vein.Span { lo: half_length(f, d.size.lo * large), hi: half_length(f, d.size.hi * large) }
     let reach = (half.hi + f.wave * 2.0).ceil().to_i64()
-    let wide = std.num.max(reach * 2, 16)
+    let wide = std.num.max(reach * 2, 32)
     let side = wide.to_f32()
     // The mean cube of a half length drawn evenly from the span.
     let cubed = (half.lo + half.hi) * (half.lo * half.lo + half.hi * half.hi) * 0.25
@@ -46,20 +45,26 @@ priv fn lattice(d: vein.Deposit, f: Formation, stream: vein.Stream, amount: f32,
 
 priv fn seek(w: vein.World, a: vein.Atlas, c: vein.Column, d: vein.Deposit, f: Formation, l: Lattice, below: f32, mut cube: vein.Cube) {
     let ore: Option<u16> = .None
+    let slack = f.wave * 2.0
     let last = vein.CUBE_SIDE.to_i64() - 1
-    for j in (cube.y - l.reach).div_floor(l.wide)..=(cube.y + last + l.reach).div_floor(l.wide) {
-        for k in (cube.z - l.reach).div_floor(l.wide)..=(cube.z + last + l.reach).div_floor(l.wide) {
-            for i in (cube.x - l.reach).div_floor(l.wide)..=(cube.x + last + l.reach).div_floor(l.wide) {
-                let bits = l.stream.at3(i, j, k)
+    if d.height.lo > (cube.y + last + l.reach).to_f32() || d.height.hi < (cube.y - l.reach).to_f32() { return }
+    // Cells start half a cell off the cubes, so small bodies come from 8 cells rather than 27.
+    let before = l.wide / 2 - l.reach
+    let after = l.wide / 2 + last + l.reach
+    for k in (cube.z + before).div_floor(l.wide)..=(cube.z + after).div_floor(l.wide) {
+        for i in (cube.x + before).div_floor(l.wide)..=(cube.x + after).div_floor(l.wide) {
+            let pillar = l.stream.at2(i, k)
+            for j in (cube.y + before).div_floor(l.wide)..=(cube.y + after).div_floor(l.wide) {
+                let bits = vein.mix(pillar ^ j.to_u64())
                 for n in 0..(l.each + vein.unit(bits)).to_u64() {
                     let at = vein.mix(bits ^ (n + 1))
-                    let x = i * l.wide + part(at, 0, l.wide)
-                    let y = j * l.wide + part(at, 21, l.wide)
-                    let z = k * l.wide + part(at, 42, l.wide)
+                    let x = i * l.wide + part(at, 0, l.wide) - l.wide / 2
+                    let y = j * l.wide + part(at, 21, l.wide) - l.wide / 2
+                    let z = k * l.wide + part(at, 42, l.wide) - l.wide / 2
                     let key = vein.mix(at)
                     let half = vein.between(key, l.half.lo, l.half.hi)
-                    let far = (half + f.wave * 2.0).ceil().to_i64()
-                    if away(x, cube.x) > far || away(y, cube.y) > far || away(z, cube.z) > far { continue }
+                    let far = std.num.max(std.num.max(away(x, cube.x), away(y, cube.y)), away(z, cube.z))
+                    if far.to_f32() > half + slack { continue }
                     let cover = vein.between(vein.mix(key ^ 2), f.depth.lo, f.depth.hi)
                     if cover > below || !d.height.holds(y.to_f32()) { continue }
                     if vein.unit(vein.mix(key ^ 3)) >= f.suits(a, x, z) { continue }

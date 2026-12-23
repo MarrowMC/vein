@@ -1,0 +1,68 @@
+namespace vein.minerals
+
+/// A world of Vein's own deposits and the ones a mod adds.
+priv fn world(added: [vein.Deposit]) -> vein.World {
+    let c = vein.Catalog.new()
+    c.knob("minerals.amount", 1.0, 0.0, 10.0, "")
+    c.knob("minerals.vein_size", 1.0, 0.25, 4.0, "")
+    declare_deposits(mut c)
+    c.material("mymod:marble", .Rock, 0)
+    c.material("mymod:tin_ore", .Ore, 0)
+    for d in added { c.deposits.push(d.clone()) }
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 2048.0)
+    vein.World.new("bare", 7, move c, s)
+}
+
+priv fn tin(formations: Vec<str>) -> vein.Deposit {
+    vein.Deposit { name: "tin", block: "mymod:tin_ore", hosts: ["rock", "mymod:marble"], formations: formations.clone(), height: ANY, size: vein.Span { lo: 20.0, hi: 60.0 }, share: 0.01 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn place_in_place(w: vein.World, a: vein.Atlas, c: vein.Column, mut cube: vein.Cube) { place(w, a, c, mut cube) }
+
+/// Forty cubes under flat ground at 300, their west rock and their east `east`, after ore went in.
+priv fn dig(w: vein.World, east: u16) -> Vec<u16> {
+    let a = vein.Atlas.near(w, vein.Realm { x: 0, z: 0 })
+    for s in mut a.stress { s = 0.25 }
+    a.extra.put("tectonics.volcano", std.Vec.filled<f32>(a.height.len(), 0.2))
+    a.extra.put("tectonics.age", std.Vec.filled<f32>(a.height.len(), 0.4))
+    let c = vein.Column.new(3, 5, 1)
+    for h in mut c.height { h = 300.0 }
+    let out: Vec<u16> = []
+    for n in 0..40i64 {
+        let cube = vein.Cube.new(3, 9 - n, 5, 1)
+        for i in 0..cube.blocks.len() { cube.blocks[i] = if i % 32 < 16 { vein.ROCK } else { east } }
+        place_in_place(w, a, c, mut cube)
+        for b in cube.blocks { out.push(b) }
+    }
+    out
+}
+
+test "a mod's ore gets its share of every host, in named formations or none" {
+    for ways in [Vec.new<str>(), ["pocket", "nobody knows this one"]] {
+        let w = world([tin(ways)])
+        let marble = w.catalog.find_material("mymod:marble") ?? 0
+        let ore = w.catalog.find_material("mymod:tin_ore") ?? 0
+        let got = dig(w, marble)
+        let found = [0u64; 2]
+        for i in 0..got.len() {
+            if got[i] == ore { found[i % 32 / 16] += 1 }
+            assert i % 32 < 16 || got[i] == marble || got[i] == ore
+        }
+        for n in found { assert n > 4500 && n < 8600 }
+    }
+}
+
+test "only what a deposit names is replaced" {
+    let got = dig(world([]), vein.WATER)
+    for i in 0..got.len() { assert i % 32 < 16 || got[i] == vein.WATER }
+}
+
+test "another mod's deposit moves none of the ores already there" {
+    let alone = dig(world([]), vein.ROCK)
+    let w = world([tin([])])
+    let ore = w.catalog.find_material("mymod:tin_ore") ?? 0
+    let both = dig(w, vein.ROCK)
+    for i in 0..both.len() { assert both[i] == alone[i] || (both[i] == ore && alone[i] == vein.ROCK) }
+}
