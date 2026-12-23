@@ -33,8 +33,11 @@ export class Terrain {
   /** Forgets the land. With `keep`, the old land stays in sight until the new land can take its place. */
   reset(keep = false) {
     this.feed.reset();
-    this.old = keep ? this.old ?? this.tiles : null;
-    if (!keep) this.free = Array.from({ length: this.room }, (_, i) => i);
+    if (keep && this.old) this.drop(this.tiles);
+    else if (keep) this.old = this.tiles;
+    else this.old = null;
+    if (keep) this.unload(this.old);
+    else this.free = Array.from({ length: this.room }, (_, i) => i);
     this.tiles = new Map();
     this.queue = [];
     this.changes = 0;
@@ -164,6 +167,11 @@ export class Terrain {
     if (!worst) { if (this.old) { this.old = this.drop(this.old); return this.free.pop(); } return undefined; }
     this.tiles.delete(`${worst.step},${worst.x},${worst.z}`);
     return worst.layer;
+  }
+
+  /** Makes room by letting go of the old tiles that are not on screen. */
+  unload(tiles) {
+    for (const [key, t] of tiles) if (t.layer >= 0 && t.seen < this.frame) { this.free.push(t.layer); tiles.delete(key); }
   }
 
   drop(tiles) {

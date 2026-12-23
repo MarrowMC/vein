@@ -1,0 +1,12 @@
+Package {
+    name: "vein.setup"
+    deps: [
+        Dep { name: "vein" }
+        Dep { name: "vein.engine" }
+        Dep { name: "vein.look" }
+        Dep { name: "vein.profiles" }
+        Dep { name: "vein.render" }
+        Dep { name: "vein.standard" }
+        Dep { name: "toml", source: .Blood }
+    ]
+}

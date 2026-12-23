@@ -4,6 +4,7 @@ Workspace {
         "engine"
         "profiles"
         "look"
+        "setup"
         "tools/render"
         "tools/vein"
         "tools/preview"

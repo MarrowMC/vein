@@ -2,18 +2,13 @@ namespace vein.preview
 
 priv fn desk() -> Desk needs { vein.Pipeline } fails { vein.engine.BadSetting } {
     let w = vein.engine.open("first", 7, std.Map.new())?
-    let d = Desk { worlds: [], opening: [], turns: 0 }
-    let info = vein.WorldInfo {
-        id: "first"
-        seed: 7
-        profile: "standard"
-        settings: std.Map.new()
-        spawn: vein.Spot { x: 0, y: 0, z: 0 }
-        state: .Ready
-        created: 1
-    }
-    d.put(move info, vein.render.Spot { x: 0, z: 0, look: 0.0, tilt: 0.0 }, vein.Land.new(move w))
+    let d = Desk { worlds: [], opening: [], born: 0, turns: 0 }
+    d.put("first", vein.render.Spot { x: 0, z: 0, look: 0.0, tilt: 0.0 }, plain(7), vein.Land.new(move w))
     d
+}
+
+priv fn plain(seed: u64) -> vein.setup.Choice {
+    vein.setup.Choice { preset: vein.setup.Preset.read("plain", ""), seed, changed: std.Map.new() }
 }
 
 priv fn height(tile: [u8], at: u64) -> f32 {
@@ -38,5 +33,22 @@ test "neighbouring land tiles meet, and an old turn is refused" {
         }
         let late: Option<Vec<u8>> = try answer(shared, Query { world: "first", turn: 9, ask: .Facts { x: 0, z: 0 } })
         assert late.is_none()
+    }
+}
+
+test "another choice makes another world under a new turn, and a bad one leaves the old world" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let shared = std.sync.Shared.new_mutex(desk()?)
+        defer std.sync.Shared.release_mutex(move shared)
+        let ask: Ask = .Side { line: vein.setup.Line { ax: 0, az: 0, bx: 400000, bz: 90000 }, wide: 80, high: 10 }
+        let old = answer(shared, Query { world: "first", turn: 1, ask: ask.clone() })?
+        change(shared, "first", plain(8))?
+        let new = answer(shared, Query { world: "first", turn: 2, ask: ask.clone() })?
+        assert old.len() == new.len() && old != new
+        let bad = plain(9)
+        bad.changed.insert("terrain.hills", -4.0)
+        let refused: Option<()> = try change(shared, "first", bad)
+        assert refused.is_none()
+        assert answer(shared, Query { world: "first", turn: 2, ask })? == new
     }
 }

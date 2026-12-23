@@ -10,7 +10,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net,
         BadOption { text } => complain("cannot read option: $text")
         vein.engine.BadSetting { key, why } => complain("$key: $why")
         vein.Unloaded { .. } => complain("the first place could not be worked out")
-        toml.Error { line, msg, .. } => complain("profile line $line: $msg")
         std.Malformed { .. } => complain("the profile is not text")
         std.sys.IoError { .. } => complain("cannot read the profile, or the port is in use")
         http.WorkerLimitExceeded { limit, .. } => complain("this computer allows only $limit workers")
@@ -26,24 +25,17 @@ priv fn complain(text: str) -> u8 needs { std.sys.Stdio } {
 const WORKERS: u64 = 8
 
 priv fn serve(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, vein.Pipeline }
-    fails { vein.engine.BadSetting, vein.Unloaded, toml.Error, std.Malformed, std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
-    let base = vein.profiles.read_settings(std.sys.Fs.read_text("profiles/${o.profile}.toml")?)?
-    let settings = vein.engine.merge(move base, o.settings)
-    let w = vein.engine.open("first", o.seed, settings)?
+    fails { vein.engine.BadSetting, vein.Unloaded, BadOption, std.Malformed, std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let preset = vein.setup.Preset.read(o.profile, std.sys.Fs.read_text("$PROFILES/${o.profile}.toml")?)
+    if !preset.wrong.is_empty() { fail BadOption { text: "${o.profile}.toml, ${preset.wrong}" } }
+    let choice = vein.setup.Choice { preset, seed: o.seed, changed: o.settings.clone() }
+    let w = vein.engine.open("first", o.seed, choice.settings())?
     let land = vein.Land.new(move w)
     let start = vein.render.dramatic(mut land, 0, 0)?
     // Counting on from the clock, a page left open sees that the server is a new one.
-    let desk = Desk { worlds: [], opening: [], turns: std.perf.now_ns() / 1000000 }
-    let info = vein.WorldInfo {
-        id: "first"
-        seed: o.seed
-        profile: o.profile.clone()
-        settings
-        spawn: vein.Spot { x: 0, y: 0, z: 0 }
-        state: .Ready
-        created: 1
-    }
-    desk.put(move info, start, move land)
+    let born = std.perf.now_ns() / 1000000
+    let desk = Desk { worlds: [], opening: [], born, turns: born }
+    desk.put("first", start, choice, move land)
     let shared = std.sync.Shared.new_mutex(move desk)
     defer std.sync.Shared.release_mutex(move shared)
     listen(shared, o.port)?

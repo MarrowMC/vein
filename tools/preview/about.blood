@@ -1,35 +1,80 @@
 namespace vein.preview
 
-@derive(std.Json) priv struct AboutKnob { name: str, default: f32, min: f32, max: f32, value: f32, help: str }
-@derive(std.Json) priv struct AboutLayer { name: str, title: str, unit: str, lo: f32, hi: f32, stops: Vec<u32> }
-
+@derive(std.Json) priv struct AboutDial {
+    name: str
+    title: str
+    help: str
+    min: f32
+    max: f32
+    usual: f32
+    value: f32
+    changed: bool
+    curve: f32
+    main: bool
+}
+@derive(std.Json) priv struct AboutGroup { title: str, dials: Vec<AboutDial> }
+@derive(std.Json) priv struct AboutKey { name: str, color: u32 }
+@derive(std.Json) priv struct AboutLayer { name: str, title: str, unit: str, main: bool, lo: f32, hi: f32, stops: Vec<u32>, keys: Vec<AboutKey> }
+@derive(std.Json) priv struct AboutPreset { name: str, help: str, wrong: str }
 @derive(std.Json, Copy) priv struct AboutSpot { x: i64, z: i64, look: f32, tilt: f32 }
 
-/// Everything the page needs to show a world: what it is called, what can be drawn and what can be set.
+/// Everything the page needs to show a world: how it was made, what can be drawn and what can be set.
 @derive(std.Json) priv struct About {
     id: str
-    seed: str
-    profile: str
+    born: u64
     turn: u64
+    seed: str
+    preset: str
     start: AboutSpot
-    floor: i64
-    ceiling: i64
-    knobs: Vec<AboutKnob>
+    groups: Vec<AboutGroup>
     layers: Vec<AboutLayer>
+    presets: Vec<AboutPreset>
 }
 
-pub fn Desk.about(d: Desk, id: str) -> str fails { vein.WorldError } {
+pub fn Desk.about(d: Desk, id: str, presets: [vein.setup.Preset]) -> str fails { vein.WorldError } {
     let h = d.worlds[d.find(id)?]
     let w = h.land.world
+    let groups: Vec<AboutGroup> = []
+    for g in vein.setup.groups(w, presets) {
+        let dials: Vec<AboutDial> = []
+        for v in g.dials {
+            dials.push(AboutDial {
+                name: v.knob.name.clone()
+                title: v.title.clone()
+                help: v.knob.help.clone()
+                min: v.knob.min
+                max: v.knob.max
+                usual: v.knob.default
+                value: v.value
+                changed: h.choice.changed.contains(v.knob.name)
+                curve: v.curve
+                main: v.main
+            })
+        }
+        groups.push(AboutGroup { title: g.title.clone(), dials: move dials })
+    }
+    let layers: Vec<AboutLayer> = []
+    for v in vein.render.layers(w) {
+        layers.push(AboutLayer {
+            name: v.name.clone()
+            title: v.title.clone()
+            unit: v.unit.clone()
+            main: v.main
+            lo: v.scale.lo
+            hi: v.scale.hi
+            stops: v.scale.stops.clone()
+            keys: [AboutKey { name: k.name.clone(), color: k.color } for k in v.keys]
+        })
+    }
     std.json.encode(About {
-        id: h.info.id.clone()
-        seed: "${w.seed}"
-        profile: h.info.profile.clone()
+        id: h.id.clone()
+        born: d.born
         turn: h.turn
+        seed: "${w.seed}"
+        preset: h.choice.preset.name.clone()
         start: AboutSpot { x: h.start.x, z: h.start.z, look: h.start.look, tilt: h.start.tilt }
-        floor: w.floor
-        ceiling: w.ceiling
-        knobs: [AboutKnob { name: k.name.clone(), default: k.default, min: k.min, max: k.max, value: w.knob(k.name), help: k.help.clone() } for k in w.catalog.knobs]
-        layers: [AboutLayer { name: v.name.clone(), title: v.title.clone(), unit: v.unit.clone(), lo: v.scale.lo, hi: v.scale.hi, stops: v.scale.stops.clone() } for v in vein.render.layers(w)]
+        groups: move groups
+        layers: move layers
+        presets: [AboutPreset { name: p.name.clone(), help: p.help.clone(), wrong: p.wrong.clone() } for p in presets]
     })
 }

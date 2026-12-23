@@ -3,8 +3,7 @@ namespace vein.render
 /// Draws the 32 x 32 points of a column into `px`, a picture `wide` pixels across, with its corner at (`left`, `top`).
 pub fn paint(l: vein.Land, c: vein.Column, what: Layer, colors: [u32], mut px: [u8], left: u64, top: u64, wide: u64) {
     let land = if what.name == "relief" { vein.look.ground(l.world, colors, c, 0) } else { [] }
-    let a = if c.step > l.world.cell { try l.far_atlas(c.home) } else { try l.near_atlas(c.home) }
-    let .Ok(a) = a else { return }
+    let .Ok(a) = try atlas(l, c) else { return }
     for z in 0..32 {
         for x in 0..32 {
             let at = c.at(x, z)
@@ -13,7 +12,11 @@ pub fn paint(l: vein.Land, c: vein.Column, what: Layer, colors: [u32], mut px: [
                 "relief" => relief(c, at, land[z * 32 + x], lit)
                 "biome" => vein.look.shade(l.world.catalog.biomes[c.biome[at].to_u64()].color, 0.6 + lit * 0.4)
                 "rock" => vein.look.shade(l.world.catalog.materials[c.bedrock[at].to_u64()].color, 0.4 + lit * 0.6)
-                "plate" => vein.look.shade(distinct(a.plate[a.index(c.x(x), c.z(z))].to_i64()), 0.55 + lit * 0.45)
+                "plate" => {
+                    let stress = value(a, c, "plate", x, z)
+                    let own = vein.look.blend(distinct(a.plate[a.index(c.x(x), c.z(z))].to_i64()), 0xf1ede2, 0.45)
+                    vein.look.shade(vein.look.blend(own, what.scale.color(stress), stress.abs().sqrt().min(1.0)), 0.75 + lit * 0.25)
+                }
                 _ => vein.look.shade(what.scale.color(value(a, c, what.name, x, z)), 0.75 + lit * 0.25)
             }
             put(mut px, ((top + z) * wide + left + x) * 4, color)
@@ -46,10 +49,20 @@ priv fn distinct(n: i64) -> u32 {
     vein.look.blend(hue << 16 | (vein.look.tone(n, 5) * 255.0).to_u32() << 8 | (vein.look.tone(n, 7) * 255.0).to_u32(), 0xb8b0a0, 0.35)
 }
 
-/// A named number at one point of a column, from the column or else its atlas. Unknown names read as 0.
+/// The atlas a column was made from.
+pub fn atlas(l: vein.Land, c: vein.Column) -> view vein.Atlas fails { vein.Unloaded } {
+    if c.step > l.world.cell { return l.far_atlas(c.home)? }
+    l.near_atlas(c.home)?
+}
+
+/// A named number at one point of a column, from the column or else its atlas. Things with names give their number, and
+/// unknown names read as 0.
 pub fn value(a: vein.Atlas, c: vein.Column, name: str, x: u64, z: u64) -> f32 {
     let at = c.at(x, z)
     match name {
+        "relief" => c.top[at].to_f32()
+        "biome" => c.biome[at].to_f32()
+        "rock" => c.bedrock[at].to_f32()
         "height" => c.height[at]
         "depth" => (c.water[at] - c.height[at]).max(0.0)
         "temperature" => c.temperature[at]
@@ -60,7 +73,7 @@ pub fn value(a: vein.Atlas, c: vein.Column, name: str, x: u64, z: u64) -> f32 {
         "fertility" => c.fertility[at]
         "slope" => c.slope[at]
         "land" => a.sample(a.land, c.x(x), c.z(z))
-        "stress" => a.sample(a.stress, c.x(x), c.z(z))
+        "plate" => a.sample(a.stress, c.x(x), c.z(z))
         "uplift" => a.sample(a.uplift, c.x(x), c.z(z))
         "flow" => (1.0 + a.flow[a.index(c.x(x), c.z(z))].max(0.0)).ln() / 2.302585
         "wind" => {

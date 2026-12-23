@@ -2,10 +2,12 @@ namespace vein.preview
 
 /// The worlds held in memory. Every request takes turns with it, but land is worked out away from it, so a slow realm
 /// holds up only those who asked for that realm.
-pub struct Desk { worlds: Vec<Held>, opening: Vec<Plot>, turns: u64 }
+///
+/// `born` is the first turn, which tells a page that a new server has taken over.
+pub struct Desk { worlds: Vec<Held>, opening: Vec<Plot>, born: u64, turns: u64 }
 
 /// `turn` is new whenever the land must be worked out again, so that answers about the old land are not mixed in.
-priv struct Held { info: vein.WorldInfo, turn: u64, start: vein.render.Spot, land: vein.Land }
+priv struct Held { id: str, turn: u64, start: vein.render.Spot, choice: vein.setup.Choice, land: vein.Land }
 
 /// A piece of land that one atlas covers.
 @derive(Copy, Eq) priv struct Plot { turn: u64, far: bool, at: vein.Realm }
@@ -20,11 +22,11 @@ const NEAR_KEPT: u64 = 24
 const FAR_KEPT: u64 = 9
 
 /// Puts a world on the desk, under a new turn if it is there already.
-pub fn Desk.put(mut d: Desk, move info: vein.WorldInfo, start: vein.render.Spot, move land: vein.Land) {
+pub fn Desk.put(mut d: Desk, id: str, start: vein.render.Spot, choice: vein.setup.Choice, move land: vein.Land) {
     d.turns += 1
-    let held = Held { info, turn: d.turns, start, land }
+    let held = Held { id: id.clone(), turn: d.turns, start, choice: choice.clone(), land: move land }
     for i in 0..d.worlds.len() {
-        if d.worlds[i].info.id == held.info.id {
+        if d.worlds[i].id == held.id {
             d.worlds[i] = move held
             return
         }
@@ -32,9 +34,19 @@ pub fn Desk.put(mut d: Desk, move info: vein.WorldInfo, start: vein.render.Spot,
     d.worlds.push(move held)
 }
 
+/// The same world made anew from another choice.
+pub fn change(desk: std.sync.Shared<std.sync.Mutex<Desk>>, id: str, choice: vein.setup.Choice) needs { vein.Pipeline }
+    fails { vein.WorldError, vein.engine.BadSetting } {
+    let w = vein.engine.open(id, choice.seed, choice.settings())?
+    std.sync.Shared.with_mutex(desk) { mut d =>
+        let start = d.worlds[d.find(id)?].start
+        d.put(id, start, choice, vein.Land.new(w.clone()))
+    }
+}
+
 /// Which place a world has on the desk.
 pub fn Desk.find(d: Desk, id: str) -> u64 fails { vein.WorldError } {
-    for i in 0..d.worlds.len() { if d.worlds[i].info.id == id { return i } }
+    for i in 0..d.worlds.len() { if d.worlds[i].id == id { return i } }
     fail .Unknown { id: id.clone() }
 }
 

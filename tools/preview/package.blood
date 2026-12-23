@@ -5,10 +5,9 @@ Package {
         Dep { name: "vein" }
         Dep { name: "vein.engine" }
         Dep { name: "vein.look" }
-        Dep { name: "vein.profiles" }
         Dep { name: "vein.render" }
+        Dep { name: "vein.setup" }
         Dep { name: "vein.standard" }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "toml", source: .Blood }
     ]
 }

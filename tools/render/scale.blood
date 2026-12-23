@@ -11,12 +11,17 @@ pub fn Scale.color(s: Scale, v: f32) -> u32 {
     vein.look.blend(s.stops[i], s.stops[i + 1], at - i.to_f32())
 }
 
-/// One thing a map can show. Layers that are not a number, such as biomes, have no stops.
+/// A colour of a view that stands for a thing with a name.
+pub struct Key { pub name: str, pub color: u32 }
+
+/// One thing a map can show: numbers with a scale, or things with `keys`. `main` ones are listed first.
 pub struct Layer {
     pub name: str
     pub title: str
     pub unit: str
     pub scale: Scale
+    pub keys: Vec<Key> = []
+    pub main: bool = true
 }
 
 /// Everything a map of this world can show.
@@ -24,26 +29,37 @@ pub fn layers(w: vein.World) -> Vec<Layer> {
     let peak = knob_or(w, "terrain.peak_height", 1800.0)
     let deep = knob_or(w, "terrain.ocean_depth", 1200.0)
     let split = peak / (peak + deep)
-    [
-        plain("relief", "Land")
-        plain("biome", "Biomes")
-        plain("rock", "Rock")
-        plain("plate", "Plates")
+    let made = w.catalog
+    let ground: Vec<Key> = [Key { name: "water", color: 0x3f86c8 }]
+    for list in w.grounds {
+        for g in list {
+            let m = made.materials[g.top.to_u64()]
+            if !ground.any({ k => k.name == m.name }) { ground.push(Key { name: m.name.clone(), color: m.color }) }
+        }
+    }
+    let out: Vec<Layer> = [
+        Layer { keys: move ground, ..field("relief", "Land", "", 0.0, 0.0, []) }
+        Layer { keys: [Key { name: b.name.clone(), color: b.color } for b in made.biomes], ..field("biome", "Biomes", "", 0.0, 0.0, []) }
         field("height", "Height", "blocks", 0.0 - deep, peak, height_stops(split))
-        field("depth", "Water depth", "blocks", 0.0, 400.0, water_stops())
-        field("slope", "Slope", "rise over run", 0.0, 2.0, ramp_stops())
-        field("temperature", "Temperature", "°C", -30.0, 40.0, heat_stops())
+        field("temperature", "Heat", "°C", -30.0, 40.0, heat_stops())
         field("rain", "Rain", "mm a year", 0.0, 3500.0, rain_stops())
+        field("plate", "Plates and stress", "-1 pulls apart, 1 pushes together", -1.0, 1.0, split_stops())
+        field("flow", "Rivers", "powers of 10, blocks³ a second", 0.0, 5.0, water_stops())
+        field("slope", "Slope", "rise over run", 0.0, 2.0, ramp_stops())
+        field("hardness", "Hardness", "", 0.0, 1.0, ramp_stops())
+    ]
+    let more: Vec<Layer> = [
+        Layer { keys: [Key { name: m.name.clone(), color: m.color } for m in made.materials if m.kind is .Rock], ..field("rock", "Rock", "", 0.0, 0.0, []) }
+        field("depth", "Water depth", "blocks", 0.0, 400.0, water_stops())
         field("wind", "Wind", "blocks a second", 0.0, 20.0, ramp_stops())
         field("land", "Land and ocean", "", -1.0, 1.0, split_stops())
-        field("stress", "Plate stress", "", -1.0, 1.0, split_stops())
         field("uplift", "Uplift", "blocks", 0.0, peak, ramp_stops())
-        field("hardness", "Rock hardness", "", 0.0, 1.0, ramp_stops())
         field("sediment", "Sediment", "blocks", 0.0, 24.0, ramp_stops())
-        field("flow", "River flow", "powers of 10, cubic blocks a second", 0.0, 5.0, water_stops())
         field("soil", "Soil depth", "blocks", 0.0, 8.0, ramp_stops())
         field("fertility", "Fertility", "", 0.0, 1.0, rain_stops())
     ]
+    for l in more { out.push(Layer { main: false, ..l.clone() }) }
+    out
 }
 
 /// The layer of that name. A name that is not listed is a grid a mod added, shown from 0 to 1.
@@ -56,8 +72,6 @@ priv fn knob_or(w: vein.World, name: str, or: f32) -> f32 {
     for k in w.catalog.knobs { if k.name == name { return w.knob(name) } }
     or
 }
-
-priv fn plain(name: str, title: str) -> Layer { field(name, title, "", 0.0, 0.0, []) }
 
 priv fn field(name: str, title: str, unit: str, lo: f32, hi: f32, move stops: Vec<u32>) -> Layer {
     Layer { name: name.clone(), title: title.clone(), unit: unit.clone(), scale: Scale { lo, hi, stops: move stops } }

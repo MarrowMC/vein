@@ -1,0 +1,20 @@
+# Low green hills, wide plains and slow rivers. Easy to build on.
+
+[terrain]
+peak_height = 420
+ocean_depth = 500
+roughness = 0.5
+hills = 0.6
+plateaus = 0.15
+canyons = 0.2
+pillars = 0
+cliffs = 0.3
+overhangs = 0.3
+titans = 0.1
+
+[tectonics]
+uplift = 120
+volcanoes = 0.3
+
+[planet]
+land_share = 0.6

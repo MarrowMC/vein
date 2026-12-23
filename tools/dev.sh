@@ -7,7 +7,7 @@ running=""
 stop() { [ -z "$running" ] || kill "$running" 2>/dev/null; running=""; }
 trap stop EXIT
 trap 'exit 0' INT TERM
-state() { git ls-files -co --exclude-standard -- '*.blood' '*.toml' | xargs -d '\n' stat -c '%n %Y' 2>/dev/null | cksum; }
+state() { git ls-files -co --exclude-standard -- '*.blood' | xargs -d '\n' stat -c '%n %Y' 2>/dev/null | cksum; }
 built=""
 while :; do
     now="$(state)"

@@ -1,0 +1,33 @@
+namespace vein.preview
+
+@derive(std.Json) priv struct ValueText { value: f32, text: str }
+
+priv fn value(l: vein.Land, layer: str, x: i64, z: i64, step: i64) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let r = vein.setup.read(l, vein.render.layer(l.world, layer), x, z, step)?
+    std.bytes.of_str(std.json.encode(ValueText { value: r.value, text: r.text }))
+}
+
+/// The lowest and highest block in the picture, the ground and water levels along it, and then the picture.
+priv fn side(l: vein.Land, line: vein.setup.Line, wide: u64, high: u64) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let s = vein.setup.side(l, line, wide, high)?
+    let out = std.Vec.filled<u8>(8 + wide * 8, 0)
+    out.put_u32_le(0, std.f32.to_bits(s.low))
+    out.put_u32_le(4, std.f32.to_bits(s.top))
+    for i in 0..wide {
+        out.put_u32_le(8 + i * 4, std.f32.to_bits(s.ground[i]))
+        out.put_u32_le(8 + (wide + i) * 4, std.f32.to_bits(s.water[i]))
+    }
+    out.append_copy(s.px)
+    out
+}
+
+@derive(std.Json) priv struct Place { x: i64, y: i64, z: i64 }
+
+priv fn spawn(l: vein.Land) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let s = vein.setup.spawn(l)?
+    std.bytes.of_str(std.json.encode(Place { x: s.x, y: s.y, z: s.z }))
+}
+
+priv fn unfilled(l: vein.Land) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
+    std.bytes.of_str(std.json.encode(vein.setup.unfilled(l)?))
+}

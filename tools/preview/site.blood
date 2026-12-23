@@ -6,6 +6,15 @@ const MAP: u32 = 3
 const LAND: u32 = 4
 const FACTS: u32 = 5
 const FILE: u32 = 6
+const VALUE: u32 = 7
+const SIDE: u32 = 8
+const SPAWN: u32 = 9
+const CHANGE: u32 = 10
+const SAVE: u32 = 11
+const UNFILLED: u32 = 12
+
+/// Where presets are read and saved.
+const PROFILES: str = "profiles"
 
 /// A request that makes no sense.
 priv struct BadAsk { why: str }
@@ -19,6 +28,12 @@ pub layer Site: http.Exchange {
         b.add_with_plan(.Get, "/map", MAP, .Worker {})?
         b.add_with_plan(.Get, "/land", LAND, .Worker {})?
         b.add_with_plan(.Get, "/facts", FACTS, .Worker {})?
+        b.add_with_plan(.Get, "/value", VALUE, .Worker {})?
+        b.add_with_plan(.Get, "/side", SIDE, .Worker {})?
+        b.add_with_plan(.Get, "/spawn", SPAWN, .Worker {})?
+        b.add_with_plan(.Get, "/unfilled", UNFILLED, .Worker {})?
+        b.add_with_plan(.Post, "/world", CHANGE, .Worker {})?
+        b.add_with_plan(.Post, "/save", SAVE, .Worker {})?
     }
     fn handle(_: http.RequestMeta, mut _: http.Request, _: http.CompletedBody) -> http.Outcome {
         .Reply(http.Response.text(404, "there is nothing here"))
@@ -38,6 +53,7 @@ pub layer Clerk(desk: std.sync.Shared<std.sync.Mutex<Desk>>): http.WorkerHandler
             vein.WorldError.NoProfile { name } => http.Response.text(404, "there is no profile called $name")
             vein.WorldError.NotConfirmed => http.Response.text(400, "the name was not repeated")
             vein.WorldError.Broken { why } => http.Response.text(400, why)
+            vein.engine.BadSetting { key, why } => http.Response.text(400, "$key $why")
             std.tasks.Cancelled {} => http.Response.text(503, "the preview is closing")
             std.sys.IoError { .. } => http.Response.text(404, "there is no such file")
         }
@@ -47,19 +63,33 @@ pub layer Clerk(desk: std.sync.Shared<std.sync.Mutex<Desk>>): http.WorkerHandler
 
 priv fn reply(desk: std.sync.Shared<std.sync.Mutex<Desk>>, req: http.Request) -> http.Response
     needs { vein.Pipeline, std.tasks.Tasks, std.sys.Fs }
-    fails { BadAsk, Changed, vein.WorldError, std.tasks.Cancelled, std.sys.IoError } {
+    fails { BadAsk, Changed, vein.WorldError, vein.engine.BadSetting, std.tasks.Cancelled, std.sys.IoError } {
     let q = std.text.from_utf8_slice(req.query()) catch { _ => fail BadAsk { why: "the address is not text" } }
     if req.route_id() == PAGE { return page_file("index.html")? }
     if req.route_id() == FILE { return page_file(req.param(0) ?? "")? }
     let id = std.url.query_param(q, "world") ?? "first"
-    if req.route_id() == ABOUT {
-        let text = std.sync.Shared.with_mutex(desk) { mut d => d.about(id)? }
+    if req.route_id() == CHANGE || req.route_id() == SAVE {
+        // Other sites cannot send this header without asking first, and nothing here says yes.
+        if (req.header("x-vein") ?? "") != "1" { fail BadAsk { why: "only the page may change a world" } }
+        if req.route_id() == CHANGE { change(desk, id, choice(q)?)? } else { save(choice(q)?, q)? }
+    }
+    if req.route_id() == ABOUT || req.route_id() == CHANGE || req.route_id() == SAVE {
+        let presets = vein.setup.presets(PROFILES)?
+        let text = std.sync.Shared.with_mutex(desk) { mut d => d.about(id, presets)? }
         return http.Response.text(200, move text).with_content_type("application/json")
     }
     let turn = number(q, "turn")?.to_u64()
     let ask: Ask = match req.route_id() {
         MAP => .Map { layer: std.url.query_param(q, "layer") ?? "relief", squares: squares(q)? }
         LAND => .Land { squares: squares(q)? }
+        VALUE => .Value { layer: std.url.query_param(q, "layer") ?? "relief", x: number(q, "x")?, z: number(q, "z")?, step: step(number(q, "step")?)? }
+        SIDE => .Side {
+            line: vein.setup.Line { ax: number(q, "ax")?, az: number(q, "az")?, bx: number(q, "bx")?, bz: number(q, "bz")? }
+            wide: between(number(q, "wide")?, 2, 4096)?
+            high: between(number(q, "high")?, 2, 1024)?
+        }
+        SPAWN => .Spawn
+        UNFILLED => .Unfilled
         _ => .Facts { x: number(q, "x")?, z: number(q, "z")? }
     }
     http.Response.bytes(200, answer(desk, Query { world: id, turn, ask })?).with_content_type("application/octet-stream")
@@ -70,6 +100,16 @@ priv fn number(q: str, name: str) -> i64 fails { BadAsk } {
     std.num.parse_i64(text) catch { _ => fail BadAsk { why: "$name is not a whole number" } }
 }
 
+priv fn step(n: i64) -> i64 fails { BadAsk } {
+    if n < 1 || n > 4096 || n & (n - 1) != 0 { fail BadAsk { why: "$n is not a power of 2 from 1 to 4096" } }
+    n
+}
+
+priv fn between(n: i64, low: i64, high: i64) -> u64 fails { BadAsk } {
+    if n < low || n > high { fail BadAsk { why: "$n is not from $low to $high" } }
+    n.to_u64()
+}
+
 /// Reads `at=64.3.-2,64.4.-2`: the step, x and z of each tile.
 priv fn squares(q: str) -> Vec<Square> fails { BadAsk } {
     let text = std.url.query_param(q, "at") catch { _ => fail BadAsk { why: "at is missing" } }
@@ -78,11 +118,10 @@ priv fn squares(q: str) -> Vec<Square> fails { BadAsk } {
         let n = one.split(".")
         if n.len() != 3 { fail BadAsk { why: "$one is not step.x.z" } }
         let bad = BadAsk { why: "$one is not made of whole numbers" }
-        let step = std.num.parse_i64(n[0]) catch { _ => fail bad }
+        let size = std.num.parse_i64(n[0]) catch { _ => fail bad }
         let x = std.num.parse_i64(n[1]) catch { _ => fail bad }
         let z = std.num.parse_i64(n[2]) catch { _ => fail bad }
-        if step < 1 || step > 4096 || step & (step - 1) != 0 { fail BadAsk { why: "$step is not a power of 2 from 1 to 4096" } }
-        out.push(Square { step, x, z })
+        out.push(Square { step: step(size)?, x, z })
     }
     if out.len() > 64 { fail BadAsk { why: "too many tiles at once" } }
     out
