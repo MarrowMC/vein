@@ -22,8 +22,12 @@ pub struct Drainage {
     /// The ground as water sees it, with every hollow filled to its rim.
     pub level: Vec<f32>
     priv bits: Vec<u64>
-    priv spare: Vec<u32>
+    /// How many neighbours still come before each point while `order` is made, or `LISTED`.
+    priv waits: Vec<u8>
+    priv stack: Vec<u32>
 }
+
+const LISTED: u8 = 255
 
 /// `kind` marks each point `OUTSIDE`, `LAND` or `BASE`. `bits` holds random bits that bend flow off the grid's eight ways.
 priv fn new_drainage(side: u64, move kind: Vec<u8>, move bits: Vec<u64>) -> Drainage {
@@ -38,7 +42,8 @@ priv fn new_drainage(side: u64, move kind: Vec<u8>, move bits: Vec<u64>) -> Drai
         flow: std.Vec.filled<f32>(n, 0.0)
         level: std.Vec.filled<f32>(n, 0.0)
         bits: move bits
-        spare: []
+        waits: std.Vec.filled<u8>(n, LISTED)
+        stack: std.Vec.filled<u32>(n, 0)
     }
 }
 
@@ -160,42 +165,60 @@ priv fn reroute(mut d: Drainage) needs { std.tasks.Tasks } {
         }
     }
     d.down = move down
-    sort_by_level(mut d)
-}
-
-/// Radix sort, eleven bits at a time. Equal levels keep their order.
-priv fn sort_by_level(mut d: Drainage) {
-    let n = d.order.len()
-    if d.spare.len() != n { d.spare = std.Vec.filled<u32>(n, 0) }
-    let counts = [0u32; 6144]
-    for c in d.order {
-        let key = rank(d.level[c.to_u64()])
-        counts[(key & 2047).to_u64()] += 1
-        counts[2048 + ((key >> 11) & 2047).to_u64()] += 1
-        counts[4096 + (key >> 22).to_u64()] += 1
-    }
-    for pass in 0..3 {
-        let total: u32 = 0
-        for b in 0..2048 {
-            let count = counts[pass * 2048 + b]
-            counts[pass * 2048 + b] = total
-            total += count
-        }
-        let from = std.mem.take(mut d.order)
-        let to = std.mem.take(mut d.spare)
-        let shift = (pass * 11).to_u32()
-        for c in from {
-            let slot = pass * 2048 + ((rank(d.level[c.to_u64()]) >> shift) & 2047).to_u64()
-            to[counts[slot].to_u64()] = c
-            counts[slot] += 1
-        }
-        d.order = move to
-        d.spare = move from
-    }
+    count_lower(mut d)
+    order_uphill(mut d)
 }
 
 @inline
-priv fn rank(level: f32) -> u32 { level.max(0.0).to_bits() }
+priv fn is_lower(level: [f32], a: u64, b: u64) -> bool { level[a] < level[b] || (level[a] == level[b] && a < b) }
+
+priv fn count_lower(mut d: Drainage) needs { std.tasks.Tasks } {
+    let ways = around(d.side)
+    let side = d.side
+    let waits = std.mem.take(mut d.waits)
+    std.tasks.par_for_chunks_mut(mut waits, side) { k, mut row =>
+        for i in 0..side {
+            let c = k * side + i
+            row[i] = LISTED
+            if d.kind[c] != LAND { continue }
+            row[i] = 0
+            for way in ways {
+                let m = beside(c, way)
+                if d.kind[m] == LAND && is_lower(d.level, m, c) { row[i] += 1 }
+            }
+        }
+    }
+    d.waits = move waits
+}
+
+/// Lists every land point after all its lower neighbours. It climbs one slope at a time, so points next to each other
+/// on the ground stay close in the list and in the processor's cache.
+priv fn order_uphill(mut d: Drainage) {
+    let ways = around(d.side)
+    let listed: u64 = 0
+    for foot in 0..d.waits.len() {
+        if d.waits[foot] != 0 { continue }
+        d.waits[foot] = LISTED
+        d.stack[0] = foot.to_u32()
+        let high: u64 = 1
+        while high > 0 {
+            high -= 1
+            let c = d.stack[high].to_u64()
+            d.order[listed] = c.to_u32()
+            listed += 1
+            for way in ways {
+                let m = beside(c, way)
+                if d.waits[m] == LISTED || !is_lower(d.level, c, m) { continue }
+                d.waits[m] -= 1
+                if d.waits[m] == 0 {
+                    d.waits[m] = LISTED
+                    d.stack[high] = m.to_u32()
+                    high += 1
+                }
+            }
+        }
+    }
+}
 
 /// Adds up the water through every point from the `wet` that falls on each and what the gates bring.
 priv fn gather(mut d: Drainage, wet: [f32]) {

@@ -2,8 +2,8 @@ namespace vein.erosion
 
 /// The ground as the first streams see it: ruffled at every size, and falling away from the border toward the middle
 /// except where a gate's river comes through. Streams that start on it branch and wander like real ones.
-priv fn first_ways(w: vein.World, a: vein.Atlas, target: [f32], bits: [u64]) -> Vec<f32> needs { std.tasks.Tasks } {
-    let out = std.Vec.filled<f32>(target.len(), 0.0)
+priv fn first_ways(w: vein.World, a: vein.Atlas, bits: [u64]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let out = std.Vec.filled<f32>(a.height.len(), 0.0)
     let rough = w.knob("erosion.roughness")
     let ruffles = vein.Noise { stream: w.stream("erosion.first_ways"), period: 5200.0, octaves: 7, gain: 0.62 }
     let wide = w.realm.to_f32() * 0.25
@@ -11,7 +11,7 @@ priv fn first_ways(w: vein.World, a: vein.Atlas, target: [f32], bits: [u64]) -> 
         ruffles.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
         for i in 0..a.side {
             let at = k * a.side + i
-            let h = target[at]
+            let h = a.height[at]
             let gate = gate_distance(a, a.x(i).to_f32(), a.z(k).to_f32())
             let near = (1.0 - (a.edge[at] / wide).max(0.0).min(1.0)) * (gate / wide).min(1.0)
             let grain = (bits[at] >> 48).to_f32() / 65536.0

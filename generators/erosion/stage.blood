@@ -21,13 +21,13 @@ pub layer Stage: vein.Erosion needs { std.tasks.Tasks } {
 }
 
 priv fn wear_down(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
-    let g = survey_ground(w, a)
+    let (g, spots) = survey_ground(w, a)
     let n = a.height.len()
     let bits = random_bits(w.stream("erosion.ways"), a)
-    let h = first_ways(w, a, g.target, bits)
-    let d = new_drainage(a.side, outlets(a, g), move bits)
-    let work = Work { roof: std.Vec.filled<f32>(n, 0.0), plain: std.Vec.filled<f32>(n, 0.0), power: std.Vec.filled<f32>(n, 0.0) }
+    let h = first_ways(w, a, bits)
+    let d = new_drainage(a.side, outlets(a, spots), move bits)
     let cap = std.Vec.filled<f32>(n, HIGH)
+    let steps = std.Vec.filled<f32>(n, 0.0)
     let brought = g.wet.clone()
     for gate in a.gates { if gate.to == a.at { brought[doorstep(a, gate)] += gate.flow } }
     find_ways(mut d, h)
@@ -35,29 +35,29 @@ priv fn wear_down(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     for round in 0..rounds {
         if round > 0 { reroute(mut d) }
         gather(mut d, brought)
-        power(d, g, mut work.power)
-        keep_below_border(mut d, g, mut cap, mut work.roof)
-        carve(mut d, g, cap, mut h, mut work)
+        power(d, mut spots)
+        keep_below_border(mut d, spots, mut cap, mut steps)
+        carve(mut d, g, mut spots, cap, mut h)
     }
     for i in 0..n {
         if d.kind[i] == OUTSIDE {
-            h[i] = g.target[i]
+            h[i] = spots[i].target
             d.flow[i] = 0.0
         }
     }
     a.height = move h
-    soften(mut a.height, g, work.power)
+    soften(mut a.height, a.side, spots)
     for i in 0..n {
-        a.sediment[i] += (a.height[i] - g.target[i]).max(0.0) + (work.plain[i] * 0.02).min(12.0)
+        let p = spots[i]
+        a.sediment[i] += (a.height[i] - p.target).max(0.0) + (p.plain * 0.02).min(12.0)
     }
     a.flow = move d.flow
     a.down = move d.down
 }
 
 /// Rounds off slopes and ridges by one point's reach, and leaves beds and the border as they are.
-priv fn soften(mut height: Vec<f32>, g: Ground, power: [f32]) needs { std.tasks.Tasks } {
+priv fn soften(mut height: Vec<f32>, s: u64, spots: [Spot]) needs { std.tasks.Tasks } {
     let from = height.clone()
-    let s = g.side
     std.tasks.par_for_chunks_mut(mut height, s) { k, mut row =>
         if k == 0 || k + 1 == s { return }
         for i in 1..s - 1 {
@@ -65,7 +65,8 @@ priv fn soften(mut height: Vec<f32>, g: Ground, power: [f32]) needs { std.tasks.
             if from[c] <= 0.0 { continue }
             let ring = from[c - 1] + from[c + 1] + from[c - s] + from[c + s]
             let corners = from[c - s - 1] + from[c - s + 1] + from[c + s - 1] + from[c + s + 1]
-            row[i] += (ring * 0.125 + corners * 0.0625 - from[c] * 0.75) * g.free[c] / (1.0 + power[c])
+            let p = spots[c]
+            row[i] += (ring * 0.125 + corners * 0.0625 - from[c] * 0.75) * p.free / (1.0 + p.power)
         }
     }
 }
