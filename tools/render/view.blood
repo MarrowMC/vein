@@ -24,7 +24,7 @@ pub struct Camera {
 priv const TURN: f32 = 0.017453293
 
 /// What the picture is worked out with: the eye, the three directions of its frame and the sun.
-@derive(Copy) pub struct Frame { eye: Vec3, right: Vec3, up: Vec3, ahead: Vec3, sun: Vec3, far: f32, haze: f32, wide: f32 }
+@derive(Copy) pub struct Frame { eye: Vec3, right: Vec3, up: Vec3, ahead: Vec3, air: Air, far: f32, wide: f32 }
 
 /// The land an eye can see, ready to draw as often as needed.
 pub struct Sight { priv scene: Scene, priv frame: Frame, pub squares: u64, pub ground: f32 }
@@ -41,9 +41,9 @@ pub fn prepare(mut l: vein.Land, c: Camera, ratio: f32) -> Sight needs { vein.Pi
     let sun_up = c.sun_height * TURN
     let sun = Vec3 { x: sun_at.sin() * sun_up.cos(), y: sun_up.sin(), z: 0.0 - sun_at.cos() * sun_up.cos() }
     let s = build(mut l, c.x, c.z, c.up, c.far, c.detail, wedge_of(look, tilt, wide, ratio))?
-    let eye = s.stand((c.x - s.x0).to_f32() + 0.5, (c.z - s.z0).to_f32() + 0.5, c.up)
+    let eye = s.stand((c.x - s.tree.x0).to_f32() + 0.5, (c.z - s.tree.z0).to_f32() + 0.5, c.up)
     let squares = s.tiles.len()
-    Sight { scene: move s, frame: Frame { eye, right, up, ahead, sun, far: c.far, haze: c.haze, wide }, squares, ground: eye.y - c.up }
+    Sight { scene: move s, frame: Frame { eye, right, up, ahead, air: Air { sun, up: eye.y, haze: c.haze }, far: c.far, wide }, squares, ground: eye.y - c.up }
 }
 
 /// A picture `w` x `h` pixels, with `smooth` x `smooth` rays for each.

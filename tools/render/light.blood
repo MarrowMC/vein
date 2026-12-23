@@ -1,79 +1,24 @@
 namespace vein.render
 
-@derive(Copy) pub struct Vec3 { x: f32, y: f32, z: f32 }
-
-pub fn Vec3.plus(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
-pub fn Vec3.by(a: Vec3, k: f32) -> Vec3 { Vec3 { x: a.x * k, y: a.y * k, z: a.z * k } }
-pub fn Vec3.times(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
-pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
-pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
-    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
-}
-pub fn Vec3.unit(a: Vec3) -> Vec3 { a.by(1.0 / a.dot(a).sqrt().max(0.000001)) }
-pub fn Vec3.towards(a: Vec3, b: Vec3, t: f32) -> Vec3 { a.by(1.0 - t).plus(b.by(t)) }
-
-/// A stored colour as amounts of light.
-priv fn linear(c: u32) -> Vec3 {
-    let r = ((c >> 16) & 255).to_f32() / 255.0
-    let g = ((c >> 8) & 255).to_f32() / 255.0
-    let b = (c & 255).to_f32() / 255.0
-    Vec3 { x: r * r, y: g * g, z: b * b }
-}
-
-/// Amounts of light as a colour from 0 to 1, with bright parts eased towards white.
-priv fn tone_map(c: Vec3) -> Vec3 { Vec3 { x: film(c.x), y: film(c.y), z: film(c.z) } }
-priv fn film(v: f32) -> f32 {
-    let x = v.max(0.0)
-    (x * (1.0 + x * 0.16) / (1.0 + x * 0.72)).min(1.0).sqrt()
-}
-
-const SUN: Vec3 = Vec3 { x: 2.5, y: 2.2, z: 1.75 }
-const SKY_LIGHT: Vec3 = Vec3 { x: 0.36, y: 0.47, z: 0.68 }
-const GROUND_LIGHT: Vec3 = Vec3 { x: 0.2, y: 0.18, z: 0.15 }
-
-/// The sky in one direction: deep blue overhead, pale at the horizon, bright round the sun.
-priv fn sky(d: Vec3, sun: Vec3) -> Vec3 {
-    let high = d.y.max(0.0).sqrt()
-    let blue = Vec3 { x: 0.07, y: 0.24, z: 0.78 }
-    let pale = Vec3 { x: 0.72, y: 0.95, z: 1.2 }
-    let near = d.dot(sun).max(0.0)
-    pale.towards(blue, high.min(1.0)).plus(SUN.by(near.pow(8.0) * 0.06 + near.pow(900.0) * 6.0))
-}
-
 /// The light that comes back along one line of sight. `u`, `v` place it in the frame, `spread` is the width of a pixel.
 pub fn Scene.colour(s: Scene, f: Frame, u: f32, v: f32, spread: f32) -> Vec3 {
     let d = f.ahead.plus(f.right.by(u)).plus(f.up.by(v)).unit()
     let r = ray(f.eye.x, f.eye.y, f.eye.z, d.x, d.y, d.z)
     let hit = s.cast(r, 0.0, f.far)
     if hit.tile < 0 {
-        if d.y >= 0.0 { return sky(d, f.sun) }
-        return air(f, sky(d, f.sun), d, f.far)
+        if d.y >= 0.0 { return sky(d, f.air.sun) }
+        return air(f.air, sky(d, f.air.sun), d, f.far)
     }
     let at = f.eye.plus(d.by(hit.t))
     let lit = if hit.wet { s.water(f, hit, at, d) } else { s.land(f, hit, at, spread) }
-    air(f, lit, d, hit.t)
-}
-
-/// Air between the eye and a thing `t` away. Blue goes first, so far ridges turn blue and then pale.
-priv fn air(f: Frame, c: Vec3, d: Vec3, t: f32) -> Vec3 {
-    let thin = 2600.0
-    let rise = d.y * t / thin
-    let mean = if rise.abs() < 0.001 { 1.0 } else { (1.0 - (0.0 - rise).exp()) / rise }
-    let k = t * mean * (0.0 - f.eye.y.max(0.0) / thin).exp() * f.haze / 26000.0
-    let flat = Vec3 { x: d.x, y: d.y.max(0.0) * 0.5, z: d.z }
-    let glow = sky(flat.unit(), f.sun)
-    Vec3 {
-        x: c.x + (glow.x * 0.88 - c.x) * (1.0 - (0.0 - k * 0.75).exp())
-        y: c.y + (glow.y * 0.92 - c.y) * (1.0 - (0.0 - k * 1.0).exp())
-        z: c.z + (glow.z - c.z) * (1.0 - (0.0 - k * 1.5).exp())
-    }
+    air(f.air, lit, d, hit.t)
 }
 
 /// 1 in sunlight, 0 in the shadow of something.
 pub fn Scene.sunlit(s: Scene, f: Frame, at: Vec3, n: Vec3, size: f32) -> f32 {
-    if n.dot(f.sun) <= 0.0 { return 0.0 }
-    let p = at.plus(n.by(size * 0.05 + 0.02)).plus(f.sun.by(size * 0.02))
-    let r = ray(p.x, p.y, p.z, f.sun.x, f.sun.y, f.sun.z)
+    if n.dot(f.air.sun) <= 0.0 { return 0.0 }
+    let p = at.plus(n.by(size * 0.05 + 0.02)).plus(f.air.sun.by(size * 0.02))
+    let r = ray(p.x, p.y, p.z, f.air.sun.x, f.air.sun.y, f.air.sun.z)
     if s.cast(r, 0.0, 14000.0).tile < 0 { 1.0 } else { 0.0 }
 }
 
@@ -83,10 +28,10 @@ pub fn Scene.land(s: Scene, f: Frame, hit: Hit, at: Vec3, spread: f32) -> Vec3 {
     let soft = if t.layers > 0 { t.bend(hit) } else { t.lean(at) }
     // A block that is only a pixel or two wide has no faces to see.
     let round = if hit.face is .Smooth { 1.0 } else { ease(9.0, 2.5, t.size / (hit.t * spread).max(0.0001)) }
-    let n = flat.towards(soft, round).unit()
+    let n = flat.towards(soft, round.max(0.5)).unit()
     let open = if t.layers > 0 { t.openness(hit) } else { t.hollow(at) }
-    let off = at.plus(soft.by(t.size * 1.3 * round))
-    let sun = s.sunlit(f, off, if round > 0.5 { soft } else { flat }, t.size) * n.dot(f.sun).max(0.0)
+    let off = at.plus(soft.by(t.size * 1.3 * round.max(0.6)))
+    let sun = s.sunlit(f, off, n, t.size) * n.dot(f.air.sun).max(0.0)
     let fill = SKY_LIGHT.by(0.55 + 0.45 * n.y).plus(GROUND_LIGHT.by(0.5 - 0.5 * n.y))
     let light = SUN.by(sun).plus(fill.by(open))
     linear(s.paint(t, hit)).times(light)
@@ -178,10 +123,10 @@ pub fn Scene.water(s: Scene, f: Frame, hit: Hit, at: Vec3, d: Vec3) -> Vec3 {
     let body = Vec3 { x: 0.03, y: 0.16, z: 0.2 }.towards(Vec3 { x: 0.01, y: 0.045, z: 0.13 }, (depth / 90.0).min(1.0))
     let seen = Vec3 { x: bed.x * (0.0 - depth * 0.35).exp(), y: bed.y * (0.0 - depth * 0.12).exp(), z: bed.z * (0.0 - depth * 0.09).exp() }
     let up = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
-    let sun = s.sunlit(f, at, up, t.size) * f.sun.y
+    let sun = s.sunlit(f, at, up, t.size) * f.air.sun.y
     let light = SUN.by(sun).plus(SKY_LIGHT)
     let under = seen.by(0.7).times(light).plus(body.times(light).by(1.0 - (0.0 - depth * 0.2).exp()))
     let mirror = Vec3 { x: d.x, y: d.y.abs().max(0.02), z: d.z }
     let glance = 0.03 + 0.97 * (1.0 - d.y.abs()).pow(5.0)
-    under.towards(sky(mirror, f.sun), glance.min(0.8))
+    under.towards(sky(mirror, f.air.sun), glance.min(0.8))
 }

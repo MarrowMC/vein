@@ -63,6 +63,11 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             let t0 = std.perf.now_ns()
             let land = vein.Land.new(move w)
             let eye = vein.render.Camera { x: o.x, z: o.z, ..o.camera }
+            if o.view_as == "auto" {
+                let spot = vein.render.dramatic(mut land, o.x, o.z)?
+                eye = vein.render.Camera { x: spot.x, z: spot.z, look: spot.look, tilt: spot.tilt, ..eye }
+                std.sys.Stdio.write_out("x=${spot.x} z=${spot.z} look=${spot.look} tilt=${spot.tilt}\n")?
+            }
             let sight = vein.render.prepare(mut land, eye, 9.0 / 16.0)?
             let t1 = std.perf.now_ns()
             std.sys.Stdio.write_out("ground at ${sight.ground}, ${sight.squares} squares, ${land.near.len()} realms\n")?

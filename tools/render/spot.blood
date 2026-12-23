@@ -1,0 +1,66 @@
+namespace vein.render
+
+/// A place worth looking at, and where to look from it.
+@derive(Copy) pub struct Spot { pub x: i64, pub z: i64, pub look: f32, pub tilt: f32 }
+
+const LOOK_STEP: i64 = 64
+/// Squares of 2048 blocks along one side of the search.
+const SQUARES: u64 = 8
+
+/// The low place within 8 km of (`x`, `z`) that faces the tallest wall.
+pub fn dramatic(mut l: vein.Land, x: i64, z: i64) -> Spot needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let wide = 32 * LOOK_STEP
+    let cx = x.div_floor(wide) - SQUARES.to_i64() / 2
+    let cz = z.div_floor(wide) - SQUARES.to_i64() / 2
+    vein.engine.reach(mut l, cx, cz, SQUARES, SQUARES, LOOK_STEP)
+    let made = vein.engine.columns(l, cx, cz, SQUARES, SQUARES, LOOK_STEP)?
+    let side = SQUARES * 32
+    let top = std.Vec.filled<f32>(side * side, 0.0)
+    for k in 0..side {
+        for i in 0..side {
+            let c = made[k / 32 * SQUARES + i / 32]
+            let at = c.at(i % 32, k % 32)
+            top[k * side + i] = c.height[at].max(c.water[at])
+        }
+    }
+    let best = Spot { x, z, look: 0.0, tilt: 0.0 }
+    let most: f32 = -1.0
+    for k in 0..side / 4 {
+        for i in 0..side / 4 {
+            for turn in 0..24 {
+                let look = turn.to_f32() * 15.0
+                let (worth, tilt) = wall(top, side.to_i64(), (i * 4 + 2).to_i64(), (k * 4 + 2).to_i64(), look)
+                if worth > most {
+                    most = worth
+                    best = Spot { x: cx * wide + (i * 4 + 2).to_i64() * LOOK_STEP, z: cz * wide + (k * 4 + 2).to_i64() * LOOK_STEP, look, tilt }
+                }
+            }
+        }
+    }
+    best
+}
+
+/// How much a wall rises in one direction for how near it is, and the tilt that puts it in the picture.
+priv fn wall(top: [f32], side: i64, i: i64, k: i64, look: f32) -> (f32, f32) {
+    let dx = (look * TURN).sin()
+    let dz = 0.0 - (look * TURN).cos()
+    let eye = top[(k * side + i).to_u64()]
+    let worth: f32 = 0.0
+    let tilt: f32 = 0.0
+    for n in 1..80 {
+        let far = n.to_f32()
+        let x = i + (dx * far).to_i64()
+        let z = k + (dz * far).to_i64()
+        if x < 0 || z < 0 || x >= side || z >= side { break }
+        let rise = top[(z * side + x).to_u64()] - eye
+        let gap = far * LOOK_STEP.to_f32()
+        // A slope that starts at the feet hides what is behind it.
+        if n < 8 && rise > gap * 0.12 { return (0.0, 0.0) }
+        let v = rise / (gap + 900.0).sqrt()
+        if v > worth {
+            worth = v
+            tilt = rise.atan2(gap) / TURN * 0.45
+        }
+    }
+    (worth, tilt)
+}
