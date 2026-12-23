@@ -17,11 +17,12 @@ pub fn map(l: vein.Land, view_as: View, cx: i64, cz: i64, nx: u64, nz: u64, step
 }
 
 priv fn paint(l: vein.Land, c: vein.Column, view_as: View, range: vein.Span, mut px: [u8], left: u64, wide: u64) {
+    let land = if view_as is .Relief { ground(l.world, c) } else { [] }
     for z in 0..32 {
         for x in 0..32 {
             let at = c.at(x, z)
             let color = match view_as {
-                .Relief => relief(l.world, c, at)
+                .Relief => relief(c, at, land[z * 32 + x])
                 .Biome => l.world.catalog.biomes[c.biome[at].to_u64()].color
                 .Field { name } => ramp((value(c, name, at) - range.lo) / (range.hi - range.lo).max(0.0001))
             }
@@ -31,7 +32,7 @@ priv fn paint(l: vein.Land, c: vein.Column, view_as: View, range: vein.Span, mut
 }
 
 /// Ground colours lit from the north-west, with water that darkens as it deepens.
-priv fn relief(w: vein.World, c: vein.Column, at: u64) -> u32 {
+priv fn relief(c: vein.Column, at: u64, land: u32) -> u32 {
     let run = 2.0 * c.step.to_f32()
     let dx = (c.height[at + 1] - c.height[at - 1]) / run
     let dz = (c.height[at + vein.COLUMN_SIDE] - c.height[at - vein.COLUMN_SIDE]) / run
@@ -40,9 +41,7 @@ priv fn relief(w: vein.World, c: vein.Column, at: u64) -> u32 {
         let deep = ((c.water[at] - c.height[at]) / 400.0).min(1.0)
         return shade(blend(0x3f86c8, 0x0c2147, deep.sqrt()), 0.85 + light * 0.15)
     }
-    let ground = w.catalog.biomes[c.biome[at].to_u64()].color
-    let stone = w.catalog.materials[c.bedrock[at].to_u64()].color
-    shade(blend(ground, stone, ((c.slope[at] - 0.7) * 1.6).max(0.0).min(1.0)), light)
+    shade(land, light)
 }
 
 /// A named grid of a column; unknown names read as 0.

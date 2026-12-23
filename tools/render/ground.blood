@@ -1,0 +1,62 @@
+namespace vein.render
+
+const STRAW: u32 = 0xa0924e
+const MEADOW: u32 = 0x66803f
+const LUSH: u32 = 0x426338
+const HEATH: u32 = 0x6d7248
+const SHORE: u32 = 0xcdbd93
+const SNOW: u32 = 0xf1f5fa
+
+/// Colours of the 32 x 32 points of a square, without light. Grass that follows heat and rain, sand at the shore, bare rock where it is steep and snow where it is cold.
+pub fn ground(w: vein.World, c: vein.Column) -> Vec<u32> {
+    let patch = std.Vec.filled<f32>(vein.COLUMN_AREA, 0.0)
+    let mottle = vein.Noise { stream: w.stream("render.mottle"), period: (c.step.to_f32() * 24.0).max(140.0), octaves: 3 }
+    mottle.fill2(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    let color = std.Vec.filled<u32>(1024, 0)
+    for z in 0..32 { for x in 0..32 { color[z * 32 + x] = cover(w, c, patch, c.at(x, z)) } }
+    color
+}
+
+priv fn cover(w: vein.World, c: vein.Column, patch: [f32], at: u64) -> u32 {
+    let rough = patch[at]
+    let b = w.catalog.biomes[c.biome[at].to_u64()]
+    let top = w.material(b.surface)
+    let made = w.catalog.materials[top.to_u64()]
+    let soil = if made.kind is .Soil {
+        blend(grass(c.temperature[at], c.rain[at] * (1.0 + rough * 0.35)), b.color, 0.35)
+    } else {
+        blend(made.color, b.color, 0.3)
+    }
+    let over = c.height[at] - c.water[at].max(0.0)
+    let sandy = blend(soil, SHORE, (1.0 - over / 5.0).max(0.0).min(0.85))
+    let steep = ease(0.75, 1.35, c.slope[at] + rough * 0.35)
+    let bare = blend(sandy, stone(w.catalog.materials[c.bedrock[at].to_u64()].color, c.height[at] + rough * 14.0), steep)
+    let cold = ease(0.5, -5.0, c.temperature[at] + rough * 4.0) * (1.0 - ease(1.1, 2.0, c.slope[at] + rough * 0.4))
+    shade(blend(bare, SNOW, cold), 1.0 + rough * 0.13)
+}
+
+priv fn grass(temperature: f32, rain: f32) -> u32 {
+    let green = blend(blend(STRAW, MEADOW, ease(180.0, 900.0, rain)), LUSH, ease(900.0, 2100.0, rain))
+    blend(green, HEATH, ease(7.0, -3.0, temperature) * 0.8)
+}
+
+/// Rock in beds of slightly different tone, so that height shows on a bare wall.
+pub fn stone(base: u32, y: f32) -> u32 {
+    let thick = tone((y / 23.0).floor().to_i64(), 11)
+    let thin = tone((y / 5.0).floor().to_i64(), 29)
+    let warm = blend(base, 0x9a8468, 0.18 + thick * 0.3)
+    shade(warm, 0.84 + thick * 0.2 + thin * 0.1)
+}
+
+/// A number from 0 to 1 that belongs to a pair of whole numbers.
+@overflow(wrap) pub fn tone(a: i64, b: i64) -> f32 {
+    let h = a * 73856093 + b * 19349663
+    h = (h ^ (h >> 13)) * 1274126177
+    ((h ^ (h >> 16)) & 1023).to_f32() / 1023.0
+}
+
+/// 0 at `from`, 1 at `to`, smooth between. `from` may be the larger one.
+pub fn ease(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}

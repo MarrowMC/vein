@@ -1,0 +1,132 @@
+namespace vein.render
+
+/// The light that comes back along one line of sight. `u`, `v` place it in the frame, `spread` is the width of a pixel.
+pub fn Scene.colour(s: Scene, f: Frame, u: f32, v: f32, spread: f32) -> Vec3 {
+    let d = f.ahead.plus(f.right.by(u)).plus(f.up.by(v)).unit()
+    let r = ray(f.eye.x, f.eye.y, f.eye.z, d.x, d.y, d.z)
+    let hit = s.cast(r, 0.0, f.far)
+    if hit.tile < 0 {
+        if d.y >= 0.0 { return sky(d, f.air.sun) }
+        return air(f.air, sky(d, f.air.sun), d, f.far)
+    }
+    let at = f.eye.plus(d.by(hit.t))
+    let lit = if hit.wet { s.water(f, hit, at, d) } else { s.land(f, hit, at, spread) }
+    air(f.air, lit, d, hit.t)
+}
+
+/// 1 in sunlight, 0 in the shadow of something.
+pub fn Scene.sunlit(s: Scene, f: Frame, at: Vec3, n: Vec3, size: f32) -> f32 {
+    if n.dot(f.air.sun) <= 0.0 { return 0.0 }
+    let p = at.plus(n.by(size * 0.05 + 0.02)).plus(f.air.sun.by(size * 0.02))
+    let r = ray(p.x, p.y, p.z, f.air.sun.x, f.air.sun.y, f.air.sun.z)
+    if s.cast(r, 0.0, 14000.0).tile < 0 { 1.0 } else { 0.0 }
+}
+
+pub fn Scene.land(s: Scene, f: Frame, hit: Hit, at: Vec3, spread: f32) -> Vec3 {
+    let t = s.tiles[hit.tile.to_u64()]
+    let flat = face_normal(hit.face, at.towards(f.eye, 0.5), at)
+    let soft = if t.layers > 0 { t.bend(hit) } else { t.lean(at) }
+    // A block that is only a pixel or two wide has no faces to see.
+    let round = if hit.face is .Smooth { 1.0 } else { ease(9.0, 2.5, t.size / (hit.t * spread).max(0.0001)) }
+    let n = flat.towards(soft, round.max(0.5)).unit()
+    let open = if t.layers > 0 { t.openness(hit) } else { t.hollow(at) }
+    let off = at.plus(soft.by(t.size * 1.3 * round.max(0.6)))
+    let sun = s.sunlit(f, off, n, t.size) * n.dot(f.air.sun).max(0.0)
+    let fill = SKY_LIGHT.by(0.55 + 0.45 * n.y).plus(GROUND_LIGHT.by(0.5 - 0.5 * n.y))
+    let light = SUN.by(sun).plus(fill.by(open))
+    linear(s.paint(t, hit)).times(light)
+}
+
+priv fn face_normal(face: Face, towards: Vec3, at: Vec3) -> Vec3 {
+    match face {
+        .SideX => Vec3 { x: if towards.x > at.x { 1.0 } else { -1.0 }, y: 0.0, z: 0.0 }
+        .SideZ => Vec3 { x: 0.0, y: 0.0, z: if towards.z > at.z { 1.0 } else { -1.0 } }
+        .Under => Vec3 { x: 0.0, y: -1.0, z: 0.0 }
+        _ => Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    }
+}
+
+/// Which way smooth ground faces.
+pub fn Tile.lean(t: Tile, at: Vec3) -> Vec3 {
+    let u = ((at.x - t.x) / t.size).max(0.0).min(31.99)
+    let v = ((at.z - t.z) / t.size).max(0.0).min(31.99)
+    let p = (v.to_u64() + 4) * 40 + u.to_u64() + 4
+    let fu = u - u.floor()
+    let fv = v - v.floor()
+    let e = mix4(t.height, p + 1, fu, fv) - mix4(t.height, p - 1, fu, fv)
+    let s = mix4(t.height, p + 40, fu, fv) - mix4(t.height, p - 40, fu, fv)
+    Vec3 { x: 0.0 - e, y: 2.0 * t.size, z: 0.0 - s }.unit()
+}
+
+/// How much sky smooth ground sees: less in a hollow, more on a crest.
+pub fn Tile.hollow(t: Tile, at: Vec3) -> f32 {
+    let i = ((at.x - t.x) / t.size).max(0.0).min(31.0).to_u64()
+    let k = ((at.z - t.z) / t.size).max(0.0).min(31.0).to_u64()
+    let p = (k + 4) * 40 + i + 4
+    let g = t.height
+    let around = (g[p - 3] + g[p + 3] + g[p - 120] + g[p + 120]) * 0.25
+    (0.85 + (g[p] - around) / (t.size * 4.0)).max(0.45).min(1.1)
+}
+
+/// Which way the blocks round a hit face, taken together.
+pub fn Tile.bend(t: Tile, hit: Hit) -> Vec3 {
+    let i = (hit.cell % 32).to_i64()
+    let k = (hit.cell / 32).to_i64()
+    let n = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    for dy in -2..=2i64 {
+        for dk in -2..=2i64 {
+            for di in -2..=2i64 {
+                if !t.solid(i + di, hit.layer + dy, k + dk) {
+                    n.x += di.to_f32()
+                    n.y += dy.to_f32()
+                    n.z += dk.to_f32()
+                }
+            }
+        }
+    }
+    if n.dot(n) < 0.5 { return Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+    n.unit()
+}
+
+/// How much sky a face of a block sees past its neighbours.
+pub fn Tile.openness(t: Tile, hit: Hit) -> f32 {
+    let i = (hit.cell % 32).to_i64()
+    let k = (hit.cell / 32).to_i64()
+    let shut: f32 = 0.0
+    for dy in 1..=3i64 {
+        for dk in -1..=1i64 {
+            for di in -1..=1i64 { if t.solid(i + di * dy, hit.layer + dy, k + dk * dy) { shut += 1.0 } }
+        }
+    }
+    1.05 - shut * 0.026
+}
+
+/// Colour of the ground at a hit, before light. The skin of the land takes the colour the ground has from afar.
+pub fn Scene.paint(s: Scene, t: Tile, hit: Hit) -> u32 {
+    let grain = 0.95 + 0.1 * tone(t.cx * 32 + (hit.cell % 32).to_i64() + hit.layer * 977, t.cz * 32 + (hit.cell / 32).to_i64())
+    if t.layers == 0 { return shade(t.color[hit.cell], grain) }
+    let p = (hit.cell / 32 + 4) * 40 + hit.cell % 32 + 4
+    let above = t.low + (hit.layer + 1).to_f32() * t.size
+    let id = if hit.layer < 0 { vein.ROCK } else { t.blocks[hit.layer.to_u64() * 1024 + hit.cell] }
+    let kind = s.kinds[id.to_u64()]
+    if kind is .Soil | .Loose | .Rock && above >= t.height[p] - t.size * 1.5 { return shade(t.color[hit.cell], grain) }
+    if kind is .Rock { return shade(stone(s.colors[(if id == vein.ROCK { t.bedrock[p] } else { id }).to_u64()], above), grain) }
+    shade(s.colors[id.to_u64()], grain)
+}
+
+/// Water seen from above: clear and green where shallow, dark where deep, with the sky on it at a low angle.
+pub fn Scene.water(s: Scene, f: Frame, hit: Hit, at: Vec3, d: Vec3) -> Vec3 {
+    let t = s.tiles[hit.tile.to_u64()]
+    let p = (hit.cell / 32 + 4) * 40 + hit.cell % 32 + 4
+    let depth = (at.y - t.height[p]).max(0.0)
+    let bed = linear(t.color[hit.cell])
+    let body = Vec3 { x: 0.03, y: 0.16, z: 0.2 }.towards(Vec3 { x: 0.01, y: 0.045, z: 0.13 }, (depth / 90.0).min(1.0))
+    let seen = Vec3 { x: bed.x * (0.0 - depth * 0.35).exp(), y: bed.y * (0.0 - depth * 0.12).exp(), z: bed.z * (0.0 - depth * 0.09).exp() }
+    let up = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    let sun = s.sunlit(f, at, up, t.size) * f.air.sun.y
+    let light = SUN.by(sun).plus(SKY_LIGHT)
+    let under = seen.by(0.7).times(light).plus(body.times(light).by(1.0 - (0.0 - depth * 0.2).exp()))
+    let mirror = Vec3 { x: d.x, y: d.y.abs().max(0.02), z: d.z }
+    let glance = 0.03 + 0.97 * (1.0 - d.y.abs()).pow(5.0)
+    under.towards(sky(mirror, f.air.sun), glance.min(0.8))
+}

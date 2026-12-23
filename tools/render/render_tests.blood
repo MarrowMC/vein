@@ -1,0 +1,37 @@
+namespace vein.render
+
+const ROUND: Wedge = Wedge { look: 0.0, half: 4.0 }
+
+test "squares round an eye cover every place once" {
+    let (tree, leaves) = plan(-70000, 41000, 2.0, 9000.0, 100.0, ROUND)
+    for k in -20..=20i64 {
+        for i in -20..=20i64 {
+            let x = -70000 + i * 397
+            let z = 41000 + k * 397
+            let holding: u64 = 0
+            for f in leaves {
+                if x.div_floor(32 * f.step) == f.cx && z.div_floor(32 * f.step) == f.cz { holding += 1 }
+            }
+            let gap = (i * i + k * k).to_f32().sqrt() * 397.0
+            if gap < 9000.0 { assert holding == 1 }
+        }
+    }
+    assert tree.tile.len() * 4 == tree.kids.len()
+}
+
+test "squares grow with distance and are finest at the feet" {
+    let (_, leaves) = plan(0, 0, 0.0, 60000.0, 200.0, ROUND)
+    for f in leaves {
+        let wide = 32 * f.step
+        let x = std.num.max(std.num.max(f.cx * wide, 0 - (f.cx + 1) * wide), 0).to_f32()
+        let z = std.num.max(std.num.max(f.cz * wide, 0 - (f.cz + 1) * wide), 0).to_f32()
+        assert f.step == 1 || (x * x + z * z).sqrt() >= f.step.to_f32() * 100.0
+    }
+}
+
+test "a wedge to the east holds the east and not the west" {
+    let east = Wedge { look: std.f32.PI * 0.5, half: 0.6 }
+    assert east.holds(1000.0, 0.0, 10.0, 990.0)
+    assert !east.holds(-1000.0, 0.0, 10.0, 990.0)
+    assert !east.holds(0.0, -1000.0, 10.0, 990.0)
+}
