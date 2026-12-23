@@ -1,0 +1,61 @@
+namespace vein
+
+/// A biome ready to be chosen. Those from one source, which is the part of the name before the colon, stand together.
+@derive(Copy) pub struct Contender {
+    pub biome: u16
+    pub key: u32
+    pub weight: f32
+    pub source: u32
+    /// How much of the land its source gets, against the others that have something for the place.
+    pub share: f32
+    pub temperature: Span
+    pub rain: Span
+    pub height: Span
+}
+
+/// Gives every source of biomes a setting for its share of the land. The engine calls it once all stages declared.
+pub fn Catalog.share_land(mut c: Catalog) {
+    for s in sources(c) {
+        c.knob("biomes.share.$s", 1.0, 0.0, 100.0, "How much of the land the biomes of $s get where other mods have some too. 2 is twice as much, 0 none.")
+    }
+}
+
+priv fn line_up(c: Catalog, settings: Map<str, f32>) -> Vec<Contender> {
+    let out: Vec<Contender> = []
+    for s in sources(c) {
+        let share = settings.get("biomes.share.$s") ?? 1.0
+        for i in 0..c.biomes.len() {
+            let b = c.biomes[i]
+            if source_of(b.name) == s {
+                out.push(Contender {
+                    biome: i.to_u16()
+                    key: short_key(b.name)
+                    weight: b.weight
+                    source: short_key(s)
+                    share
+                    temperature: b.temperature
+                    rain: b.rain
+                    height: b.height
+                })
+            }
+        }
+    }
+    out
+}
+
+priv fn short_key(name: str) -> u32 { (Stream.named(0, name).key & 0xffffffff).to_u32() }
+
+priv fn sources(c: Catalog) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in c.biomes {
+        let s = source_of(b.name)
+        if !out.contains(s) { out.push(move s) }
+    }
+    out
+}
+
+/// `regions:maple_forest` comes from `regions`. A name without a colon is Vein's own.
+priv fn source_of(name: str) -> str {
+    let end = name.find(":") catch { NotFound => return "vein" }
+    name[0..end].clone()
+}

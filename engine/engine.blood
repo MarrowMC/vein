@@ -4,6 +4,7 @@ namespace vein.engine
 pub fn open(id: str, seed: u64, settings: Map<str, f32>) -> vein.World needs { vein.Pipeline } fails { BadSetting } {
     let c = vein.Catalog.new(seed)
     declare_all(mut c)
+    c.share_land()
     check_settings(c, settings)?
     vein.World.new(id, seed, move c, settings)
 }
