@@ -49,3 +49,6 @@ pub fn World.stream(w: World, name: str) -> Stream { Stream.named(w.seed, name) 
 
 /// The width of a realm in blocks.
 pub fn World.realm(w: World) -> i64 { w.cell * w.cells.to_i64() }
+
+/// Which realm a coordinate falls in, on either axis. Position 0 is the middle of realm 0.
+pub fn World.realm_of(w: World, v: i64) -> i64 { (v + w.realm() / 2).div_floor(w.realm()) }

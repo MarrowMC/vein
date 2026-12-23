@@ -29,10 +29,10 @@ test "neighbouring realms sample alike where they meet" {
     let n = Noise { stream: w.stream("test"), period: 200.0 }
     n.fill2(mut left.height, left.side, left.x0, left.z0, left.cell)
     n.fill2(mut right.height, right.side, right.x0, right.z0, right.cell)
-    let x = w.realm()
-    assert (left.sample(left.height, x, 500) - right.sample(right.height, x, 500)).abs() < 0.001
-    assert left.rim(x, 500, 100.0) == 0.0
-    assert left.rim(500, 500, 100.0) == 1.0
+    let x = w.realm() / 2
+    assert (left.sample(left.height, x, 0) - right.sample(right.height, x, 0)).abs() < 0.001
+    assert left.rim(x, 0, 100.0) == 0.0
+    assert left.rim(0, 0, 100.0) == 1.0
 }
 
 test "land answers for realms it holds and refuses others" {
@@ -44,6 +44,6 @@ test "land answers for realms it holds and refuses others" {
     let near = l.nearest_river(50, 30)?
     assert near.is_some()
     if near is .Some(n) { assert n.distance == 30.0 && n.level == 5.0 }
-    let gone = try { l.climate_at(-1, 0)?; false } catch { Unloaded { rx, .. } => rx == -1 }
+    let gone = try { l.climate_at(l.world.realm(), 0)?; false } catch { Unloaded { rx, .. } => rx == 1 }
     assert gone
 }

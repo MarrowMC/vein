@@ -21,8 +21,8 @@ pub const RIVER_REACH: f32 = 2048.0
 pub const HISTORY_REACH: f32 = 4096.0
 
 pub fn Land.atlas_at(l: Land, x: i64, z: i64) -> view Atlas fails { Unloaded } {
-    let rx = x.div_floor(l.world.realm())
-    let rz = z.div_floor(l.world.realm())
+    let rx = l.world.realm_of(x)
+    let rz = l.world.realm_of(z)
     for i in 0..l.atlases.len() {
         if l.atlases[i].rx == rx && l.atlases[i].rz == rz { return l.atlases[i] }
     }

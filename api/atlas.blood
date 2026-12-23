@@ -83,8 +83,8 @@ pub fn Atlas.new(w: World, rx: i64, rz: i64) -> Atlas {
     Atlas {
         rx
         rz
-        x0: rx * w.realm() - pad
-        z0: rz * w.realm() - pad
+        x0: rx * w.realm() - w.realm() / 2 - pad
+        z0: rz * w.realm() - w.realm() / 2 - pad
         cell: w.cell
         side
         land: blank(n, 1.0)

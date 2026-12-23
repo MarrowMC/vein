@@ -16,9 +16,8 @@ pub fn atlas(w: vein.World, rx: i64, rz: i64) -> vein.Atlas needs { vein.Pipelin
 
 /// Works out every realm that touches the box, unless the land already has it.
 pub fn reach(mut l: vein.Land, x0: i64, z0: i64, x1: i64, z1: i64) needs { vein.Pipeline } {
-    let wide = l.world.realm()
-    for rz in z0.div_floor(wide)..=z1.div_floor(wide) {
-        for rx in x0.div_floor(wide)..=x1.div_floor(wide) {
+    for rz in l.world.realm_of(z0)..=l.world.realm_of(z1) {
+        for rx in l.world.realm_of(x0)..=l.world.realm_of(x1) {
             if !holds(l, rx, rz) {
                 let a = atlas(l.world, rx, rz)
                 l.atlases.push(move a)
