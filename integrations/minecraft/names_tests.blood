@@ -15,6 +15,24 @@ test "a mod names its own block" {
     assert(made_of("mymod:marble", .Rock) == "mymod:marble")
 }
 
+test "every ore of Vein's has a block in stone and one in deepslate" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let c = vein.engine.open("test", 1, Map.new())?.catalog.clone()
+        let ores: u64 = 0
+        for m in c.materials {
+            if m.kind != .Ore { continue }
+            ores += 1
+            assert(block_of(m).starts_with("minecraft:${m.name}"))
+            assert(deep_block_of(m).starts_with("minecraft:deepslate_${m.name}"))
+        }
+        assert ores == 8
+    }
+}
+
+test "a mod's block stays itself in the deep" {
+    assert(deep_block_of(vein.Material { name: "mymod:tin_ore", kind: .Ore, color: 0 }) == "mymod:tin_ore")
+}
+
 priv fn home_of(cold: f32, warm: f32, dry: f32, wet: f32, low: f32) -> str {
     biome_of(vein.Biome {
         name: "x"

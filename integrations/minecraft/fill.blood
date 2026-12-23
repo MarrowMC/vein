@@ -1,19 +1,19 @@
 namespace vein.minecraft
 
-/// A world's materials and biomes as the numbers the game gave them. Rock below y 0 is deepslate.
+/// A world's materials and biomes as the numbers the game gave them. Below y 0 rock and ores are deepslate.
 pub struct Palette { priv high: Vec<u16>, priv deep: Vec<u16>, priv bedrock: u16, priv biomes: Vec<u16> }
 
 /// Names every block and biome of a world once. Block 0 is air and has no name.
 pub fn Palette.new(c: vein.Catalog, block: |str| -> u16, biome: |str| -> u16) -> Palette {
     let bedrock = block("minecraft:bedrock")
-    let deep_rock = block(DEEP_ROCK)
     let high: Vec<u16> = []
     let deep: Vec<u16> = []
     for m in c.materials {
         let name = block_of(m)
         let n = if name == "minecraft:air" { 0 } else { block(name) }
         high.push(n)
-        deep.push(if name == "minecraft:stone" { deep_rock } else { n })
+        let low = deep_block_of(m)
+        deep.push(if low == name { n } else { block(low) })
     }
     Palette { high, deep, bedrock, biomes: [biome(biome_of(b)) for b in c.biomes] }
 }
