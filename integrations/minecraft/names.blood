@@ -1,0 +1,61 @@
+namespace vein.minecraft
+
+/// Rock far below the sea. Rock above it is what `block_of` says.
+pub const DEEP_ROCK: str = "minecraft:deepslate[axis=y]"
+
+/// The block state a material becomes. A material whose own name holds a colon, such as `mymod:marble`, is that block.
+pub fn block_of(m: vein.Material) -> str {
+    if m.name.contains(":") { return m.name.clone() }
+    match m.name {
+        "grass" => "minecraft:grass_block[snowy=false]"
+        "dirt" => "minecraft:dirt"
+        "sand" => "minecraft:sand"
+        "snow" => "minecraft:snow_block"
+        "gravel" => "minecraft:gravel"
+        "coarse_dirt" => "minecraft:coarse_dirt"
+        "podzol" => "minecraft:podzol[snowy=false]"
+        "moss" => "minecraft:moss_block"
+        "mud" => "minecraft:mud"
+        "clay" => "minecraft:clay"
+        "sandstone" => "minecraft:sandstone"
+        "packed_ice" => "minecraft:packed_ice"
+        _ => match m.kind {
+            .Air => "minecraft:air"
+            .Fluid => "minecraft:water[level=0]"
+            .Loose => "minecraft:gravel"
+            .Soil => "minecraft:dirt"
+            .Plant => "minecraft:oak_leaves[distance=7,persistent=true,waterlogged=false]"
+            _ => "minecraft:stone"
+        }
+    }
+}
+
+priv struct Climate { name: str, temperature: f32, rain: f32 }
+
+/// The game's biome for one of Vein's: the one whose heat and rain lie nearest to its range.
+pub fn biome_of(b: vein.Biome) -> str {
+    if b.name.contains(":") { return b.name.clone() }
+    if b.height.hi < 4.0 { return "minecraft:ocean" }
+    let known = [
+        Climate { name: "minecraft:plains", temperature: 13.0, rain: 700.0 }
+        Climate { name: "minecraft:forest", temperature: 13.0, rain: 1300.0 }
+        Climate { name: "minecraft:desert", temperature: 28.0, rain: 100.0 }
+        Climate { name: "minecraft:savanna", temperature: 27.0, rain: 800.0 }
+        Climate { name: "minecraft:jungle", temperature: 27.0, rain: 2800.0 }
+        Climate { name: "minecraft:taiga", temperature: 5.0, rain: 800.0 }
+        Climate { name: "minecraft:snowy_taiga", temperature: -3.0, rain: 600.0 }
+        Climate { name: "minecraft:snowy_plains", temperature: -15.0, rain: 200.0 }
+    ]
+    let best: u64 = 0
+    let least = std.f32.INFINITY
+    for i in 0..known.len() {
+        let far = outside(b.temperature, known[i].temperature) / 10.0 + outside(b.rain, known[i].rain) / 1000.0
+        if far < least {
+            least = far
+            best = i
+        }
+    }
+    known[best].name.clone()
+}
+
+priv fn outside(s: vein.Span, x: f32) -> f32 { (s.lo - x).max(x - s.hi).max(0.0) }

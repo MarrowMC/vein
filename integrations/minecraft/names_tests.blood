@@ -1,0 +1,40 @@
+namespace vein.minecraft
+
+priv fn made_of(name: str, kind: vein.MaterialKind) -> str {
+    block_of(vein.Material { name: name.clone(), kind, color: 0 })
+}
+
+test "a material nobody named becomes a block of its kind" {
+    assert(made_of("water", .Fluid) == "minecraft:water[level=0]")
+    assert(made_of("rock", .Rock) == "minecraft:stone")
+    assert(made_of("loess", .Soil) == "minecraft:dirt")
+    assert(made_of("air", .Air) == "minecraft:air")
+}
+
+test "a mod names its own block" {
+    assert(made_of("mymod:marble", .Rock) == "mymod:marble")
+}
+
+priv fn home_of(cold: f32, warm: f32, dry: f32, wet: f32, low: f32) -> str {
+    biome_of(vein.Biome {
+        name: "x"
+        color: 0
+        temperature: vein.Span { lo: cold, hi: warm }
+        rain: vein.Span { lo: dry, hi: wet }
+        height: vein.Span { lo: low, hi: low + 1000.0 }
+        surface: "grass"
+        filler: "dirt"
+    })
+}
+
+test "a biome becomes the vanilla one of its climate" {
+    assert(home_of(-5.0, 40.0, 0.0, 9000.0, -1000.0) == "minecraft:ocean")
+    assert(home_of(3.0, 24.0, 300.0, 1100.0, 2.0) == "minecraft:plains")
+    assert(home_of(3.0, 24.0, 1100.0, 9000.0, 2.0) == "minecraft:forest")
+    assert(home_of(15.0, 60.0, 0.0, 300.0, 2.0) == "minecraft:desert")
+    assert(home_of(24.0, 60.0, 1100.0, 9000.0, 2.0) == "minecraft:jungle")
+    assert(home_of(24.0, 60.0, 300.0, 1100.0, 2.0) == "minecraft:savanna")
+    assert(home_of(-6.0, 3.0, 0.0, 9000.0, 2.0) == "minecraft:snowy_taiga")
+    assert(home_of(-100.0, -6.0, 0.0, 9000.0, 2.0) == "minecraft:snowy_plains")
+    assert(home_of(60.0, 70.0, 0.0, 10.0, 2.0) == "minecraft:desert")
+}

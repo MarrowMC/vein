@@ -1,1 +1,1 @@
-Package { name: "vein.minecraft", deps: [Dep { name: "vein" }, Dep { name: "vein.engine" }] }
+Package { name: "vein.minecraft", deps: [Dep { name: "vein" }] }
