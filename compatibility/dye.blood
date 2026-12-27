@@ -1,0 +1,44 @@
+namespace vein.compatibility
+
+/// The sum of the tones of the biomes something grows in.
+priv struct Dye { parts: [f32; 3], count: f32 = 0.0 }
+
+/// Colours the grey leaves and grasses of mods the way the game does: times the tone of their biome, here the mean of all theirs.
+priv fn dye(mut c: vein.Catalog, p: Pack) {
+    let sums = [Dye { parts: [0.0f32; 3] } for _ in c.materials]
+    for plant in c.plants {
+        let used = [false for _ in c.materials]
+        for l in plant.looks { for a in c.shapes[l.shape.to_u64()].parts { used[a.material.to_u64()] = true } }
+        for b in plant.biomes {
+            let (leaf, grass) = tones(p, b)
+            for m in 0..used.len() {
+                if !used[m] || !c.materials[m].tint { continue }
+                let tone = if c.materials[m].kind is .Leaf { leaf } else { grass }
+                for k in 0..3 { sums[m].parts[k] += channel(tone, k) }
+                sums[m].count += 1.0
+            }
+        }
+    }
+    for m in 0..sums.len() {
+        if sums[m].count == 0.0 { continue }
+        let out: u32 = 0
+        for k in 0..3 { out = out << 8 | (channel(c.materials[m].color, k) * sums[m].parts[k] / sums[m].count / 255.0).to_u32() }
+        c.materials[m].color = out
+    }
+}
+
+/// Red, green or blue.
+priv fn channel(color: u32, k: u64) -> f32 { (color >> (16 - k * 8).to_u32() & 255).to_f32() }
+
+/// What a biome says about the colour of its leaves and of its grass.
+priv fn tones(p: Pack, biome: str) -> (u32, u32) {
+    let usual = (0x77ab2fu32, 0x91bd59u32)
+    let .Some(file) = file_of(p, "worldgen/biome", biome) else { return usual }
+    let told = (std.json.Cursor.new(file).opt_field("effects") catch { std.json.Bad { .. } => return usual })
+    let .Some(e) = told else { return usual }
+    (tone(e, "foliage_color", usual.0), tone(e, "grass_color", usual.1))
+}
+
+priv fn tone(effects: std.json.Cursor, key: str, usual: u32) -> u32 {
+    hex(color_text(effects, key, "") catch { std.json.Bad { .. } => return usual }, usual)
+}

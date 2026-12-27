@@ -1,0 +1,88 @@
+namespace vein.render
+
+/// An eye in the world. `look` is a compass bearing in degrees: 0 north (towards -z), 90 east. `tilt` is above 0 upwards.
+/// `up` counts blocks from the ground, or from the water. `fov` is the width of the picture in degrees.
+pub struct Camera {
+    pub x: i64
+    pub z: i64
+    pub up: f32 = 2.0
+    pub look: f32 = 0.0
+    pub tilt: f32 = 0.0
+    pub fov: f32 = 70.0
+    pub far: f32 = 30000.0
+    /// Where the sun stands, and how high. Empty puts it behind the shoulder, which shows shapes best.
+    pub sun: Option<f32> = .None
+    pub sun_height: f32 = 32.0
+    /// 1 is a clear day, 0 no air at all.
+    pub haze: f32 = 1.0
+    /// At distance `d` points of the land are `d / detail` blocks apart.
+    pub detail: f32 = 800.0
+    /// Rays across one pixel.
+    pub smooth: u64 = 2
+}
+
+priv const TURN: f32 = 0.017453293
+
+/// What the picture is worked out with: the eye, the three directions of its frame and the sun.
+@derive(Copy) pub struct Frame { eye: Vec3, right: Vec3, up: Vec3, ahead: Vec3, air: Air, far: f32, wide: f32 }
+
+/// The land an eye can see, ready to draw as often as needed.
+pub struct Sight { priv scene: Scene, priv frame: Frame, pub squares: u64, pub ground: f32 }
+
+/// Works out the land round an eye. `ratio` is the height of the picture over its width.
+pub fn prepare(mut l: vein.Land, c: Camera, ratio: f32) -> Sight needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let look = c.look * TURN
+    let tilt = c.tilt.max(-89.0).min(89.0) * TURN
+    let wide = (c.fov.max(5.0).min(150.0) * TURN * 0.5).tan()
+    let ahead = Vec3 { x: look.sin() * tilt.cos(), y: tilt.sin(), z: 0.0 - look.cos() * tilt.cos() }
+    let right = Vec3 { x: look.cos(), y: 0.0, z: look.sin() }
+    let up = right.cross(ahead)
+    let sun_at = (c.sun ?? c.look + 128.0) * TURN
+    let sun_up = c.sun_height * TURN
+    let sun = Vec3 { x: sun_at.sin() * sun_up.cos(), y: sun_up.sin(), z: 0.0 - sun_at.cos() * sun_up.cos() }
+    let s = build(mut l, c.x, c.z, c.up, c.far, c.detail, wedge_of(look, tilt, wide, ratio))?
+    let eye = s.stand((c.x - s.tree.x0).to_f32() + 0.5, (c.z - s.tree.z0).to_f32() + 0.5, c.up)
+    let squares = s.tiles.len()
+    Sight { scene: move s, frame: Frame { eye, right, up, ahead, air: Air { sun, up: eye.y, haze: c.haze }, far: c.far, wide }, squares, ground: eye.y - c.up }
+}
+
+/// A picture `w` x `h` pixels, with `smooth` x `smooth` rays for each.
+pub fn draw(sight: Sight, w: u64, h: u64, smooth: u64) -> image.Image needs { std.tasks.Tasks } {
+    let f = sight.frame
+    let wide = f.wide
+    let n = std.num.max(smooth, 1)
+    let px = std.Vec.filled<u8>(w * h * 4, 255)
+    std.tasks.par_for_chunks_mut(mut px, w * 4) { row, mut line =>
+        for i in 0..w {
+            let sum = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+            for q in 0..n * n {
+                let u = (i.to_f32() + ((q % n).to_f32() + 0.5) / n.to_f32()) / w.to_f32() * 2.0 - 1.0
+                let v = (h.to_f32() - 2.0 * (row.to_f32() + ((q / n).to_f32() + 0.5) / n.to_f32())) / w.to_f32()
+                sum = sum.plus(tone_map(sight.scene.colour(f, u * wide, v * wide, 2.0 * wide / w.to_f32())))
+            }
+            let k = 255.0 / (n * n).to_f32()
+            line[i * 4] = (sum.x * k).to_u8()
+            line[i * 4 + 1] = (sum.y * k).to_u8()
+            line[i * 4 + 2] = (sum.z * k).to_u8()
+        }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move px }
+}
+
+/// The compass directions any part of the picture can show.
+priv fn wedge_of(look: f32, tilt: f32, wide: f32, ratio: f32) -> Wedge {
+    let half: f32 = 0.0
+    for v in [-1.0f32, 0.0, 1.0] {
+        let ahead = tilt.cos() - v * ratio * wide * tilt.sin()
+        if ahead <= 0.05 { return Wedge { look, half: std.f32.PI } }
+        half = half.max(wide.atan2(ahead))
+    }
+    Wedge { look, half: half + 0.03 }
+}
+
+/// A place to stand: `up` blocks over whatever is highest there.
+pub fn Scene.stand(s: Scene, x: f32, z: f32, up: f32) -> Vec3 {
+    let down = s.cast(ray(x, s.top + 10.0, z, 0.0, -1.0, 0.0), 0.0, 1000000.0)
+    let floor = if down.tile >= 0 { s.top + 10.0 - down.t } else { 0.0 }
+    Vec3 { x, y: floor + up, z }
+}

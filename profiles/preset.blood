@@ -1,0 +1,27 @@
+namespace vein.profiles
+
+/// Reads the text of a profile.
+pub fn preset(name: str, text: str) -> vein.setup.Preset {
+    let p = vein.setup.Preset { name: name.clone(), help: "", settings: Map.new() }
+    if text.starts_with("#") { p.help = text.lines()[0][1..].trim() }
+    try { p.settings = read_settings(text)? } catch {
+        toml.Error { line, msg, .. } => p.wrong = "line $line: $msg"
+        vein.engine.BadSetting { key, why } => p.wrong = "$key: $why"
+    }
+    p
+}
+
+/// Every profile in a folder, by name.
+pub fn presets(folder: str) -> Vec<vein.setup.Preset> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<vein.setup.Preset> = []
+    for f in std.sys.Fs.list(folder)? {
+        if !f.name.ends_with(".toml") { continue }
+        let name = f.name[..f.name.len() - 5].clone()
+        let text: Option<str> = try std.sys.Fs.read_text("$folder/${f.name}")
+        out.push(match text {
+            .Some(t) => preset(name, t)
+            .None => vein.setup.Preset { name, help: "", settings: Map.new(), wrong: "the file cannot be read as text" }
+        })
+    }
+    out
+}

@@ -1,0 +1,40 @@
+namespace regions_unexplored
+
+priv fn count(name: str) -> u8 {
+    let made = build_content()
+    let .Some(span) = content.find_block_state_props(made, content.id_hash(NAMESPACE, name)) else { return 0 }
+    span.prop_count
+}
+
+test "every block of a redwood forest is in the pack" {
+    let made = build_content()
+    assert content.count_of(made, content.TBL_BLOCK) == 13
+    assert content.count_of(made, content.TBL_ITEM) == 12
+    for block in blocks() {
+        assert content.find_block(made, content.id_hash(NAMESPACE, block.path)).is_some()
+    }
+}
+
+test "a block carries the properties its pictures ask for" {
+    assert count("redwood_leaves") == 2
+    assert count("redwood_log") == 1
+    assert count("peat_dirt") == 0
+    let made = build_content()
+    let .Some(distance) = content.find_state_prop(made, Prop.Distance.hash()) else { assert false; return }
+    assert distance.min_val == 1 && distance.value_count == 7 && distance.default_val == 6
+}
+
+test "ground hides what is behind it and plants do not" {
+    let made = build_content()
+    for block in blocks() {
+        let .Some(def) = content.find_block(made, content.id_hash(NAMESPACE, block.path)) else { assert false; return }
+        assert (def.flags & content.BLK_OPAQUE != 0) == (block.body == .Cube)
+        assert (def.render_layer == content.RENDER_CUTOUT) == (block.body != .Cube)
+    }
+}
+
+test "the pack is the same each time and Marrow accepts it" {
+    let one = build_regions_unexplored_mcnt_clot()
+    assert one == build_regions_unexplored_mcnt_clot()
+    assert content.verify_digest(build_content()) is .Ok(_)
+}

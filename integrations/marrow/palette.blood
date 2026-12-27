@@ -1,0 +1,23 @@
+namespace vein.marrow
+
+/// Marrow's meshes take their colour from a texture, so one texture holds every colour: 5 bits of red, 6 of green and 5
+/// of blue.
+pub const PALETTE_SIDE: u32 = 256
+
+/// The palette's pixels, four bytes each.
+pub fn palette() -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(262144)
+    for n in 0..65536u32 {
+        for (v, most) in [(n >> 11, 31u32), ((n >> 5) & 63, 63), (n & 31, 31), (1, 1)] { out.push((v * 255 / most).to_u8()) }
+    }
+    out
+}
+
+/// Where in the palette a colour is: the middle of its pixel, across in the low half and down in the high half, with
+/// 65535 for the far edge.
+pub fn place_of(color: u32) -> u32 {
+    let n = near(color >> 16, 31) << 11 | near(color >> 8, 63) << 5 | near(color, 31)
+    ((n >> 8) * 256 + 128) << 16 | ((n & 255) * 256 + 128)
+}
+
+priv fn near(v: u32, most: u32) -> u32 { ((v & 255) * most + 127) / 255 }

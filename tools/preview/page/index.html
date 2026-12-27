@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Vein</title>
+<link rel="stylesheet" href="/page/style.css">
+<aside id="rail">
+  <header>
+    <h1>Vein</h1>
+    <nav>
+      <button data-view="map">Map</button>
+      <button data-view="block">Cut-out</button>
+      <button data-view="fly">Fly</button>
+    </nav>
+  </header>
+  <div id="choice"></div>
+  <div id="groups"></div>
+  <p id="help" role="note">Point at a setting to read what it does.</p>
+  <div id="keep"></div>
+</aside>
+<main>
+  <section id="stage">
+    <canvas id="fly" tabindex="0" aria-label="The world from an eye you can fly"></canvas>
+    <canvas id="block" tabindex="0" aria-label="A square of land cut out of the world" hidden></canvas>
+    <canvas id="map" tabindex="0" aria-label="Map of the world" hidden></canvas>
+    <svg id="marks"></svg>
+    <div id="title"></div>
+    <div id="panels">
+      <section id="panel"></section>
+      <section id="facts" hidden></section>
+    </div>
+    <footer>
+      <span id="where"></span>
+      <span id="status" role="status"></span>
+    </footer>
+    <div id="scale"></div>
+  </section>
+  <section id="side" hidden>
+    <canvas aria-label="The world cut open along the line on the map"></canvas>
+    <span id="top"></span><span id="low"></span><span id="along"></span>
+  </section>
+</main>
+<script type="module" src="/page/main.js"></script>
+</html>

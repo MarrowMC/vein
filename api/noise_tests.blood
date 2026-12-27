@@ -1,0 +1,124 @@
+namespace vein
+
+priv fn slow_corner(key: u32, x: u32, z: u32, dx: f32, dz: f32) -> f32 {
+    let h = slow_hash(key, x, z)
+    ((h & 0xffff).to_f32() / 32768.0 - 1.0) * dx + ((h >> 16).to_f32() / 32768.0 - 1.0) * dz
+}
+
+@overflow(wrap)
+priv fn slow_hash(key: u32, x: u32, z: u32) -> u32 {
+    let h = (x * 0x9e3779b1) ^ (z * 0x85ebca77) ^ key
+    h = (h ^ (h >> 15)) * 0x2c1b3c6d
+    h = (h ^ (h >> 12)) * 0x297a2d39
+    h ^ (h >> 15)
+}
+
+/// One octave of smooth noise, written plainly.
+priv fn slow2(n: Noise, x: i64, z: i64) -> f32 {
+    let key = (n.stream.fork(0).key >> 32).to_u32()
+    let bx = x.to_f64() / n.period.to_f64()
+    let bz = z.to_f64() / n.period.to_f64()
+    let fx = (bx - bx.floor()).to_f32()
+    let fz = (bz - bz.floor()).to_f32()
+    let ix = (bx.floor().to_i64() & 0xffffffff).to_u32()
+    let iz = (bz.floor().to_i64() & 0xffffffff).to_u32()
+    let jx = ix.wrapping_add(1)
+    let jz = iz.wrapping_add(1)
+    let u = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0)
+    let w = fz * fz * fz * (fz * (fz * 6.0 - 15.0) + 10.0)
+    let near = slow_corner(key, ix, iz, fx, fz) * (1.0 - u) + slow_corner(key, jx, iz, fx - 1.0, fz) * u
+    let far = slow_corner(key, ix, jz, fx, fz - 1.0) * (1.0 - u) + slow_corner(key, jx, jz, fx - 1.0, fz - 1.0) * u
+    (near * (1.0 - w) + far * w) * 1.5
+}
+
+test "eight at a time matches one at a time" {
+    let n = Noise { stream: Stream.named(7, "noise"), period: 37.0 }
+    let out = std.Vec.filled<f32>(64 * 64, 0.0)
+    n.fill2(mut out, 64, -91, 30000017, 3)
+    for k in 0..64 {
+        for i in 0..64 {
+            let want = slow2(n, -91 + i.to_i64() * 3, 30000017 + k.to_i64() * 3)
+            assert (out[k * 64 + i] - want).abs() < 0.0005
+        }
+    }
+}
+
+test "a single position gives what a fill gives" {
+    let n = Noise { stream: Stream.named(7, "noise"), period: 90.0, octaves: 5, shape: .Ridged }
+    let out = std.Vec.filled<f32>(32 * 8 * 4, 0.0)
+    n.fill3(mut out, 32, 8, -5, 100, 9, 1)
+    assert (out[(2 * 8 + 3) * 32 + 17] - n.at3(12, 102, 12)).abs() < 0.0005
+}
+
+test "noise fills its range and centers near zero" {
+    let n = Noise { stream: Stream.named(1, "noise"), period: 20.0, octaves: 3 }
+    let out = std.Vec.filled<f32>(256 * 256, 0.0)
+    n.fill2(mut out, 256, 0, 0, 1)
+    let lo: f32 = 0.0
+    let hi: f32 = 0.0
+    let sum: f32 = 0.0
+    for v in out {
+        lo = lo.min(v)
+        hi = hi.max(v)
+        sum += v
+    }
+    assert lo < -0.6 && lo > -1.5
+    assert hi > 0.6 && hi < 1.5
+    assert (sum / 65536.0).abs() < 0.08
+}
+
+test "streams with different names or positions differ" {
+    let a = Stream.named(1, "tectonics")
+    let b = Stream.named(1, "caves")
+    assert a.key != b.key
+    assert a.at2(4, 5) != a.at2(5, 4)
+    assert a.at2(4, 5) == Stream.named(1, "tectonics").at2(4, 5)
+}
+
+test "a long row matches single points" {
+    let n = Noise { stream: Stream.named(7, "long"), period: 300.0, octaves: 4 }
+    let out = std.Vec.filled<f32>(2064, 0.0)
+    n.fill2(mut out, 1032, -5000, 77, 1)
+    for i in [0u64, 255, 256, 700, 1031] {
+        assert((out[i] - n.at2(-5000 + i.to_i64(), 77)).abs() < 0.002)
+        assert((out[1032 + i] - n.at2(-5000 + i.to_i64(), 78)).abs() < 0.002)
+    }
+}
+
+test "smooth noise stays close to the full one and meets its neighbours" {
+    let n = Noise { stream: Stream.named(7, "smooth"), period: 160.0, octaves: 3 }
+    let full = [0.0f32; 1600]
+    let quick = [0.0f32; 1600]
+    let next = [0.0f32; 1600]
+    n.fill2(mut full, 40, -36, 28, 1)
+    n.fill_smooth(mut quick, 40, -36, 28, 1)
+    n.fill_smooth(mut next, 40, -4, 28, 1)
+    let widest: f32 = 0.0
+    for i in 0..1600 { widest = widest.max((full[i] - quick[i]).abs()) }
+    assert widest < 0.03
+    for k in 0..40 { for i in 0..8 { assert (quick[k * 40 + 32 + i] - next[k * 40 + i]).abs() < 0.0001 } }
+}
+
+test "a cube of cheap noise stays close to the exact one and meets its neighbours" {
+    let n = Noise { stream: Stream.named(9, "cube"), period: 64.0, octaves: 2 }
+    let low = Cube.new(3, -2, 5, 1)
+    let high = Cube.new(3, -1, 5, 1)
+    let east = Cube.new(4, -2, 5, 1)
+    let size = CUBE_SIDE * CUBE_SIDE * (CUBE_SIDE + CUBE_HEAD)
+    let a = std.Vec.filled<f32>(size, 0.0)
+    let b = a.clone()
+    let c = a.clone()
+    let exact = a.clone()
+    n.fill_cube(mut a, low)
+    n.fill_cube(mut b, high)
+    n.fill_cube(mut c, east)
+    n.fill3(mut exact, CUBE_SIDE, CUBE_SIDE, low.x, low.y, low.z, 1)
+    for i in 0..size { assert (a[i] - exact[i]).abs() < 0.03 }
+    for z in 0..CUBE_SIDE {
+        for x in 0..CUBE_SIDE { assert (a[low.at(x, 32, z)] - b[low.at(x, 0, z)]).abs() < 0.0001 }
+        for y in 0..CUBE_SIDE {
+            let ahead = a[low.at(31, y, z)] * 2.0 - a[low.at(30, y, z)]
+            assert (ahead - c[low.at(0, y, z)]).abs() < 0.0001
+        }
+    }
+}

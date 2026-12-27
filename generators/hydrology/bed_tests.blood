@@ -1,0 +1,55 @@
+namespace vein.hydrology
+
+/// A stream falling eastward through the middle of a plain, crossing the column at the origin.
+priv fn plain_with_stream() -> vein.Atlas {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 4096.0)
+    let w = vein.World.new("test", 1, vein.Catalog.new(), s)
+    let a = vein.Atlas.near(w, vein.Realm { x: 0, z: 0 })
+    let pieces: Vec<vein.River> = []
+    for i in 0..8 {
+        let x = -128.0 + i.to_f32() * 32.0
+        let level = 60.0 - i.to_f32()
+        pieces.push(piece(Point { x, z: 16.0 }, Point { x: x + 32.0, z: 16.0 }, level, level - 1.0, 10.0, 3.0, 1.0))
+    }
+    keep_sorted(mut a, pieces)
+    for h in mut a.height { h = 70.0 }
+    a
+}
+
+priv fn column_on(a: vein.Atlas) -> vein.Column {
+    let c = vein.Column.new(0, 0, 1)
+    for i in 0..c.height.len() { c.height[i] = 70.0 }
+    c
+}
+
+test "a dry gully leaves a tower whole" {
+    let a = plain_with_stream()
+    for r in mut a.rivers { r.discharge = 0.0 }
+    let c = column_on(a)
+    let tower = c.at(16, 16)
+    c.height[tower] = 130.0
+    carve_unaided(a, mut c)
+    assert c.height[tower] == 130.0
+    assert c.height[c.at(20, 16)] < 65.0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn carve_unaided(a: vein.Atlas, mut c: vein.Column) {
+    carve_rivers(a, 0.01, vein.Noise { stream: vein.Stream.named(1, "banks"), period: 28.0, octaves: 3 }, mut c)
+}
+
+test "a bed holds level water below its banks" {
+    let a = plain_with_stream()
+    let c = column_on(a)
+    carve_unaided(a, mut c)
+    let middle = c.at(16, 16)
+    assert c.height[middle] < c.water[middle]
+    assert c.water[middle] < 58.0 && c.water[middle] > 54.0
+    for z in 0..32 {
+        let at = c.at(16, z)
+        assert c.water[at] == vein.DRY || c.water[at] == c.water[middle]
+        assert c.water[at] != vein.DRY || c.height[at] >= c.water[middle]
+    }
+    assert c.water[c.at(31, 16)] < c.water[c.at(0, 16)]
+}

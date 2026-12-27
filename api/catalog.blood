@@ -1,0 +1,137 @@
+namespace vein
+
+/// Everything a world is made of and every setting an owner may change. Stages, mods and packs add to it
+/// before a world opens; it does not change afterwards.
+pub struct Catalog {
+    /// Of the world, for shapes that differ from seed to seed.
+    pub seed: u64
+    pub knobs: Vec<Knob>
+    pub materials: Vec<Material>
+    pub biomes: Vec<Biome>
+    pub covers: Vec<Cover>
+    pub deposits: Vec<Deposit>
+    pub shapes: Vec<Shape>
+    pub plants: Vec<Plant>
+    pub creatures: Vec<Creature>
+    pub structures: Vec<Structure>
+}
+
+/// A setting. `name` is its TOML path, such as `terrain.peak_height`. A world whose owner leaves it alone gets the
+/// default times its own number, from 1/`spread` to `spread`.
+pub struct Knob { pub name: str, pub default: f32, pub min: f32, pub max: f32, pub help: str, pub spread: f32 = 1.0 }
+
+/// An inclusive range.
+@derive(Copy, Eq) pub struct Span { pub lo: f32, pub hi: f32 }
+
+@derive(Copy, Eq) pub enum MaterialKind { Air, Fluid, Rock, Ore, Loose, Soil, Wood, Leaf, Plant, Built }
+
+/// `Leaf` fills its block, `Plant` is thin and stands in air, such as a flower. `tint` makes its colour follow heat and
+/// rain, as grass does.
+pub struct Material { pub name: str, pub kind: MaterialKind, pub color: u32, pub tint: bool = false }
+
+/// `surface` and `filler` name materials. `temperature` is in °C, `rain` in mm a year, `height` in blocks above the sea.
+pub struct Biome {
+    pub name: str
+    pub color: u32
+    pub temperature: Span
+    pub rain: Span
+    pub height: Span = Span { lo: -100000.0, hi: 100000.0 }
+    pub slope: Span = Span { lo: 0.0, hi: 100.0 }
+    pub weight: f32 = 1.0
+    pub surface: str
+    pub filler: str
+    pub tags: Vec<str> = []
+}
+
+/// Something to mine. `share` is the part of its host rock it replaces, `size` the blocks in one vein.
+pub struct Deposit {
+    pub name: str
+    pub block: str
+    pub hosts: Vec<str>
+    pub formations: Vec<str> = []
+    pub height: Span
+    pub size: Span
+    pub share: f32
+    pub preserve_abundance: bool = true
+}
+
+pub struct Creature {
+    pub name: str
+    pub temperature: Span
+    pub rain: Span
+    pub biomes: Vec<str> = []
+    pub group: Span
+    pub weight: f32
+}
+
+/// `spacing` is the usual distance between two of them in blocks, `reach` how far one extends from its middle.
+pub struct Structure {
+    pub name: str
+    pub form: str
+    pub temperature: Span
+    pub rain: Span
+    pub slope: Span
+    pub spacing: f32
+    pub reach: u32
+    pub tags: Vec<str> = []
+}
+
+pub const AIR: u16 = 0
+pub const ROCK: u16 = 1
+pub const WATER: u16 = 2
+
+pub fn Catalog.new(seed: u64 = 0) -> Catalog {
+    let c = Catalog { seed, knobs: [], materials: [], biomes: [], covers: [], deposits: [], shapes: [], plants: [], creatures: [], structures: [] }
+    c.material("air", .Air, 0x000000)
+    c.material("rock", .Rock, 0x7d7d7d)
+    c.material("water", .Fluid, 0x2f5fb0)
+    c.knob("horizon.distance", 65536.0, 0.0, 1048576.0, "How far away land can be seen, in blocks. 0 turns distant land off.")
+    c.knob("horizon.detail", 200.0, 200.0, 4000.0, "How sharp distant land is. A higher number shows finer land further out, and takes more time and memory. Without that memory it gets as sharp as fits: 800 needs about 400 MB.")
+    c.knob("horizon.memory", 256.0, 64.0, 16384.0, "Most memory for distant land, in MB.")
+    c.knob("world.cell", 64.0, 16.0, 128.0, "Blocks between two points of the regional simulation, rounded down to 16, 32, 64 or 128. Smaller is finer and slower.")
+    c.knob("world.realm", 32768.0, 2048.0, 131072.0, "Usual width of a river basin in blocks. Each is simulated whole, so larger is slower.")
+    c.knob("world.floor", -2032.0, -30000.0, 0.0, "Lowest block of the world. The sea is at 0.")
+    c.knob("world.ceiling", 2032.0, 64.0, 30000.0, "Highest block of the world. The sea is at 0.")
+    c.knob("world.patch_size", 48.0, 8.0, 1024.0, "Usual width in blocks of a patch of different ground, such as moss in a forest.")
+    c.knob("world.variety", 1.0, 0.0, 1.0, "How far worlds and the regions inside them differ. 0 gives every world the same settings.")
+    c
+}
+
+pub fn Catalog.knob(mut c: Catalog, name: str, default: f32, min: f32, max: f32, help: str) {
+    c.knobs.push(Knob { name: name.clone(), default, min, max, help: help.clone() })
+}
+
+/// Lets worlds differ in a setting their owner leaves alone, by up to `spread` times either way.
+pub fn Catalog.vary(mut c: Catalog, name: str, spread: f32) {
+    let known = false
+    for k in mut c.knobs {
+        if k.name == name {
+            k.spread = spread
+            known = true
+        }
+    }
+    assert known
+}
+
+/// Random numbers for what a stage declares.
+pub fn Catalog.stream(c: Catalog, name: str) -> Stream { Stream.named(c.seed, name) }
+
+/// Adds a material, or finds the one already there. The number is what cubes store.
+pub fn Catalog.material(mut c: Catalog, name: str, kind: MaterialKind, color: u32) -> u16 {
+    if c.find_material(name) is .Some(id) { return id }
+    c.materials.push(Material { name: name.clone(), kind, color })
+    (c.materials.len() - 1).to_u16()
+}
+
+pub fn Catalog.find_material(c: Catalog, name: str) -> Option<u16> {
+    for i in 0..c.materials.len() { if c.materials[i].name == name { return .Some(i.to_u16()) } }
+    .None
+}
+
+pub fn Span.holds(s: Span, x: f32) -> bool { x >= s.lo && x <= s.hi }
+
+/// 1 inside the range, falling to 0 over `soft` beyond it.
+pub fn Span.fit(s: Span, x: f32, soft: f32) -> f32 {
+    let over = (s.lo - x).max(x - s.hi).max(0.0)
+    (1.0 - over / soft).max(0.0)
+}

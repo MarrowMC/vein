@@ -1,0 +1,4 @@
+namespace vein.ecosystems
+
+/// Does nothing yet.
+pub layer Stage: vein.Ecosystems {}

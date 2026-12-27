@@ -1,0 +1,21 @@
+namespace vein.marrow
+
+/// Whether this Marrow has all that the setup screen needs. Without it the V key and the Create New World page stay as
+/// they are, and every world has Vein's standard settings. For a Marrow that has it, `integrations/marrow_next` goes over
+/// this folder.
+const SCREEN: bool = false
+
+/// The seed field of the Create New World page while that is open.
+fn page_seed() -> Option<str> needs { marrow.Core } { .None }
+
+/// Gives the Create New World page its settings and seed, and presses Create if asked. False when it did not take them.
+fn fill_page(_settings: str, _seed: str, _create: bool) -> bool needs { marrow.WorldWrite } { false }
+
+/// The settings kept with the world that a dimension opens for.
+fn kept_for_dimension() -> Vec<u8> needs { marrow.ChunkGen } { [] }
+
+/// The settings kept with the world that this computer runs.
+fn kept_here() -> str needs { marrow.Core } { "" }
+
+/// Draws a mesh inside a rectangle of the screen.
+fn draw_mesh(_r: marrow.Rect, _mesh: u32, _skin: u32, _view: [f32; 16]) needs { marrow.UiV2 } {}

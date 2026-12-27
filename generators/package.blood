@@ -1,0 +1,20 @@
+Package {
+    name: "vein.standard"
+    deps: [
+        Dep { name: "vein.planet" }
+        Dep { name: "vein.tectonics" }
+        Dep { name: "vein.geology" }
+        Dep { name: "vein.terrain" }
+        Dep { name: "vein.climate" }
+        Dep { name: "vein.erosion" }
+        Dep { name: "vein.hydrology" }
+        Dep { name: "vein.soil" }
+        Dep { name: "vein.biomes" }
+        Dep { name: "vein.caves" }
+        Dep { name: "vein.minerals" }
+        Dep { name: "vein.vegetation" }
+        Dep { name: "vein.ecosystems" }
+        Dep { name: "vein.civilizations" }
+        Dep { name: "vein.structures" }
+    ]
+}

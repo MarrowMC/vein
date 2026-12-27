@@ -1,0 +1,225 @@
+namespace vein
+
+/// The regional simulation, at one of two scales. A near atlas holds one realm and some land around it, where rivers
+/// and erosion are worked out. A far atlas holds a square of 16 x 16 realms, and as much again around it, where
+/// continents and weather are worked out; near ones start from its values. The world never ends, so two atlases must
+/// agree wherever they overlap: a far one may only look a bounded way around each point, and a near one must leave
+/// the land as it found it at the border of its realm. Grids are `side` x `side`, x first. Point 0 is at (`x0`, `z0`)
+/// and points are `cell` blocks apart.
+pub struct Atlas {
+    /// The realm of a near atlas, or which square a far one holds.
+    pub at: Realm
+    pub far: bool
+    pub x0: i64
+    pub z0: i64
+    pub cell: i64
+    pub side: u64
+
+    /// Blocks to the nearest realm border: above 0 inside this realm and below 0 outside. Always above 0 in a far atlas.
+    pub edge: Vec<f32>
+    /// Where rivers come into and leave this realm; in a far atlas, those of every realm it answers for.
+    pub gates: Vec<Gate>
+    /// Planet: how much a place belongs to land, 1 inland to -1 in the open ocean.
+    pub land: Vec<f32>
+    /// Tectonics: which plate, how hard plates push together (+) or pull apart (-) from -1 to 1, and rock lifted in blocks.
+    pub plate: Vec<u16>
+    pub stress: Vec<f32>
+    pub uplift: Vec<f32>
+    /// Geology: index into the world's materials of the main rock, and how well it resists erosion from 0 to 1.
+    pub bedrock: Vec<u16>
+    pub hardness: Vec<f32>
+    /// Terrain, then Erosion: ground height in blocks above the sea.
+    pub height: Vec<f32>
+    /// Climate: yearly mean in °C (at sea level in a far atlas), rain in mm a year, and wind in blocks per second.
+    pub temperature: Vec<f32>
+    pub rain: Vec<f32>
+    pub wind_x: Vec<f32>
+    pub wind_z: Vec<f32>
+    /// Erosion: loose material laid down, in blocks.
+    pub sediment: Vec<f32>
+    /// Erosion: water passing through in cubic blocks a second and the point it runs to next. Hydrology: the water level
+    /// (`DRY` where there is none; 0 at sea).
+    pub flow: Vec<f32>
+    pub down: Vec<u32>
+    pub water: Vec<f32>
+    pub rivers: Vec<River>
+    /// Soil: depth in blocks, and fertility from 0 to 1.
+    pub soil: Vec<f32>
+    pub fertility: Vec<f32>
+    /// Biomes: index into the world's biomes.
+    pub biome: Vec<u16>
+    /// Civilizations.
+    pub sites: Vec<Site>
+    pub routes: Vec<Route>
+    pub extra: Layers
+}
+
+pub const DRY: f32 = -1000000.0
+
+/// A straight piece of a river, from its upstream end `a` to its downstream end `b`.
+@derive(Copy) pub struct River {
+    pub ax: f32
+    pub az: f32
+    pub bx: f32
+    pub bz: f32
+    pub level_a: f32
+    pub level_b: f32
+    pub width: f32
+    pub depth: f32
+    pub discharge: f32
+}
+
+/// A place people built. Years count from the first settlement; `fell` is absent while it still stands.
+pub struct Site {
+    pub name: str
+    pub kind: str
+    pub x: i64
+    pub z: i64
+    pub reach: f32
+    pub people: f32
+    pub founded: i32
+    pub fell: Option<i32>
+}
+
+@derive(Copy) pub struct Route { pub ax: i64, pub az: i64, pub bx: i64, pub bz: i64, pub width: f32, pub since: i32 }
+
+pub fn Atlas.near(w: World, at: Realm) -> Atlas {
+    let wide = w.realm * 3 / 2
+    let a = blank_atlas(at, false, at.x * w.realm - wide / 2, at.z * w.realm - wide / 2, w.cell, wide)
+    w.fill_edge(at, mut a.edge, a.side, a.x0, a.z0, a.cell)
+    a
+}
+
+pub fn Atlas.far(w: World, at: Realm) -> Atlas {
+    let wide = w.tile() * 2
+    let a = blank_atlas(at, true, at.x * w.tile() - wide / 2, at.z * w.tile() - wide / 2, w.cell * 16, wide)
+    w.fill_edge(at, mut a.edge, a.side, a.x0, a.z0, a.cell)
+    for e in mut a.edge { e = e.abs() }
+    a
+}
+
+priv fn blank_atlas(at: Realm, far: bool, x0: i64, z0: i64, cell: i64, wide: i64) -> Atlas {
+    let side = (wide / cell).to_u64()
+    let n = side * side
+    Atlas {
+        at
+        far
+        x0
+        z0
+        cell
+        side
+        edge: blank(n, 0.0)
+        gates: []
+        land: blank(n, 1.0)
+        plate: std.Vec.filled<u16>(n, 0)
+        stress: blank(n, 0.0)
+        uplift: blank(n, 0.0)
+        bedrock: std.Vec.filled<u16>(n, ROCK)
+        hardness: blank(n, 0.5)
+        height: blank(n, 0.0)
+        temperature: blank(n, 12.0)
+        rain: blank(n, 800.0)
+        wind_x: blank(n, 0.0)
+        wind_z: blank(n, 0.0)
+        sediment: blank(n, 0.0)
+        flow: blank(n, 0.0)
+        down: std.Vec.filled<u32>(n, 0)
+        water: blank(n, DRY)
+        rivers: []
+        soil: blank(n, 2.0)
+        fertility: blank(n, 0.5)
+        biome: std.Vec.filled<u16>(n, 0)
+        sites: []
+        routes: []
+        extra: Layers.new()
+    }
+}
+
+priv fn blank(n: u64, v: f32) -> Vec<f32> { std.Vec.filled<f32>(n, v) }
+
+/// World position of column `i` or row `k`.
+pub fn Atlas.x(a: Atlas, i: u64) -> i64 { a.x0 + i.to_i64() * a.cell }
+pub fn Atlas.z(a: Atlas, k: u64) -> i64 { a.z0 + k.to_i64() * a.cell }
+
+/// 0 on the border of this realm and beyond it, 1 once a grid point lies `margin` blocks inside. Multiply every change
+/// a simulation makes by this, so the land on both sides of a border is the same.
+pub fn Atlas.inside(a: Atlas, i: u64, margin: f32) -> f32 { (a.edge[i] / margin).max(0.0).min(1.0) }
+
+/// The nearest grid point to a position.
+pub fn Atlas.index(a: Atlas, x: i64, z: i64) -> u64 {
+    let last = a.side.to_i64() - 1
+    let i = std.num.clamp((x - a.x0 + a.cell / 2).div_floor(a.cell), 0, last)
+    let k = std.num.clamp((z - a.z0 + a.cell / 2).div_floor(a.cell), 0, last)
+    k.to_u64() * a.side + i.to_u64()
+}
+
+/// A smooth value between grid points. `grid` is one of this atlas's own grids.
+pub fn Atlas.sample(a: Atlas, grid: [f32], x: i64, z: i64) -> f32 {
+    let out = [0.0f32; 1]
+    a.refine(grid, mut out, 1, x, z, 1)
+    out[0]
+}
+
+/// Fills a finer grid with smooth values: `width` per row, starting at (`x`, `z`), `step` blocks apart.
+pub fn Atlas.refine(a: Atlas, grid: [f32], mut out: [f32], width: u64, x: i64, z: i64, step: i64) {
+    let most = std.num.clamp(STRIP.to_i64() * a.cell / step, 1, STRIP.to_i64()).to_u64()
+    let from: u64 = 0
+    while from < width {
+        let count = std.num.min(width - from, most)
+        a.refine_strip(grid, mut out, width, from, count, x + from.to_i64() * step, z, step)
+        from += count
+    }
+}
+
+/// The most points, and the most cells, one strip crosses.
+const STRIP: u64 = 256
+
+priv fn Atlas.refine_strip(a: Atlas, grid: [f32], mut out: [f32], width: u64, left: u64, count: u64, x: i64, z: i64, step: i64) {
+    let cells = [0u64; 256]
+    let across = [[0.0f32; 4]; 256]
+    for i in 0..count {
+        let p = a.place(x + i.to_i64() * step - a.x0)
+        cells[i] = p.cell
+        across[i] = p.weights()
+    }
+    let first = cells[0]
+    let span = cells[count - 1] + 4 - first
+    let row = [0.0f32; 264]
+    for k in 0..out.len() / width {
+        let p = a.place(z + k.to_i64() * step - a.z0)
+        let w = p.weights()
+        let r0 = grid[p.cell * a.side + first..p.cell * a.side + first + span]
+        let r1 = grid[(p.cell + 1) * a.side + first..(p.cell + 1) * a.side + first + span]
+        let r2 = grid[(p.cell + 2) * a.side + first..(p.cell + 2) * a.side + first + span]
+        let r3 = grid[(p.cell + 3) * a.side + first..(p.cell + 3) * a.side + first + span]
+        for j in 0..span { row[j] = w[0] * r0[j] + w[1] * r1[j] + w[2] * r2[j] + w[3] * r3[j] }
+        let line = k * width + left
+        for i in 0..count {
+            let c = cells[i] - first
+            let v = across[i]
+            out[line + i] = v[0] * row[c] + v[1] * row[c + 1] + v[2] * row[c + 2] + v[3] * row[c + 3]
+        }
+    }
+}
+
+/// `cell` is the first of the four points around a position, `t` how far between the middle two it lies.
+@derive(Copy) priv struct Place { cell: u64, t: f32 }
+
+priv fn Atlas.place(a: Atlas, offset: i64) -> Place {
+    let last = a.side.to_i64() - 3
+    let i = std.num.clamp(offset.div_floor(a.cell), 1, last)
+    let t = ((offset - i * a.cell).to_f32() / a.cell.to_f32()).max(0.0).min(1.0)
+    Place { cell: (i - 1).to_u64(), t }
+}
+
+priv fn Place.weights(p: Place) -> [f32; 4] {
+    let t = p.t
+    let t2 = t * t
+    let t3 = t2 * t
+    [
+        0.5 * (2.0 * t2 - t - t3)
+        0.5 * (3.0 * t3 - 5.0 * t2 + 2.0)
+        0.5 * (4.0 * t2 - 3.0 * t3 + t)
+        0.5 * (t3 - t2)
+    ]
+}

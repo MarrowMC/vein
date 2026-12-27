@@ -1,0 +1,44 @@
+namespace vein.minerals
+
+const ANY: vein.Span = vein.Span { lo: -100000.0, hi: 100000.0 }
+
+/// Vein's own ores. The rare ones come first, so a common one never takes their place.
+priv fn declare_deposits(mut c: vein.Catalog) {
+    c.material("diamond_ore", .Ore, 0x5decf5)
+    c.material("emerald_ore", .Ore, 0x17dd62)
+    c.material("lapis_ore", .Ore, 0x1f4fd0)
+    c.material("gold_ore", .Ore, 0xfcee4b)
+    c.material("redstone_ore", .Ore, 0xff1010)
+    c.material("copper_ore", .Ore, 0xe77c56)
+    c.material("iron_ore", .Ore, 0xd8af93)
+    c.material("coal_ore", .Ore, 0x1c1c1c)
+
+    ore(mut c, "diamond_pipe", "diamond_ore", "pipe", ANY, 400.0, 1500.0, 0.000004)
+    ore(mut c, "diamond", "diamond_ore", "abyss", ANY, 5.0, 16.0, 0.0004)
+    ore(mut c, "emerald", "emerald_ore", "crest", vein.Span { lo: 250.0, hi: 100000.0 }, 6.0, 18.0, 0.0012)
+    ore(mut c, "lapis", "lapis_ore", "deep", ANY, 16.0, 44.0, 0.0008)
+    ore(mut c, "gold_lode", "gold_ore", "lode", ANY, 300.0, 1200.0, 0.0012)
+    ore(mut c, "gold_stock", "gold_ore", "stock", ANY, 300.0, 1200.0, 0.0012)
+    ore(mut c, "gold", "gold_ore", "deep", ANY, 14.0, 40.0, 0.0005)
+    ore(mut c, "redstone_lode", "redstone_ore", "root", ANY, 400.0, 1500.0, 0.001)
+    ore(mut c, "redstone", "redstone_ore", "deep", ANY, 24.0, 64.0, 0.0016)
+    ore(mut c, "copper_stock", "copper_ore", "stock", ANY, 1500.0, 12000.0, 0.005)
+    ore(mut c, "copper_lode", "copper_ore", "lode", ANY, 800.0, 7000.0, 0.0035)
+    ore(mut c, "copper", "copper_ore", "pocket", ANY, 36.0, 110.0, 0.0015)
+    ore(mut c, "iron_seam", "iron_ore", "seam", ANY, 1500.0, 12000.0, 0.003)
+    ore(mut c, "iron", "iron_ore", "pocket", ANY, 36.0, 110.0, 0.0027)
+    ore(mut c, "coal_seam", "coal_ore", "seam", ANY, 2000.0, 16000.0, 0.005)
+    ore(mut c, "coal", "coal_ore", "pocket", ANY, 48.0, 150.0, 0.003)
+}
+
+priv fn ore(mut c: vein.Catalog, name: str, block: str, formation: str, height: vein.Span, small: f32, large: f32, share: f32) {
+    c.deposits.push(vein.Deposit {
+        name: name.clone()
+        block: block.clone()
+        hosts: ["rock"]
+        formations: [formation.clone()]
+        height
+        size: vein.Span { lo: small, hi: large }
+        share
+    })
+}

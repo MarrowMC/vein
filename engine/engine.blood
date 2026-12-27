@@ -1,0 +1,100 @@
+namespace vein.engine
+
+/// Prepares a world: stages declare what they add, then the owner's settings are checked and applied.
+pub fn open(id: str, seed: u64, settings: Map<str, f32>) -> vein.World needs { vein.Pipeline } fails { BadSetting } {
+    let c = vein.Catalog.new(seed)
+    declare_all(mut c)
+    c.share_land()
+    check_settings(c, settings)?
+    vein.World.new(id, seed, move c, settings)
+}
+
+/// Makes `out` the cube at `cy`, or returns false when that is all air or outside the world. Give the same `out` again
+/// and nothing is allocated. `near` holds the features of the column and the eight around it.
+pub fn cube(l: vein.Land, c: vein.Column, near: [vein.Feature], cy: i64, mut out: vein.Cube) -> bool
+    needs { vein.Pipeline } fails { vein.Unloaded } {
+    let y0 = cy * 32 * c.step
+    let y1 = y0 + 32 * c.step
+    if y1 <= l.world.floor || y0 >= l.world.ceiling || y0 > top_of(c, near) { return false }
+    let a = home(l, c)?
+    out.move_to(c.cx, cy, c.cz, c.step)
+    raise(c, mut out)
+    density_all(l.world, a, c, mut out)
+    fill(c, mut out)
+    let inside = std.mem.take(mut out.features)
+    for f in near { if f.high >= y0 && f.low < y1 && touches(f, out) { inside.push(f) } }
+    blocks_all(l.world, a, c, inside, mut out)
+    out.features = move inside
+    true
+}
+
+priv fn home(l: vein.Land, c: vein.Column) -> view vein.Atlas fails { vein.Unloaded } {
+    if c.step > l.world.cell { return l.far_atlas(c.home)? }
+    l.near_atlas(c.home)?
+}
+
+/// The highest block that can be anything but air.
+pub fn top_of(c: vein.Column, near: [vein.Feature]) -> i64 {
+    let top: f32 = vein.DRY
+    for z in 0..32 {
+        for x in 0..32 {
+            let at = c.at(x, z)
+            top = top.max(c.height[at] + c.above.max(c.grown)).max(c.water[at])
+        }
+    }
+    let high = top.ceil().to_i64()
+    for f in near { high = std.num.max(high, f.high) }
+    high
+}
+
+priv fn touches(f: vein.Feature, c: vein.Cube) -> bool {
+    let wide = 32 * c.step
+    f.x + f.reach >= c.x && f.x - f.reach < c.x + wide && f.z + f.reach >= c.z && f.z - f.reach < c.z + wide
+}
+
+priv fn raise(c: vein.Column, mut cube: vein.Cube) {
+    for y in 0..vein.CUBE_SIDE + vein.CUBE_HEAD {
+        let level = std.simd.f32x8.splat(level_of(cube, y))
+        for z in 0..vein.CUBE_SIDE {
+            let row = (y * vein.CUBE_SIDE + z) * vein.CUBE_SIDE
+            let from = c.at(0, z)
+            for k in 0..4 {
+                let ground = std.simd.f32x8.load_slice(c.height, from + k * 8)
+                std.simd.f32x8.store_slice(ground - level, mut cube.density, row + k * 8)
+            }
+        }
+    }
+}
+
+/// The middle of a layer of blocks.
+@inline priv fn level_of(c: vein.Cube, y: u64) -> f32 { (c.y + y.to_i64() * c.step).to_f32() + 0.5 }
+
+/// Rock where the density is above 0. Water fills open space above the ground and under the water level, not caves.
+priv fn fill(c: vein.Column, mut cube: vein.Cube) {
+    let zero = std.simd.f32x8.splat(0.0)
+    for y in 0..vein.CUBE_SIDE {
+        let level = std.simd.f32x8.splat(level_of(cube, y))
+        for z in 0..vein.CUBE_SIDE {
+            let row = (y * vein.CUBE_SIDE + z) * vein.CUBE_SIDE
+            let from = c.at(0, z)
+            let rock: u32 = 0
+            let wet: u32 = 0
+            for k in 0..4 {
+                let shift = (k * 8).to_u32()
+                let water = std.simd.f32x8.load_slice(c.water, from + k * 8)
+                let ground = std.simd.f32x8.load_slice(c.height, from + k * 8)
+                rock |= std.simd.boolx8.bitmask(std.simd.f32x8.load_slice(cube.density, row + k * 8) > zero) << shift
+                wet |= (std.simd.boolx8.bitmask(level < water) & std.simd.boolx8.bitmask(level > ground)) << shift
+            }
+            let line = cube.blocks.items.slice_mut(row, row + vein.CUBE_SIDE)
+            if rock == std.u32.MAX {
+                for b in mut line { b = vein.ROCK }
+            } else {
+                for x in 0..vein.CUBE_SIDE {
+                    let bit = 1u32 << x.to_u32()
+                    line[x] = if rock & bit != 0 { vein.ROCK } else if wet & bit != 0 { vein.WATER } else { vein.AIR }
+                }
+            }
+        }
+    }
+}

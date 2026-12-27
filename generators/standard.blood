@@ -1,0 +1,20 @@
+namespace vein.standard
+
+/// The stages Vein ships with. Provide this, then any mod layers that wrap them.
+pub bundle Stages = {
+    vein.planet.Stage,
+    vein.tectonics.Stage,
+    vein.geology.Stage,
+    vein.terrain.Stage,
+    vein.climate.Stage,
+    vein.erosion.Stage,
+    vein.hydrology.Stage,
+    vein.soil.Stage,
+    vein.biomes.Stage,
+    vein.caves.Stage,
+    vein.minerals.Stage,
+    vein.vegetation.Stage,
+    vein.ecosystems.Stage,
+    vein.civilizations.Stage,
+    vein.structures.Stage,
+}

@@ -1,0 +1,131 @@
+namespace vein.horizon
+
+/// Distant land around an eye. One thread calls `work` and lends every core to it; another calls `look` each frame, which
+/// never waits. A `link` joins the two:
+///
+///     let link = h.link()
+///     let job = fork { h.work(link) }
+pub struct Horizon {
+    pub world: vein.World
+    /// With the detail that memory allows, which may be less than what was asked for.
+    pub range: Range
+    priv brush: Brush
+    /// Most bytes for sheets and atlases together.
+    priv limit: u64
+    /// Once this many sheets are held, land gets no finer until some go.
+    priv most: u64
+}
+
+/// What passes between the two threads. A sheet counts as held until the user is told to drop it.
+pub struct Board {
+    /// Step of the coarsest squares.
+    priv top: i64
+    priv eye: Eye
+    /// Somebody has looked, so the eye is known.
+    priv seen: bool
+    /// Where the eye was when holes were last looked for, and whether there were any.
+    priv scanned: Eye
+    priv holes: bool
+    /// Nothing is left to do for the scanned eye.
+    priv calm: bool
+    priv stop: bool
+    priv held: u64
+    priv adds: std.VecDeque<Sheet>
+    priv drops: std.VecDeque<u64>
+    /// How many of each belong together. Taking only part would leave a hole or show land twice.
+    priv steps: std.VecDeque<Step>
+    /// Steps not taken yet that fill a hole.
+    priv plants: u64
+    priv tally: Tally
+}
+
+/// What the work has cost so far. Memory is in bytes, and does not count what stages use while they simulate.
+@derive(Copy) pub struct Tally {
+    /// Most that sheets and atlases have taken together, atlases in the making included.
+    pub peak: u64
+    /// All that was ever made, kept or not.
+    pub made: u64
+    pub sheets: u64
+    /// Time spent making sheets, on every core together.
+    pub sheets_ns: u64
+}
+
+/// Counts `added` new bytes, with which `now` are held.
+pub fn Tally.grow(mut t: Tally, now: u64, added: u64) {
+    t.peak = std.num.max(t.peak, now)
+    t.made += added
+}
+
+@derive(Copy) priv struct Step { adds: u64, drops: u64 }
+
+/// What to do to the sheets on show: add all of `add`, then drop every id in `drop`. Use one again for each look.
+pub struct Change {
+    pub add: Vec<Sheet>
+    pub drop: Vec<u64>
+    /// Everything within the distance has a sheet, coarse or fine.
+    pub covered: bool
+    /// Every sheet is as fine as it will get from here.
+    pub settled: bool
+    priv most: u64
+}
+
+/// A change that holds about `most` new sheets at once.
+pub fn Change.new(most: u64) -> Change {
+    Change { add: Vec.with_capacity(most + 4), drop: Vec.with_capacity(most * 4 + 16), covered: false, settled: false, most }
+}
+
+/// Distant land of `w`, coloured with `paint`.
+pub fn Horizon.open(move w: vein.World, move paint: Paint) -> Horizon fails { vein.engine.BadSetting } {
+    let limit = w.knob("horizon.memory").to_u64() << 20
+    let dull = Range.of(w, DULL).sheets() * SHEET
+    let atlases = least_atlases(w) + LEAST_SHEETS
+    let least = atlases + dull
+    if limit < least {
+        fail vein.engine.BadSetting { key: "horizon.memory", why: "this world needs at least ${(least >> 20) + 1}" }
+    }
+    // The rest is for atlases. With too little of it the same ones are worked out again and again.
+    let most = std.num.min(std.num.max(limit / 2, dull), limit - atlases) / SHEET
+    Horizon { range: Range.fit(w, most), brush: Brush.new(w, move paint), world: move w, limit, most }
+}
+
+/// What `work` and `look` share. Release it with `Mutex.into_inner` once `work` has returned.
+pub fn Horizon.link(h: Horizon) -> Mutex<Board> {
+    let nobody = Eye { x: 0, z: 0 }
+    Mutex.new(Board {
+        top: h.range.top, eye: nobody, seen: false, scanned: nobody, holes: true, calm: false, stop: false, held: 0
+        adds: std.VecDeque.new(), drops: std.VecDeque.new(), steps: std.VecDeque.new(), plants: 0
+        tally: Tally { peak: 0, made: 0, sheets: 0, sheets_ns: 0 }
+    })
+}
+
+/// Tells where the eye is now and takes what changed since the last look. Never waits: when the board is in use, the
+/// change is empty and the next look brings it.
+pub fn look(link: Mutex<Board>, e: Eye, mut change: Change) {
+    change.add.clear()
+    change.drop.clear()
+    let _ = link.try_with { mut b => b.hand(e, mut change) }
+}
+
+priv fn Board.hand(mut b: Board, e: Eye, mut change: Change) {
+    b.eye = e
+    b.seen = true
+    loop {
+        let .Some(s) = b.steps.front() else { break }
+        let step = Step { adds: s.adds, drops: s.drops }
+        if change.add.len() + step.adds > change.most + 3 || change.drop.len() + step.drops > change.most * 4 + 16 { break }
+        b.steps.pop_front()
+        for _ in 0..step.adds { if b.adds.pop_front() is .Some(s) { change.add.push(move s) } }
+        for _ in 0..step.drops { if b.drops.pop_front() is .Some(id) { change.drop.push(id) } }
+        if step.drops == 0 { b.plants -= 1 }
+        b.held -= step.drops
+    }
+    let near = Square { step: 0, cx: 0, cz: 0 }.gap(e.x - b.scanned.x, e.z - b.scanned.z) <= (8 * b.top).to_f64()
+    change.covered = near && !b.holes && b.plants == 0
+    change.settled = b.calm && b.steps.is_empty() && e == b.scanned
+}
+
+/// What the work has cost so far.
+pub fn tally(link: Mutex<Board>) -> Tally { link.with { mut b => b.tally } }
+
+/// Makes `work` return.
+pub fn stop(link: Mutex<Board>) { link.with { mut b => b.stop = true } }

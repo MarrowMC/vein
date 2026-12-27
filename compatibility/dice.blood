@@ -1,0 +1,83 @@
+namespace vein.compatibility
+
+/// Random numbers for one drawing. The same world and plant always throw the same.
+pub struct Dice { priv stream: vein.Stream, priv n: u64 = 0 }
+
+/// From 0 up to 1.
+pub fn Dice.next(mut d: Dice) -> f32 {
+    d.n += 1
+    vein.unit(d.stream.fork(d.n).key)
+}
+
+/// A whole number from 0 up to `n`.
+pub fn Dice.below(mut d: Dice, n: i64) -> i64 { if n <= 1 { 0 } else { std.num.min((d.next() * n.to_f32()).to_i64(), n - 1) } }
+
+/// Draws from a number as mods write it: plain, or a range with a shape.
+pub fn Dice.sample(mut d: Dice, c: std.json.Cursor) -> i64 fails { std.json.Bad } {
+    if !(c.kind()? is .Object) { return c.as_f64()?.to_i64() }
+    let lo = c.i64_or("min_inclusive", c.i64_or("min", 0)?)?
+    let hi = c.i64_or("max_inclusive", c.i64_or("max", lo)?)?
+    match c.str_or("type", "")? {
+        "minecraft:constant" => c.i64_or("value", 0)?
+        "minecraft:biased_to_bottom" => lo + d.below(d.below(hi - lo + 1) + 1)
+        "minecraft:trapezoid" => {
+            let side = (hi - lo - c.i64_or("plateau", 0)?) / 2
+            lo + d.below(hi - lo - side + 1) + d.below(side + 1)
+        }
+        "minecraft:clamped" => std.num.clamp(d.sample(c.field("source")?)?, lo, hi)
+        "minecraft:clamped_normal" => {
+            let bell = (d.next() + d.next() + d.next() - 1.5) * 2.0
+            std.num.clamp((c.f64_or("mean", 0.0)?.to_f32() + c.f64_or("deviation", 0.0)?.to_f32() * bell).to_i64(), lo, hi)
+        }
+        "minecraft:weighted_list" => {
+            let all = choices(c.field("distribution")?)?
+            d.sample(all[d.pick(all.map { a => a.weight })].what)?
+        }
+        _ => lo + d.below(hi - lo + 1)
+    }
+}
+
+/// The mean of such a number.
+priv fn usual(c: std.json.Cursor) -> f32 fails { std.json.Bad } {
+    let d = Dice { stream: vein.Stream { key: 1 } }
+    let sum: i64 = 0
+    for _ in 0..256 { sum += d.sample(c)? }
+    sum.to_f32() / 256.0
+}
+
+/// Draws a place in a list by weight.
+pub fn Dice.pick(mut d: Dice, weights: [f32]) -> u64 {
+    let all: f32 = 0.0
+    for w in weights { all += w }
+    let left = d.next() * all
+    for i in 0..weights.len() {
+        left -= weights[i]
+        if left < 0.0 { return i }
+    }
+    weights.len() - 1
+}
+
+/// One entry of a weighted list. Where a file gives no weight it is 1.
+priv struct Choice { what: std.json.Cursor, weight: f32 }
+
+priv fn choices(c: std.json.Cursor) -> Vec<Choice> fails { std.json.Bad } {
+    let out: Vec<Choice> = []
+    for i in 0..count_of(c)? {
+        let one = c.index(i)?
+        if one.kind()? is .Object {
+            if one.opt_field("data")? is .Some(d) {
+                out.push(Choice { what: d, weight: one.f64_or("weight", 1.0)?.to_f32() })
+                continue
+            }
+        }
+        out.push(Choice { what: one, weight: 1.0 })
+    }
+    out
+}
+
+priv fn count_of(list: std.json.Cursor) -> u64 fails { std.json.Bad } {
+    let all = list
+    let n: u64 = 0
+    while all.next_elem()? is .Some(_) { n += 1 }
+    n
+}

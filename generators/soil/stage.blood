@@ -1,0 +1,39 @@
+namespace vein.soil
+
+/// A skin of soil that thins with slope. Bare rock stays bare.
+pub layer Stage: vein.Soil {
+    fn blocks(_: vein.World, _: vein.Atlas, c: vein.Column, _: [vein.Feature], mut cube: vein.Cube) { lay_soil(c, mut cube) }
+}
+
+/// The last layer a cube knows the density of.
+const TOP: f32 = 47.0
+
+/// Goes down from the open air over each point. Rock that a face pushed out over the ground stays bare, and so does the
+/// ground beneath it.
+priv fn lay_soil(c: vein.Column, mut cube: vein.Cube) {
+    let run = cube.step.to_f32()
+    for z in 0..vein.CUBE_SIDE {
+        for x in 0..vein.CUBE_SIDE {
+            let at = c.at(x, z)
+            if c.top[at] == vein.ROCK { continue }
+            let ground = (c.height[at] - cube.y.to_f32()) / run
+            let depth = (c.soil[at] * (1.0 - c.slope[at] * 0.6) / run).max(1.0)
+            let open = (ground + 1.0 - 0.5 / run).ceil()
+            let low = (ground - depth - 1.0).max(0.0)
+            if open <= 0.0 || low >= vein.CUBE_SIDE.to_f32() { continue }
+            let y = open.min(TOP).to_u64()
+            if cube.density[cube.at(x, y, z)] > 0.0 { continue }
+            let over: f32 = 0.0
+            while over < depth && y.to_f32() > low {
+                y -= 1
+                let i = cube.at(x, y, z)
+                if cube.density[i] > 0.0 {
+                    if y < vein.CUBE_SIDE { cube.blocks[i] = if over == 0.0 { c.top[at] } else { c.under[at] } }
+                    over += 1.0
+                } else {
+                    over = 0.0
+                }
+            }
+        }
+    }
+}

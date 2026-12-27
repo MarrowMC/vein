@@ -1,0 +1,49 @@
+namespace vein.preview
+
+/// Cells along one side of a land tile, made of 2 x 2 columns.
+const LAND_CELLS: u64 = 64
+/// Heights cover one point more than the cells on the near sides and two on the far ones, colours one on each side.
+const HEIGHTS: u64 = LAND_CELLS + 3
+const COLORS: u64 = LAND_CELLS + 2
+
+/// Heights and water levels as numbers, then colours as red, green, blue and how much sky the ground sees.
+priv fn land_tile(l: vein.Land, s: Square) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let colors = vein.look.colors(l.world.catalog)
+    let from = HEIGHTS * HEIGHTS * 4
+    let out = std.Vec.filled<u8>(from * 2 + COLORS * COLORS * 4, 0)
+    for q in 0..4 {
+        let i = q % 2
+        let k = q / 2
+        let c = vein.engine.column(l, s.x * 2 + i.to_i64(), s.z * 2 + k.to_i64(), s.step)?
+        let first = c.at(0, 0) - vein.COLUMN_SIDE - 1
+        for z in k * 33..33 + k * 34 {
+            for x in i * 33..33 + i * 34 {
+                let at = first + (z - k * 32) * vein.COLUMN_SIDE + x - i * 32
+                let to = (z * HEIGHTS + x) * 4
+                out.put_u32_le(to, std.f32.to_bits(c.height[at]))
+                out.put_u32_le(from + to, std.f32.to_bits(c.water[at]))
+            }
+        }
+        let color = vein.look.ground(l.world, colors, c, 1)
+        for z in k * 33..33 + k * 33 {
+            for x in i * 33..33 + i * 33 {
+                let at = first + (z - k * 32) * vein.COLUMN_SIDE + x - i * 32
+                let to = from * 2 + (z * COLORS + x) * 4
+                let ink = color[(z - k * 32) * 34 + x - i * 32]
+                out[to] = (ink >> 16 & 255).to_u8()
+                out[to + 1] = (ink >> 8 & 255).to_u8()
+                out[to + 2] = (ink & 255).to_u8()
+                out[to + 3] = (openness(c, at) * 255.0).to_u8()
+            }
+        }
+    }
+    out
+}
+
+/// How much sky the ground sees, from 0 to 1: less in a hollow.
+priv fn openness(c: vein.Column, at: u64) -> f32 {
+    let g = c.height
+    let wide = vein.COLUMN_SIDE
+    let around = (g[at - 3] + g[at + 3] + g[at - 3 * wide] + g[at + 3 * wide]) * 0.25
+    (0.85 + (g[at] - around) / (c.step.to_f32() * 6.0)).max(0.4).min(1.0)
+}

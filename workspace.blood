@@ -1,0 +1,39 @@
+Workspace {
+    members: [
+        "api"
+        "engine"
+        "profiles"
+        "look"
+        "setup"
+        "horizon"
+        "tools/render"
+        "tools/vein"
+        "tools/preview"
+        "tools/bench"
+        "worlds"
+        "compatibility"
+        "integrations/minecraft"
+        "ports/regions_unexplored/growth"
+        "generators"
+        "generators/planet"
+        "generators/tectonics"
+        "generators/geology"
+        "generators/terrain"
+        "generators/climate"
+        "generators/erosion"
+        "generators/hydrology"
+        "generators/soil"
+        "generators/biomes"
+        "generators/caves"
+        "generators/minerals"
+        "generators/vegetation"
+        "generators/ecosystems"
+        "generators/civilizations"
+        "generators/structures"
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

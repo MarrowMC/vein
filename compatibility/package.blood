@@ -1,0 +1,9 @@
+Package {
+    name: "vein.compatibility"
+    deps: [
+        Dep { name: "vein" }
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

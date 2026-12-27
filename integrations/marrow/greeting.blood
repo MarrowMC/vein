@@ -1,0 +1,48 @@
+namespace vein.marrow
+
+/// What a server tells each player who joins, so that their game can make the same land.
+pub struct Greeting {
+    /// `vein.horizon.LAND` of the server.
+    pub land: u64
+    pub seed: u64
+    pub settings: Map<str, f32>
+}
+
+/// Counts up when the bytes below mean something else.
+const FORM: u16 = 1
+
+pub fn Greeting.write(g: Greeting) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u16_le(FORM)
+    b.push_u64_le(g.land)
+    b.push_u64_le(g.seed)
+    b.push_u16_le(g.settings.len().to_u16())
+    g.settings.for_each { name, value =>
+        b.push_byte(name.len().to_u8())
+        b.push_str(name)
+        b.push_u32_le(value.to_bits())
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Nothing when these bytes are not a greeting of this form.
+pub fn Greeting.read(from: [u8]) -> Option<Greeting> {
+    if from.len() < 20 || number(from, 0, 2) != FORM.to_u64() { return .None }
+    let settings: Map<str, f32> = Map.new()
+    let at: u64 = 20
+    for _ in 0..number(from, 18, 2) {
+        if at >= from.len() { return .None }
+        let end = at + 1 + from[at].to_u64()
+        if end + 4 > from.len() { return .None }
+        let name = std.text.from_utf8_slice(from[at + 1..end]) catch { std.Malformed { .. } => return .None }
+        settings.insert(move name, std.f32.from_bits(number(from, end, 4).to_u32()))
+        at = end + 4
+    }
+    .Some(Greeting { land: number(from, 2, 8), seed: number(from, 10, 8), settings: move settings })
+}
+
+priv fn number(from: [u8], at: u64, bytes: u64) -> u64 {
+    let n: u64 = 0
+    for b in 0..bytes { n |= from[at + b].to_u64() << (b * 8).to_u32() }
+    n
+}

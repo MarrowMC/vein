@@ -1,0 +1,64 @@
+namespace vein.marrow
+
+const ROW: f32 = 17.0
+
+/// Every setting under the name of its group, in place of the panel, with a line to search them.
+fn Screen.everything(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
+    label("", "All settings", r.x, r.y, FAINT)
+    if !s.changed.is_empty() && button("vein.reset", "Reset", false, marrow.rect(r.x + r.w - 38.0, r.y - 3.0, 38.0, 14.0)) {
+        let own = s.preset
+        s.pick(own)
+    }
+    let e = field("vein.search", s.search, "Search", marrow.rect(r.x, r.y + 13.0, r.w, 15.0), 0)
+    s.typing = e.focused
+    if e.changed { s.search = e.value.clone() }
+    s.list(marrow.rect(r.x, r.y + 32.0, r.w, r.h - 50.0))
+    if button("vein.back", "Back", false, marrow.rect(r.x, r.y + r.h - 14.0, r.w, 14.0)) {
+        s.advanced = false
+        s.typing = false
+    }
+}
+
+priv fn Screen.list(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
+    let wanted = std.text.ascii_lower_str(s.search.clone())
+    let high: f32 = 0.0
+    for g in s.groups {
+        let own = g.dials.filter({ d => fits(g, d, wanted) }).len()
+        if own > 0 { high += 14.0 + own.to_f32() * ROW }
+    }
+    if high == 0.0 { return label("", "Nothing by that name.", r.x, r.y + 2.0, FAINT) }
+    let down = marrow.UiV2.scroll_offset("vein.list", r, high, r.h, ROW)
+    let next: Option<(str, f32)> = .None
+    let y = r.y - down
+    marrow.UiV2.push_clip(r)
+    for g in s.groups {
+        let first = true
+        for d in g.dials {
+            if !fits(g, d, wanted) { continue }
+            if first {
+                if y > r.y - 14.0 && y < r.y + r.h { label("", g.title, r.x, y + 3.0, ACCENT) }
+                y += 14.0
+                first = false
+            }
+            let row = marrow.rect(r.x, y, r.w - 6.0, 14.0)
+            y += ROW
+            if row.y + ROW <= r.y || row.y >= r.y + r.h { continue }
+            let v = s.value(d)
+            if slider(d, d.title, vein.setup.short(s.comes_out(d.knob.name, v)), stand_of(d, v), row) is .Some(t) { next = .Some((d.knob.name.clone(), value_at(d, t))) }
+            if marrow.UiV2.hit_test(row) { marrow.UiV2.tooltip("vein.help", d.knob.help) }
+        }
+    }
+    marrow.UiV2.pop_clip()
+    if high > r.h {
+        flat(marrow.rect(r.x + r.w - 2.0, r.y, 2.0, r.h), 0xFFFFFF14)
+        flat(marrow.rect(r.x + r.w - 2.0, r.y + down / high * r.h, 2.0, r.h * r.h / high), 0xFFFFFF60)
+    }
+    if next is .Some((knob, v)) { s.turn_dial(knob, v) }
+}
+
+/// Whether a setting has the word that is searched for in its name, its group or its help.
+priv fn fits(g: vein.setup.Group, d: vein.setup.Dial, wanted: str) -> bool {
+    if decided(d.knob.name) { return false }
+    if wanted.is_empty() { return true }
+    std.text.ascii_lower_str("${d.title} ${g.title} ${d.knob.help}").contains(wanted)
+}

@@ -1,0 +1,69 @@
+namespace vein.look
+
+const STRAW: u32 = 0xa0924e
+const MEADOW: u32 = 0x66803f
+const LUSH: u32 = 0x426338
+const HEATH: u32 = 0x6d7248
+const WOODS: u32 = 0x2f4a24
+
+/// One colour for each material: the flat ones that mods gave.
+pub fn colors(c: vein.Catalog) -> Vec<u32> { [m.color for m in c.materials] }
+
+/// Colours of the 32 x 32 points of a square and `rim` more on each side, at most 4, without light: what lies on top, with grass that follows heat and rain.
+pub fn ground(w: vein.World, colors: [u32], c: vein.Column, rim: u64) -> Vec<u32> {
+    let patch = std.Vec.filled<f32>(vein.COLUMN_AREA, 0.0)
+    let mottle = vein.Noise { stream: w.stream("render.mottle"), period: (c.step.to_f32() * 24.0).max(140.0), octaves: 3 }
+    mottle.fill2(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    let side = 32 + 2 * rim
+    let color = std.Vec.filled<u32>(side * side, 0)
+    let first = c.at(0, 0) - rim * vein.COLUMN_SIDE - rim
+    for z in 0..side { for x in 0..side { color[z * side + x] = cover(w, colors, c, patch, first + z * vein.COLUMN_SIDE + x) } }
+    if c.extra.find("vegetation.canopy") is .Some(woods) {
+        for z in 0..side { for x in 0..side {
+            let at = first + z * vein.COLUMN_SIDE + x
+            color[z * side + x] = blend(color[z * side + x], shade(WOODS, 1.0 + patch[at] * 0.25), woods[at] * 0.85)
+        } }
+    }
+    color
+}
+
+/// Colour of the point `at` of a square. `patch` holds a number from -1 to 1 for each point, which mottles it.
+pub fn cover(w: vein.World, colors: [u32], c: vein.Column, patch: [f32], at: u64) -> u32 {
+    let rough = patch[at]
+    let top = c.top[at].to_u64()
+    let color = if c.top[at] == vein.ROCK {
+        stone(colors[c.bedrock[at].to_u64()], c.height[at] + rough * 14.0)
+    } else if w.catalog.materials[top].tint {
+        let own = w.catalog.biomes[c.biome[at].to_u64()].color
+        blend(grass(c.temperature[at], c.rain[at] * (1.0 + rough * 0.35)), own, 0.35)
+    } else {
+        colors[top]
+    }
+    shade(color, 1.0 + rough * 0.13)
+}
+
+priv fn grass(temperature: f32, rain: f32) -> u32 {
+    let green = blend(blend(STRAW, MEADOW, ease(180.0, 900.0, rain)), LUSH, ease(900.0, 2100.0, rain))
+    blend(green, HEATH, ease(7.0, -3.0, temperature) * 0.8)
+}
+
+/// Rock in beds of slightly different tone, so that height shows on a bare wall.
+pub fn stone(base: u32, y: f32) -> u32 {
+    let thick = tone((y / 23.0).floor().to_i64(), 11)
+    let thin = tone((y / 5.0).floor().to_i64(), 29)
+    let warm = blend(base, 0x9a8468, 0.18 + thick * 0.3)
+    shade(warm, 0.84 + thick * 0.2 + thin * 0.1)
+}
+
+/// A number from 0 to 1 that belongs to a pair of whole numbers.
+@overflow(wrap) pub fn tone(a: i64, b: i64) -> f32 {
+    let h = a * 73856093 + b * 19349663
+    h = (h ^ (h >> 13)) * 1274126177
+    ((h ^ (h >> 16)) & 1023).to_f32() / 1023.0
+}
+
+/// 0 at `from`, 1 at `to`, smooth between. `from` may be the larger one.
+pub fn ease(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}

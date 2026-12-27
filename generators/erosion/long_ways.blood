@@ -1,0 +1,44 @@
+namespace vein.erosion
+
+/// Wears the realm down on a grid with a quarter of the points, where rivers find their long ways cheaply. Gives the
+/// ground from which streams on the full grid should start: `first`, with the valleys of those rivers in it.
+priv fn long_ways(g: Ground, spots: [Spot], kind: [u8], bits: [u64], first: [f32], rounds: u64) -> Vec<f32>
+    needs { std.tasks.Tasks } {
+    let side = g.side / 2
+    let n = side * side
+    let less = Ground { side, cell: g.cell * 2.0, bite: std.Vec.filled<f32>(n, 0.0), wet: std.Vec.filled<f32>(n, 0.0), bands: g.bands.clone() }
+    let few = std.Vec.filled<Spot>(n, spots[0])
+    let ends = std.Vec.filled<u8>(n, OUTSIDE)
+    let bent = std.Vec.filled<u64>(n, 0)
+    let h = std.Vec.filled<f32>(n, 0.0)
+    for k in 1..side - 1 {
+        for i in 1..side - 1 {
+            let c = k * side + i
+            let from = 2 * k * g.side + 2 * i
+            for at in [from, from + 1, from + g.side, from + g.side + 1] {
+                less.wet[c] += g.wet[at]
+                // An outlet on land is a single point, so it must not fall between the points of this grid.
+                if kind[at] == BASE && spots[at].target > 0.0 { from = at }
+            }
+            less.bite[c] = g.bite[from]
+            few[c] = spots[from]
+            ends[c] = kind[from]
+            bent[c] = bits[from]
+            h[c] = first[from]
+        }
+    }
+    let d = new_drainage(side, move ends, move bent)
+    wear(mut d, less, mut few, mut h, rounds)
+    let out = std.Vec.filled<f32>(first.len(), 0.0)
+    std.tasks.par_for_chunks_mut(mut out, g.side) { k, mut row =>
+        for i in 0..row.len() {
+            let at = k * g.side + i
+            let worn: f32 = 0.0
+            for c in [k / 2 * side + i / 2, k / 2 * side + (i + 1) / 2, (k + 1) / 2 * side + i / 2, (k + 1) / 2 * side + (i + 1) / 2] {
+                if c < n && d.kind[c] == LAND { worn += h[c] - few[c].target }
+            }
+            row[i] = spots[at].target + worn * 0.25 + (first[at] - spots[at].target) * 0.15
+        }
+    }
+    out
+}

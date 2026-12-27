@@ -1,0 +1,64 @@
+namespace vein.marrow
+
+/// Marrow calls this when a dimension opens, for each piece of each chunk, and when the dimension closes.
+pub fn on_chunk_gen() needs { marrow.ChunkGen, std.tasks.Tasks } {
+    let call = marrow.ChunkGen.call()
+    provide { vein.standard.Stages } {
+        match call.phase {
+            .Claim => if call.dim == marrow.chunk_dim_hash(DIMENSION) { claim(call) }
+            .Fill => fill(call)
+            .Release => close(call.state)
+            .None => {}
+        }
+    }
+}
+
+priv fn claim(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
+    // Without a world, Marrow leaves the dimension to the game.
+    let .Some(w) = world_of(call) else { return }
+    let p = vein.minecraft.Palette.new(w.catalog, { n => marrow.ChunkGen.add_block(n) }, { n => marrow.ChunkGen.add_biome(n) })
+    let land = vein.Land.new(move w)
+    if call.wants_spawn {
+        if (try vein.engine.spawn(mut land)) is .Ok(s) { marrow.ChunkGen.spawn_at(s.x.to_i32(), s.z.to_i32()) }
+    }
+    match std.hot.try_box_new_shared(vein.minecraft.Live.open(move land, move p)) {
+        .Ok(state) => marrow.ChunkGen.claim(state)
+        .Err(l) => l.release()
+    }
+}
+
+/// The world with the settings kept in it, as high and as deep as the game has it.
+fn world_of(call: marrow.ChunkCall) -> Option<vein.World> needs { marrow.ChunkGen, vein.Pipeline } {
+    let bottom = call.world_min_y.to_i64()
+    world_with(call.seed, settings(kept_for_dimension(), bottom, bottom + call.world_height.to_i64()))
+}
+
+priv fn fill(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
+    let l = handle(call.state)
+    let x = call.chunk_x.to_i64()
+    let z = call.chunk_z.to_i64()
+    l.fill(x, z, call.min_y.to_i64(), call.sections.to_u64()) { s, blocks =>
+        let _ = if blocks.len() == 1 { marrow.ChunkGen.fill_blocks(s.to_u32(), blocks[0]) }
+            else { marrow.ChunkGen.set_blocks(s.to_u32(), blocks) }
+    }
+    let flat = l.biomes(x, z)
+    let cells = [0u16; 64]
+    for i in 0..64 { cells[i] = flat[i % 16] }
+    for s in 0..call.sections { let _ = marrow.ChunkGen.set_biomes(s, cells) }
+    l.release()
+}
+
+/// The box lets in one thread at a time, just long enough to take a handle on the world.
+priv fn handle(state: u64) -> vein.minecraft.Live {
+    loop {
+        let free = std.hot.try_with_box<vein.minecraft.Live, vein.minecraft.Live>(state) { l => l.share() }
+        match move free {
+            .Some(l) => return move l
+            .None => continue()
+        }
+    }
+}
+
+priv fn close(state: u64) {
+    if std.hot.try_box_into_inner<vein.minecraft.Live>(state) is .Some(l) { l.release() }
+}

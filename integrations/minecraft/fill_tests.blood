@@ -1,0 +1,72 @@
+namespace vein.minecraft
+
+const SEED: u64 = 7
+/// Bedrock is the first block a palette names.
+const BEDROCK: u16 = 1
+
+priv fn world() -> vein.World needs { vein.Pipeline } fails { vein.engine.BadSetting } {
+    let settings: Map<str, f32> = Map.new()
+    settings.insert("terrain.peak_height", 1850.0)
+    settings.insert("terrain.ocean_depth", 1750.0)
+    vein.engine.open("test", SEED, settings)?
+}
+
+/// Each name gets the next number, as Marrow gives them out.
+priv fn palette(w: vein.World) -> Palette {
+    let blocks: u16 = 0
+    let biomes: u16 = 0
+    Palette.new(w.catalog, { _ => { blocks += 1; blocks } }, { _ => { biomes += 1; biomes - 1 } })
+}
+
+priv fn opened(move w: vein.World) -> Live {
+    let p = palette(w)
+    Live.open(vein.Land.new(move w), move p)
+}
+
+/// A chunk from the floor of the world to its ceiling, put together from windows of 24 sections.
+priv fn chunk(l: Live, x: i64, z: i64) -> Vec<u16> needs { vein.Pipeline } {
+    let out = std.Vec.filled<u16>(254 * 4096, 0)
+    for w in 0..11 {
+        let first = w * 24
+        l.fill(x, z, -2032 + first.to_i64() * 16, std.num.min(24, 254 - first)) { s, blocks =>
+            let from = (first + s) * 4096
+            for i in 0..4096 { out[from + i] = blocks[if blocks.len() == 1 { 0 } else { i }] }
+        }
+    }
+    out
+}
+
+test "chunks filled by many threads at once equal those filled one by one" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let again = world()?
+        let l = opened(world()?)
+        let jobs = [i for i in 0..24u64]
+        // The second half lies 40 realms away, so the land grows while other chunks are filled.
+        let place = [if i < 12 { i.to_i64() } else { 80000 + i.to_i64() } for i in jobs]
+        let many = std.tasks.par_map_dynamic(place, 1) { x => chunk(l, x, 5) }
+        let one = opened(move again)
+        for i in 0..24 { assert chunk(one, place[23 - i], 5) == many[23 - i] }
+        l.release()
+        one.release()
+    }
+}
+
+test "a chunk stands on bedrock and matches the cubes of the engine" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let land = vein.Land.new(world()?)
+        vein.engine.reach(mut land, -2, 3, 1, 1, 1)
+        let c = vein.engine.column(land, -2, 3, 1)?
+        let l = opened(world()?)
+        let got = chunk(l, -3, 6)
+        l.release()
+        for i in 0..256 { assert got[i] == BEDROCK }
+        for z in 0..16 {
+            for x in 0..16 {
+                let ground = c.height[c.at(x + 16, z)]
+                let top: i64 = -2033
+                for y in 0..4064 { if got[(y * 16 + z) * 16 + x] != 0 { top = y.to_i64() - 2032 } }
+                assert top.to_f32() >= ground.max(c.water[c.at(x + 16, z)]).min(2031.0) - c.below - 2.0
+            }
+        }
+    }
+}

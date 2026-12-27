@@ -1,0 +1,140 @@
+namespace vein.compatibility
+
+@derive(Copy) priv struct Known { kind: vein.MaterialKind, color: u32 }
+
+/// Kind and usual colour of the game's own blocks that mods build with. `.Air` when it is not in the list. The colours are
+/// our own estimates, so no file of the game is needed.
+priv fn game_block(name: str) -> Known {
+    match name {
+        "oak_log" => ground(.Wood, 0x6d5533)
+        "spruce_log" => ground(.Wood, 0x3b2611)
+        "birch_log" => ground(.Wood, 0xd8d7d2)
+        "jungle_log" => ground(.Wood, 0x554419)
+        "acacia_log" => ground(.Wood, 0x676157)
+        "dark_oak_log" => ground(.Wood, 0x3c2f1a)
+        "cherry_log" => ground(.Wood, 0x37212c)
+        "mushroom_stem" => ground(.Wood, 0xcbc4b9)
+        "oak_leaves" => ground(.Leaf, 0x4a7a2a)
+        "spruce_leaves" => ground(.Leaf, 0x3b5f3b)
+        "birch_leaves" => ground(.Leaf, 0x5f7f42)
+        "jungle_leaves" => ground(.Leaf, 0x3a8a1c)
+        "acacia_leaves" => ground(.Leaf, 0x6d8a35)
+        "dark_oak_leaves" => ground(.Leaf, 0x3c6a22)
+        "cherry_leaves" => ground(.Leaf, 0xe5adc2)
+        "brown_mushroom_block" => ground(.Leaf, 0x957051)
+        "red_mushroom_block" => ground(.Leaf, 0xc82e2d)
+        "short_grass" => plant(0x6f9a48)
+        "tall_grass" => plant(0x6f9a48)
+        "fern" => plant(0x5f8a42)
+        "large_fern" => plant(0x5f8a42)
+        "moss_carpet" => plant(0x596e2d)
+        "cactus" => plant(0x557f2b)
+        "pumpkin" => plant(0xc67618)
+        "carved_pumpkin" => plant(0x965011)
+        "dandelion" => plant(0x93ac2b)
+        "poppy" => plant(0x803f24)
+        "allium" => plant(0x9e89b7)
+        "azure_bluet" => plant(0xa9cd7f)
+        "blue_orchid" => plant(0x2fa3a8)
+        "cornflower" => plant(0x4f7992)
+        "lilac" => plant(0x9a7c93)
+        "lily_of_the_valley" => plant(0x7baf5f)
+        "orange_tulip" => plant(0x5d8e1e)
+        "oxeye_daisy" => plant(0xb3ca8f)
+        "peony" => plant(0x827e8b)
+        "pink_tulip" => plant(0x639d4e)
+        "red_tulip" => plant(0x597f20)
+        "white_tulip" => plant(0x5da447)
+        "rose_bush" => plant(0x834f25)
+        "water" => ground(.Fluid, 0x2f5fb0)
+        "rock" => ground(.Rock, 0x7d7d7d)
+        "basalt" => ground(.Rock, 0x504f54)
+        "smooth_basalt" => ground(.Rock, 0x48484e)
+        "calcite" => ground(.Rock, 0xdfe0dc)
+        "cobblestone" => ground(.Rock, 0x7f7f7f)
+        "deepslate" => ground(.Rock, 0x505053)
+        "red_sandstone" => ground(.Rock, 0xb5621f)
+        "sandstone" => ground(.Rock, 0xd8cb9b)
+        "terracotta" => ground(.Rock, 0x985e43)
+        "magma_block" => ground(.Rock, 0x8e3f1f)
+        "blue_ice" => ground(.Rock, 0x74a8fd)
+        "packed_ice" => ground(.Rock, 0x8eb4fa)
+        "ice" => ground(.Rock, 0x91b7fd)
+        "red_sand" => ground(.Loose, 0xbe6621)
+        "sand" => ground(.Loose, 0xd9cc94)
+        "gravel" => ground(.Loose, 0x8a8583)
+        "snow" => ground(.Loose, 0xf2f6fa)
+        "snow_layer" => ground(.Loose, 0xf2f6fa)
+        "powder_snow" => ground(.Loose, 0xf8fdfd)
+        "grass" => ground(.Soil, 0x6a9b4b)
+        "dirt" => ground(.Soil, 0x7a5a3c)
+        "coarse_dirt" => ground(.Soil, 0x77553b)
+        "podzol" => ground(.Soil, 0x5b3f1c)
+        "moss_block" => ground(.Soil, 0x596e2d)
+        "mud" => ground(.Soil, 0x3c3a3d)
+        "mycelium" => ground(.Soil, 0x6f6365)
+        _ => ground(.Air, 0x7f7f7f)
+    }
+}
+
+priv fn plant(color: u32) -> Known { Known { kind: .Plant, color } }
+
+priv fn ground(kind: vein.MaterialKind, color: u32) -> Known { Known { kind, color } }
+
+/// Where a biome belongs: °C, mm of rain a year and blocks above the sea.
+@derive(Copy) priv struct Home { temperature: vein.Span, rain: vein.Span, height: vein.Span }
+
+const LAND: vein.Span = vein.Span { lo: 1.0, hi: 100000.0 }
+
+/// The homes of the game's own biomes, which mods name when they put theirs in the same places.
+priv fn home_of(biome: str) -> Option<Home> {
+    match split_id(biome).1 {
+        "plains" => home(3.0, 24.0, 300.0, 1100.0, LAND)
+        "sunflower_plains" => home(7.0, 20.0, 400.0, 900.0, LAND)
+        "flower_forest" => home(7.0, 18.0, 700.0, 1400.0, LAND)
+        "forest" => home(3.0, 22.0, 700.0, 2000.0, LAND)
+        "birch_forest" => home(5.0, 16.0, 800.0, 1700.0, LAND)
+        "old_growth_birch_forest" => home(5.0, 16.0, 900.0, 1900.0, LAND)
+        "dark_forest" => home(5.0, 17.0, 1100.0, 9000.0, LAND)
+        "taiga" => home(-3.0, 7.0, 500.0, 9000.0, LAND)
+        "snowy_taiga" => home(-12.0, -3.0, 400.0, 9000.0, LAND)
+        "old_growth_pine_taiga" => home(0.0, 9.0, 900.0, 9000.0, LAND)
+        "old_growth_spruce_taiga" => home(0.0, 9.0, 1100.0, 9000.0, LAND)
+        "snowy_plains" => home(-25.0, -3.0, 0.0, 900.0, LAND)
+        "ice_spikes" => home(-40.0, -8.0, 0.0, 500.0, LAND)
+        "grove" => home(-9.0, 2.0, 500.0, 9000.0, vein.Span { lo: 250.0, hi: 100000.0 })
+        "meadow" => home(1.0, 13.0, 500.0, 2000.0, vein.Span { lo: 200.0, hi: 100000.0 })
+        "cherry_grove" => home(5.0, 15.0, 700.0, 1800.0, vein.Span { lo: 150.0, hi: 100000.0 })
+        "windswept_forest" => home(-2.0, 9.0, 600.0, 9000.0, vein.Span { lo: 150.0, hi: 100000.0 })
+        "savanna" => home(20.0, 60.0, 300.0, 1000.0, LAND)
+        "savanna_plateau" => home(20.0, 60.0, 300.0, 1000.0, vein.Span { lo: 100.0, hi: 100000.0 })
+        "windswept_savanna" => home(18.0, 60.0, 300.0, 1100.0, vein.Span { lo: 150.0, hi: 100000.0 })
+        "jungle" => home(22.0, 60.0, 1500.0, 9000.0, LAND)
+        "bamboo_jungle" => home(21.0, 60.0, 1700.0, 9000.0, LAND)
+        "sparse_jungle" => home(21.0, 60.0, 1100.0, 1900.0, LAND)
+        "desert" => home(15.0, 60.0, 0.0, 300.0, LAND)
+        "badlands" => home(17.0, 60.0, 0.0, 250.0, vein.Span { lo: 60.0, hi: 100000.0 })
+        "wooded_badlands" => home(17.0, 60.0, 200.0, 500.0, vein.Span { lo: 60.0, hi: 100000.0 })
+        "swamp" => home(5.0, 24.0, 800.0, 9000.0, vein.Span { lo: 0.0, hi: 14.0 })
+        "mangrove_swamp" => home(22.0, 60.0, 900.0, 9000.0, vein.Span { lo: 0.0, hi: 10.0 })
+        "mushroom_fields" => home(8.0, 24.0, 900.0, 9000.0, vein.Span { lo: 1.0, hi: 60.0 })
+        "beach" => home(5.0, 60.0, 0.0, 9000.0, vein.Span { lo: -2.0, hi: 5.0 })
+        "snowy_beach" => home(-40.0, 0.0, 0.0, 9000.0, vein.Span { lo: -2.0, hi: 5.0 })
+        "warm_ocean" => home(22.0, 60.0, 0.0, 9000.0, vein.Span { lo: -60.0, hi: -2.0 })
+        "ocean" => home(3.0, 22.0, 0.0, 9000.0, vein.Span { lo: -100.0, hi: -2.0 })
+        "deep_frozen_ocean" => home(-60.0, 0.0, 0.0, 9000.0, vein.Span { lo: -100000.0, hi: -40.0 })
+        _ => .None
+    }
+}
+
+priv fn home(cold: f32, warm: f32, dry: f32, wet: f32, height: vein.Span) -> Option<Home> {
+    .Some(Home { temperature: vein.Span { lo: cold, hi: warm }, rain: vein.Span { lo: dry, hi: wet }, height })
+}
+
+/// Whether a plant of the game is two blocks high.
+priv fn is_double(name: str) -> bool {
+    match name {
+        "tall_grass" | "large_fern" | "sunflower" | "lilac" | "rose_bush" | "peony" => true
+        _ => false
+    }
+}

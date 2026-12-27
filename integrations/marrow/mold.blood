@@ -1,0 +1,105 @@
+namespace vein.marrow
+
+/// Turns sheets into meshes. Use one again for each sheet, so that nothing is allocated.
+pub struct Mold {
+    /// Vertices as Marrow takes them: place (3 x f32), normal and tangent (4 x i16), texture place (2 x u16), joints and
+    /// weights (4 x u8 each).
+    pub verts: Vec<u8>
+    pub indices: Vec<u32>
+    /// `Sheet.top` at each point of the sheet.
+    priv top: Vec<f32>
+}
+
+/// Squares along one side of a sheet.
+const ACROSS: u64 = vein.horizon.SIDE - 2 * vein.horizon.PAD - 1
+const VERTEX: u64 = 32
+const QUADS: u64 = ACROSS * ACROSS + 4 * ACROSS
+/// The game's water over sand, and over the dark.
+const SHOAL: u32 = 0x59709a
+const DEEP: u32 = 0x1f3a70
+/// Depth in blocks at which water is as dark as it gets.
+const DARK_DEPTH: f32 = 15.0
+
+/// A corner of a square: its point on the sheet, and how far below the surface it lies.
+@derive(Copy) priv struct Corner { i: u64, k: u64, down: f32 }
+
+pub fn Mold.new() -> Mold {
+    let verts = std.Vec.filled<u8>(QUADS * 4 * VERTEX, 0)
+    for v in 0..QUADS * 4 {
+        // Straight up, also on the walls, which then match the land they hang from.
+        verts[v * VERTEX + 14] = 0xff
+        verts[v * VERTEX + 15] = 0x7f
+        verts[v * VERTEX + 28] = 255
+    }
+    let indices: Vec<u32> = Vec.with_capacity(QUADS * 6)
+    for q in 0..QUADS { for c in [0u32, 1, 2, 0, 2, 3] { indices.push(q.to_u32() * 4 + c) } }
+    Mold { verts: move verts, indices: move indices, top: std.Vec.filled<f32>(vein.horizon.SIDE * vein.horizon.SIDE, 0.0) }
+}
+
+/// Makes `verts` the surface of `s`, seen from the sheet's corner at height 0. Walls hang from its edges to well under
+/// the ground, because the sheet beside it may be coarser, or without this one's woods, and leave a gap.
+pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
+    let side = vein.horizon.SIDE
+    for k in 0..side { for i in 0..side { m.top[k * side + i] = s.top(i, k) } }
+    let step = s.at.step.to_f32()
+    let hang = step * 8.0 + 16.0 + most_rise(s)
+    let q: u64 = 0
+    for k in 0..ACROSS {
+        for i in 0..ACROSS {
+            let paint = place_of(m.color(s, i, k))
+            m.quad(q, step, paint, [Corner { i, k, down: 0.0 }, Corner { i, k: k + 1, down: 0.0 }, Corner { i: i + 1, k: k + 1, down: 0.0 }, Corner { i: i + 1, k, down: 0.0 }])
+            q += 1
+        }
+    }
+    for n in 0..ACROSS {
+        m.wall(q, step, hang, place_of(m.color(s, n, 0)), n, 0, n + 1, 0)
+        m.wall(q + 1, step, hang, place_of(m.color(s, n, ACROSS - 1)), n + 1, ACROSS, n, ACROSS)
+        m.wall(q + 2, step, hang, place_of(m.color(s, 0, n)), 0, n + 1, 0, n)
+        m.wall(q + 3, step, hang, place_of(m.color(s, ACROSS - 1, n)), ACROSS, n, ACROSS, n + 1)
+        q += 4
+    }
+}
+
+/// How far the highest plant at the sheet's edges rises.
+priv fn most_rise(s: vein.horizon.Sheet) -> f32 {
+    let most: f32 = 0.0
+    let lo = vein.horizon.PAD
+    let hi = lo + ACROSS
+    for n in lo..=hi { most = most.max(s.rise(n, lo)).max(s.rise(n, hi)).max(s.rise(lo, n)).max(s.rise(hi, n)) }
+    most
+}
+
+priv fn Mold.wall(mut m: Mold, q: u64, step: f32, hang: f32, paint: u32, i0: u64, k0: u64, i1: u64, k1: u64) {
+    m.quad(q, step, paint, [Corner { i: i0, k: k0, down: 0.0 }, Corner { i: i1, k: k1, down: 0.0 }, Corner { i: i1, k: k1, down: hang }, Corner { i: i0, k: k0, down: hang }])
+}
+
+priv fn Mold.quad(mut m: Mold, q: u64, step: f32, paint: u32, corners: [Corner; 4]) {
+    for n in 0..4 {
+        let c = corners[n]
+        let at = (q * 4 + n) * VERTEX
+        let y = m.top[(c.k + vein.horizon.PAD) * vein.horizon.SIDE + c.i + vein.horizon.PAD] - c.down
+        put(mut m.verts, at, (c.i.to_f32() * step).to_bits())
+        put(mut m.verts, at + 4, y.to_bits())
+        put(mut m.verts, at + 8, (c.k.to_f32() * step).to_bits())
+        put(mut m.verts, at + 20, paint)
+    }
+}
+
+/// Colour of a square of the sheet. The game lights the top of a block fully and its sides less, and a slope shows as
+/// much of its sides as it is steep.
+priv fn Mold.color(m: Mold, s: vein.horizon.Sheet, i: u64, k: u64) -> u32 {
+    let side = vein.horizon.SIDE
+    let x = i + vein.horizon.PAD
+    let z = k + vein.horizon.PAD
+    let at = z * side + x
+    let depth = s.water(x, z) - s.height(x, z)
+    if depth > 0.0 && s.rise(x, z) == 0.0 { return vein.look.blend(SHOAL, DEEP, (depth / DARK_DEPTH).min(1.0).sqrt()) }
+    let run = 2.0 * s.at.step.to_f32()
+    let dx = (m.top[at + 1] - m.top[at - 1]).abs() / run
+    let dz = (m.top[at + side] - m.top[at - side]).abs() / run
+    vein.look.shade(s.color(x, z), (1.0 + dx * 0.6 + dz * 0.8) / (1.0 + dx + dz))
+}
+
+priv fn put(mut to: Vec<u8>, at: u64, word: u32) {
+    for b in 0..4 { to[at + b] = ((word >> (b * 8).to_u32()) & 255).to_u8() }
+}

@@ -1,0 +1,85 @@
+namespace vein.minecraft
+
+/// The block state a material becomes. A material whose own name holds a colon, such as `mymod:marble`, is that block.
+pub fn block_of(m: vein.Material) -> str {
+    if m.name.contains(":") { return m.name.clone() }
+    match m.name {
+        "grass" => "minecraft:grass_block[snowy=false]"
+        "dirt" => "minecraft:dirt"
+        "sand" => "minecraft:sand"
+        "snow" => "minecraft:snow_block"
+        "gravel" => "minecraft:gravel"
+        "coarse_dirt" => "minecraft:coarse_dirt"
+        "podzol" => "minecraft:podzol[snowy=false]"
+        "moss" => "minecraft:moss_block"
+        "mud" => "minecraft:mud"
+        "clay" => "minecraft:clay"
+        "sandstone" => "minecraft:sandstone"
+        "packed_ice" => "minecraft:packed_ice"
+        "coal_ore" => "minecraft:coal_ore"
+        "iron_ore" => "minecraft:iron_ore"
+        "copper_ore" => "minecraft:copper_ore"
+        "gold_ore" => "minecraft:gold_ore"
+        "redstone_ore" => "minecraft:redstone_ore[lit=false]"
+        "lapis_ore" => "minecraft:lapis_ore"
+        "diamond_ore" => "minecraft:diamond_ore"
+        "emerald_ore" => "minecraft:emerald_ore"
+        "cobblestone" => "minecraft:cobblestone"
+        "mossy_cobblestone" => "minecraft:mossy_cobblestone"
+        "sweet_berry_bush" => "minecraft:sweet_berry_bush[age=3]"
+        "leaf_litter" => "minecraft:leaf_litter[facing=north,segment_amount=4]"
+        "cactus" => "minecraft:cactus[age=0]"
+        "kelp" => "minecraft:kelp[age=25]"
+        "tall_grass" | "large_fern" | "lilac" | "peony" | "sunflower" | "tall_seagrass" => "minecraft:${m.name}[half=lower]"
+        _ => match m.kind {
+            .Air => "minecraft:air"
+            .Fluid => "minecraft:water[level=0]"
+            .Loose => "minecraft:gravel"
+            .Soil => "minecraft:dirt"
+            .Wood => "minecraft:${m.name}[axis=y]"
+            .Leaf => "minecraft:${m.name}[distance=1,persistent=false,waterlogged=false]"
+            .Plant => if m.name.ends_with("_top") { "minecraft:${m.name[0..m.name.len() - 4]}[half=upper]" } else { "minecraft:${m.name}" }
+            _ => "minecraft:stone"
+        }
+    }
+}
+
+/// The block state a material becomes far below the sea, where rock and the ores in it are deepslate.
+pub fn deep_block_of(m: vein.Material) -> str {
+    let name = block_of(m)
+    if name == "minecraft:stone" { return "minecraft:deepslate[axis=y]" }
+    for ore in ["coal", "iron", "copper", "gold", "redstone", "lapis", "diamond", "emerald"] {
+        if name.starts_with("minecraft:${ore}_ore") { return name.replace("minecraft:", "minecraft:deepslate_") }
+    }
+    name
+}
+
+priv struct Climate { name: str, temperature: f32, rain: f32 }
+
+/// The game's biome for one of Vein's: the one whose heat and rain lie nearest to its range.
+pub fn biome_of(b: vein.Biome) -> str {
+    if b.name.contains(":") { return b.name.clone() }
+    if b.height.hi < 4.0 { return "minecraft:ocean" }
+    let known = [
+        Climate { name: "minecraft:plains", temperature: 13.0, rain: 700.0 }
+        Climate { name: "minecraft:forest", temperature: 13.0, rain: 1300.0 }
+        Climate { name: "minecraft:desert", temperature: 28.0, rain: 100.0 }
+        Climate { name: "minecraft:savanna", temperature: 27.0, rain: 800.0 }
+        Climate { name: "minecraft:jungle", temperature: 27.0, rain: 2800.0 }
+        Climate { name: "minecraft:taiga", temperature: 5.0, rain: 800.0 }
+        Climate { name: "minecraft:snowy_taiga", temperature: -3.0, rain: 600.0 }
+        Climate { name: "minecraft:snowy_plains", temperature: -15.0, rain: 200.0 }
+    ]
+    let best: u64 = 0
+    let least = std.f32.INFINITY
+    for i in 0..known.len() {
+        let far = outside(b.temperature, known[i].temperature) / 10.0 + outside(b.rain, known[i].rain) / 1000.0
+        if far < least {
+            least = far
+            best = i
+        }
+    }
+    known[best].name.clone()
+}
+
+priv fn outside(s: vein.Span, x: f32) -> f32 { (s.lo - x).max(x - s.hi).max(0.0) }

@@ -1,0 +1,50 @@
+namespace vein.biomes
+
+/// Splits the land into regions and gives each a biome that suits its climate.
+pub layer Stage: vein.Biomes {
+    fn declare(mut c: vein.Catalog) {
+        let grass = c.material("grass", .Soil, 0x6a9b4b)
+        c.materials[grass.to_u64()].tint = true
+        c.material("dirt", .Soil, 0x7a5a3c)
+        c.material("sand", .Loose, 0xd9cc94)
+        c.material("snow", .Loose, 0xf2f6fa)
+        c.material("gravel", .Loose, 0x8a8583)
+        let sky = vein.Span { lo: 2.0, hi: 100000.0 }
+        plain(mut c, "ocean", 0x1f4a86, -5.0, 40.0, 0.0, 9000.0, vein.Span { lo: -100000.0, hi: 2.0 }, "gravel", "gravel")
+        plain(mut c, "grassland", 0x86b058, 3.0, 24.0, 300.0, 1100.0, sky, "grass", "dirt")
+        plain(mut c, "forest", 0x3f7a3a, 3.0, 24.0, 1100.0, 9000.0, sky, "grass", "dirt")
+        plain(mut c, "desert", 0xe0cf8e, 15.0, 60.0, 0.0, 300.0, sky, "sand", "sand")
+        plain(mut c, "jungle", 0x2f8f3f, 24.0, 60.0, 1100.0, 9000.0, sky, "grass", "dirt")
+        plain(mut c, "savanna", 0xb8b04f, 24.0, 60.0, 300.0, 1100.0, sky, "grass", "dirt")
+        plain(mut c, "tundra", 0xa9b8a0, -6.0, 3.0, 0.0, 9000.0, sky, "grass", "dirt")
+        plain(mut c, "ice", 0xe8f0f5, -100.0, -6.0, 0.0, 9000.0, sky, "snow", "snow")
+        declare_covers(mut c)
+        c.knob("biomes.size", 1000.0, 64.0, 65536.0, "Usual width in blocks of one stretch of the same biome, where several suit the climate.")
+    }
+    fn atlas(w: vein.World, mut a: vein.Atlas) {
+        for k in 0..a.side {
+            let i: u64 = 0
+            while i < a.side {
+                let from = k * a.side + i
+                let to = from + std.num.min(a.side - i, 256)
+                settle(w, a.temperature[from..to], a.rain[from..to], a.height[from..to], to - from, a.x(i), a.z(k), a.cell, mut a.biome[from..to])
+                i += 256
+            }
+        }
+    }
+    fn column(w: vein.World, _: vein.Atlas, mut c: vein.Column) {
+        settle(w, c.temperature, c.rain, c.height, vein.COLUMN_SIDE, c.x0, c.z0, c.step, mut c.biome)
+    }
+}
+
+priv fn plain(mut c: vein.Catalog, name: str, color: u32, cold: f32, warm: f32, dry: f32, wet: f32, height: vein.Span, surface: str, filler: str) {
+    c.biomes.push(vein.Biome {
+        name: name.clone()
+        color
+        temperature: vein.Span { lo: cold, hi: warm }
+        rain: vein.Span { lo: dry, hi: wet }
+        height
+        surface: surface.clone()
+        filler: filler.clone()
+    })
+}

@@ -1,0 +1,293 @@
+namespace vein.horizon
+
+/// Small realms and little distance, so a test takes moments. `more` changes further settings.
+priv fn small(more: Map<str, f32>) -> vein.World needs { vein.Pipeline } fails { vein.engine.BadSetting } {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 4096.0)
+    s.insert("world.cell", 16.0)
+    s.insert("planet.continent_size", 30000.0)
+    s.insert("planet.land_share", 0.7)
+    s.insert("tectonics.plate_size", 20000.0)
+    s.insert("tectonics.belt_width", 4000.0)
+    s.insert("horizon.distance", 12000.0)
+    s.insert("horizon.detail", 200.0)
+    for k in more.keys_view() { s.insert(k.clone(), more.get(k) ?? 0.0) }
+    vein.engine.open("small", 11, s)?
+}
+
+@budget(max_heap_allocs: 0)
+priv fn glance(link: Mutex<Board>, e: Eye, mut change: Change) { look(link, e, mut change) }
+
+/// Someone who does what `look` tells them, and checks that every step leaves the land whole.
+priv struct Viewer { shown: Map<u64, Square>, sheets: Map<Square, Sheet>, change: Change }
+
+priv fn Viewer.new() -> Viewer { Viewer { shown: Map.new(), sheets: Map.new(), change: Change.new(64) } }
+
+priv fn Viewer.follow(mut v: Viewer, link: Mutex<Board>, e: Eye) {
+    glance(link, e, mut v.change)
+    let adds = std.mem.replace(mut v.change.add, Vec.with_capacity(68))
+    for s in move adds {
+        assert !v.shown.contains(s.id)
+        v.shown.insert(s.id, s.at)
+        v.sheets.insert(s.at, move s)
+    }
+    for id in v.change.drop {
+        let was = v.shown.remove(id)
+        assert was is .Some(_)
+        if was is .Some(q) { if !v.shown.values().contains(q) { let _ = v.sheets.remove(q) } }
+    }
+}
+
+/// No place shown twice, all of the view shown when it says so, and neighbours at most one level apart.
+priv fn whole(shown: [Square], r: Range, e: Eye, covered: bool) {
+    let all: Map<Square, bool> = Map.new()
+    let area: Map<Square, i64> = Map.new()
+    for q in shown {
+        assert !all.contains(q)
+        all.insert(q, true)
+    }
+    for q in shown {
+        let step = q.step * 2
+        while step <= r.top {
+            assert !all.contains(q.within(step))
+            for side in 0..4 { if step > q.step * 2 { assert !all.contains(q.beside(side).within(step)) } }
+            step *= 2
+        }
+        let root = q.within(r.top)
+        area.insert(root, (area.lookup(root) ?? 0) + q.step * q.step)
+    }
+    for a in area.values_view() { assert a <= r.top * r.top }
+    if covered {
+        let wide = 32 * r.top
+        let n = (r.far / wide.to_f64()).to_i64() + 1
+        for k in -n..=n {
+            for i in -n..=n {
+                let q = Square { step: r.top, cx: e.x.div_floor(wide) + i, cz: e.z.div_floor(wide) + k }
+                if q.gap(e.x, e.z) < r.far { assert area.lookup(q) == .Some(r.top * r.top) }
+            }
+        }
+    }
+}
+
+test "the view is covered exactly once on any walk of the eye" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let r = Range { far: 65536.0, detail: 200.0, top: 512 }
+        let dice = vein.Stream.named(5, "walk")
+        let t = Tree.new(r.top)
+        let shown: Map<u64, Square> = Map.new()
+        let moves: Vec<Move> = []
+        let next: u64 = 1
+        let e = Eye { x: -300, z: 900, half: 0.6 }
+        for leg in 0..60 {
+            let far = if leg % 10 == 9 { 300000.0 } else { 6000.0 }
+            let to = dice.fork(leg)
+            e = Eye {
+                x: e.x + ((vein.unit(to.fork(1).key) - 0.5) * far).to_i64(), z: e.z + ((vein.unit(to.fork(2).key) - 0.5) * far).to_i64()
+                look: vein.unit(to.fork(3).key) * 6.0, ..e
+            }
+            let gone: Vec<u64> = []
+            for q in t.left(r, e) { t.uproot(q, mut gone) }
+            for id in gone { assert shown.remove(id).is_some() }
+            // Now and then the eye moves on before the work is done.
+            let rounds: u64 = if leg % 3 == 0 { 40 } else { 3 }
+            for _ in 0..rounds {
+                t.moves(r, e, mut moves)
+                if moves.is_empty() { break }
+                for m in moves {
+                    if !t.may(m) { continue }
+                    let old: Vec<u64> = []
+                    let new: Vec<Square> = []
+                    m.shows(mut new)
+                    t.play(m, next, mut old)
+                    for q in new {
+                        shown.insert(next, q)
+                        next += 1
+                    }
+                    for id in old { assert shown.remove(id).is_some() }
+                }
+                whole(shown.values_view(), r, e, true)
+            }
+            if leg % 3 == 0 {
+                t.moves(r, e, mut moves)
+                assert moves.is_empty()
+            }
+        }
+    }
+}
+
+test "the sheets handed over keep the land whole while the eye moves" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let w = small(Map.new())?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        let link = h.link()
+        let v = Viewer.new()
+        scope {
+            let job = fork { h.work(link) }
+            let stops = [Eye { x: 0, z: 0 }, Eye { x: 700, z: -400 }, Eye { x: 9000, z: 2500, half: 0.6 }, Eye { x: 9100, z: 60000 }]
+            for i in 0..stops.len() {
+                // Turn away from the third stop long before it is done.
+                let looks: u64 = 0
+                while !v.change.settled || looks == 0 {
+                    v.follow(link, stops[i])
+                    looks += 1
+                    whole(v.shown.values_view(), h.range, stops[i], v.change.covered)
+                    if i == 2 && looks > 40 { break }
+                }
+                if i != 2 { for q in v.shown.values_view() { assert q.step == 1 || h.range.rest(stops[i], q) >= 1.0 } }
+            }
+            stop(link)
+            std.tasks.Task.join_ok(move job)
+        }
+        let _ = Mutex.into_inner(move link)
+        // What came from many threads and trimmed atlases is what one thread makes from whole ones.
+        let l = vein.Land.new(h.world.clone())
+        let brush = Brush.new(l.world, Paint.Look { colors: vein.look.colors(l.world.catalog) })
+        let n: u64 = 0
+        for q in v.shown.values_view() {
+            n += 1
+            if n % 7 == 0 {
+                vein.engine.reach(mut l, q.cx, q.cz, 1, 1, q.step)
+                vein.engine.trim(mut l, q.cx * q.wide(), q.cz * q.wide(), 12)
+                assert v.sheets.contains(q)
+                if v.sheets.get_view(q) is .Some(s) { assert make(l, brush, q)?.data == s.data }
+            }
+        }
+        assert n > 200
+    }
+}
+
+test "no land is made before the first look says where the eye is" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let w = small(Map.new())?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        let link = h.link()
+        scope {
+            let job = fork { h.work(link) }
+            std.tasks.Task.cancel(move job)
+        }
+        assert tally(link).made == 0
+        let change = Change.new(64)
+        scope {
+            let job = fork { h.work(link) }
+            while !change.covered { glance(link, Eye { x: 90000, z: -70000 }, mut change) }
+            stop(link)
+            std.tasks.Task.join_ok(move job)
+        }
+        assert tally(link).made > 0
+        let _ = Mutex.into_inner(move link)
+    }
+}
+
+test "distant land stays under its memory limit" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let more: Map<str, f32> = Map.new()
+        more.insert("horizon.memory", 76.0)
+        let w = small(more)?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        let link = h.link()
+        let v = Viewer.new()
+        scope {
+            let job = fork { h.work(link) }
+            for i in 0..3i64 {
+                let looks: u64 = 0
+                while !v.change.settled || looks == 0 {
+                    let e = Eye { x: i * 9000, z: 0 }
+                    v.follow(link, e)
+                    looks += 1
+                    whole(v.shown.values_view(), h.range, e, v.change.covered)
+                }
+                assert v.change.covered
+            }
+            stop(link)
+            std.tasks.Task.join_ok(move job)
+        }
+        let t = tally(link)
+        assert t.made > 76 << 20
+        assert t.peak <= 76 << 20
+        let _ = Mutex.into_inner(move link)
+    }
+}
+
+/// Why a full-size world with `limit` MB of memory is refused, or nothing.
+priv fn refused(limit: u64) -> str needs { vein.Pipeline } fails { vein.engine.BadSetting } {
+    let s: Map<str, f32> = Map.new()
+    s.insert("horizon.memory", limit.to_f32())
+    let w = vein.engine.open("big", 1, s)?
+    let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+    let opened = try Horizon.open(move w, move paint)
+    match move opened {
+        .Ok(_) => ""
+        .Err(e) => {
+            assert e.key == "horizon.memory"
+            e.why.clone()
+        }
+    }
+}
+
+test "a limit too small for the world is refused with the smallest that works" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let start = "this world needs at least "
+        let why = refused(64)?
+        assert why.starts_with(start)
+        let least = std.num.parse_u64(why[start.len()..why.len()])?
+        assert refused(least - 1)? == why
+        assert refused(least)?.is_empty()
+    }
+}
+
+test "distant land never changes a block" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let more: Map<str, f32> = Map.new()
+        more.insert("horizon.distance", 0.0)
+        more.insert("horizon.detail", 4000.0)
+        more.insert("horizon.memory", 16384.0)
+        let a = vein.Land.new(small(Map.new())?)
+        let b = vein.Land.new(small(more)?)
+        vein.engine.reach(mut a, 0, 0, 1, 1, 1)
+        vein.engine.reach(mut b, 0, 0, 1, 1, 1)
+        let p = vein.engine.column(a, 0, 0, 1)?
+        let q = vein.engine.column(b, 0, 0, 1)?
+        let top = vein.engine.top_of(p, p.features).div_floor(32)
+        let one = vein.Cube.new(0, 0, 0, 1)
+        let two = vein.Cube.new(0, 0, 0, 1)
+        for cy in top - 3..=top {
+            assert vein.engine.cube(a, p, p.features, cy, mut one)? && vein.engine.cube(b, q, q.features, cy, mut two)?
+            assert one.blocks == two.blocks
+        }
+    }
+}
+
+test "a view too sharp for its memory settles with less detail, the same every time" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let more: Map<str, f32> = Map.new()
+        more.insert("horizon.detail", 1600.0)
+        more.insert("horizon.memory", 72.0)
+        let w = small(more)?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        assert h.range.detail < 1600.0 && h.range.detail > DULL
+        let e = Eye { x: 0, z: 0 }
+        let first: Set<Square> = Set.new()
+        for turn in 0..2 {
+            let link = h.link()
+            let v = Viewer.new()
+            scope {
+                let job = fork { h.work(link) }
+                while !v.change.settled { v.follow(link, e) }
+                stop(link)
+                std.tasks.Task.join_ok(move job)
+            }
+            for q in v.shown.values_view() {
+                assert q.step == 1 || h.range.rest(e, q) >= 1.0
+                if turn == 0 { first.insert(q) } else { assert first.contains(q) }
+            }
+            assert v.shown.len() == first.len()
+            // Every sheet but the coarsest replaces a quarter of another. Nothing is made twice.
+            assert tally(link).sheets < v.shown.len() * 3 / 2
+            let _ = Mutex.into_inner(move link)
+        }
+    }
+}

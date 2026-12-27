@@ -1,0 +1,107 @@
+namespace vein.hydrology
+
+/// How many realms upstream a gate counts water from. A far atlas reaches eight realms past the ones it answers for.
+const UPSTREAM: u64 = 5
+const SPAN: i64 = 32
+
+/// A realm as the rivers see it: how high its low ground lies, whether it touches the sea, the rain it sheds in cubic
+/// blocks a second, and the realm it drains to: 0 to 3 for a neighbour, 4 for none.
+@derive(Copy) priv struct Basin { level: f32, sea: bool, sheds: f32, out: u64 }
+
+const WAYS: [[i64; 2]; 4] = [[1, 0], [0, 1], [-1, 0], [0, -1]]
+
+/// Each inland realm drains to its lowest neighbour, if that is lower than itself; if not, it keeps a lake.
+/// Levels only ever fall along the way, so rivers cannot run in rings.
+priv fn place_gates(w: vein.World, a: vein.Atlas) -> Vec<vein.Gate> {
+    let first = vein.Realm { x: a.at.x * 16 - 16, z: a.at.z * 16 - 16 }
+    let all: Vec<Basin> = []
+    for k in 0..SPAN { for i in 0..SPAN { all.push(survey(w, a, vein.Realm { x: first.x + i, z: first.z + k })) } }
+    for k in 1..SPAN - 1 { for i in 1..SPAN - 1 { all[(k * SPAN + i).to_u64()].out = way_out(all, i, k) } }
+    let out: Vec<vein.Gate> = []
+    for k in 6..26i64 {
+        for i in 6..26i64 {
+            let b = all[(k * SPAN + i).to_u64()]
+            if b.out < 4 {
+                let from = vein.Realm { x: first.x + i, z: first.z + k }
+                let way = WAYS[b.out]
+                let next = all[((k + way[1]) * SPAN + i + way[0]).to_u64()]
+                let spot = lowest_border(w, a, from, way)
+                out.push(vein.Gate {
+                    from
+                    to: vein.Realm { x: from.x + way[0], z: from.z + way[1] }
+                    x: spot[0]
+                    z: spot[1]
+                    level: next.level + (b.level - next.level) * 0.5
+                    flow: water(all, i, k, UPSTREAM)
+                })
+            }
+        }
+    }
+    out
+}
+
+priv fn survey(w: vein.World, a: vein.Atlas, r: vein.Realm) -> Basin {
+    let part = w.realm / 8
+    let heights: Vec<f32> = []
+    let wet: f32 = 0.0
+    let drowned: u64 = 0
+    for k in 0..7 {
+        for i in 0..7 {
+            let at = a.index(r.x * w.realm + (i.to_i64() - 3) * part, r.z * w.realm + (k.to_i64() - 3) * part)
+            heights.push(a.height[at])
+            wet += a.rain[at]
+            if a.height[at] < 0.0 { drowned += 1 }
+        }
+    }
+    heights.sort_by() { p, q => if p < q { .Less } else if p > q { .Greater } else { .Equal } }
+    let area = w.realm.to_f32() * w.realm.to_f32()
+    Basin {
+        level: heights[8].max(0.0)
+        sea: drowned > 3
+        sheds: wet / 49.0 / 1000.0 * area * 0.4 / 31557600.0
+        out: 4
+    }
+}
+
+priv fn way_out(all: [Basin], i: i64, k: i64) -> u64 {
+    let here = all[(k * SPAN + i).to_u64()]
+    if here.sea { return 4 }
+    let best: u64 = 4
+    let low = here.level
+    for n in 0..4 {
+        let b = all[((k + WAYS[n][1]) * SPAN + i + WAYS[n][0]).to_u64()]
+        if b.level < low {
+            low = b.level
+            best = n
+        }
+    }
+    best
+}
+
+/// Water leaving a realm: its own and what reaches it from up to `deep` realms upstream.
+priv fn water(all: [Basin], i: i64, k: i64, deep: u64) -> f32 {
+    let sum = all[(k * SPAN + i).to_u64()].sheds
+    if deep == 0 { return sum }
+    for n in 0..4 {
+        let pi = i + WAYS[n][0]
+        let pk = k + WAYS[n][1]
+        let up = all[(pk * SPAN + pi).to_u64()]
+        if up.out == (n + 2) % 4 { sum += water(all, pi, pk, deep - 1) }
+    }
+    sum
+}
+
+/// Rivers break through where the shared border is lowest.
+priv fn lowest_border(w: vein.World, a: vein.Atlas, from: vein.Realm, way: [i64; 2]) -> [f32; 2] {
+    let best = w.border(from, way[0], way[1], 0.5)
+    let low: f32 = 1000000.0
+    for n in 0..13 {
+        let p = w.border(from, way[0], way[1], 0.2 + n.to_f32() * 0.05)
+        let h = a.sample(a.height, p[0].to_i64(), p[1].to_i64())
+        if h < low {
+            low = h
+            best = p
+        }
+    }
+    best
+}

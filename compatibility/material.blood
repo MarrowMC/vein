@@ -1,0 +1,105 @@
+namespace vein.compatibility
+
+/// Adds the material of a block state unless it is there, with a colour taken from its own texture.
+priv fn add_material(mut c: vein.Catalog, mut p: Pack, state: str) {
+    if c.find_material(state).is_some() { return }
+    let block = block_of(state)
+    if !block.contains(":") {
+        let known = game_block(if block.ends_with("_top") { block[..block.len() - 4] } else { block })
+        if known.kind is .Air { p.note(block, "a block of the game Vein has no colour for") }
+        c.material(state, if known.kind is .Air { .Plant } else { known.kind }, known.color)
+        return
+    }
+    let paint = color_of(p, block)
+    if paint.is_none() { p.note(block, "no texture found for this block") }
+    let color = paint ?? 0x808080
+    let kind = kind_of(p, block)
+    let id = c.material(state, kind, color).to_u64()
+    c.materials[id].tint = (kind is .Plant || kind is .Leaf) && is_grey(color)
+}
+
+/// What a block is, going by its tags.
+priv fn kind_of(p: Pack, block: str) -> vein.MaterialKind {
+    if tagged(p, "block", "minecraft:logs", block) || tagged(p, "block", "minecraft:logs_that_burn", block) { return .Wood }
+    if tagged(p, "block", "minecraft:leaves", block) { return .Leaf }
+    if tagged(p, "block", "minecraft:mineable/pickaxe", block) { return .Rock }
+    if tagged(p, "block", "minecraft:mineable/shovel", block) { return if tagged(p, "block", "minecraft:sand", block) { .Loose } else { .Soil } }
+    .Plant
+}
+
+/// The game leaves a texture grey when the climate of the place colours it.
+priv fn is_grey(color: u32) -> bool {
+    let r = (color >> 16).to_i64()
+    let g = (color >> 8 & 255).to_i64()
+    let b = (color & 255).to_i64()
+    (r - g).abs() < 12 && (g - b).abs() < 12
+}
+
+priv fn color_of(p: Pack, block: str) -> Option<u32> {
+    let (space, name) = split_id(block)
+    let .Some(states) = p.files.lookup("assets/$space/blockstates/$name.json") else { return .None }
+    let model = first_model(std.json.Cursor.new(states)) catch { std.json.Bad { .. } => return .None }
+    let texture = texture_of(p, model, 0) ?? "$space:block/$name"
+    let (from, file) = split_id(texture)
+    let .Some(png) = p.files.lookup("assets/$from/textures/$file.png") else { return .None }
+    let picture = image.decode(png, image.Caps {}) catch {
+        image.Error.Malformed => return .None
+        image.Error.Unsupported => return .None
+        image.Error.PixelLimit { .. } => return .None
+    }
+    average(picture.pixels)
+}
+
+/// The first model a blockstate file names, whichever way it is written.
+priv fn first_model(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    let all = c
+    match all.kind()? {
+        .Array => { if all.next_elem()? is .Some(v) { return first_model(v)? } }
+        .Object => {
+            if c.opt_str("model")? is .Some(m) { return m }
+            while all.next_field()? is .Some(f) {
+                let inner = first_model(f.value)?
+                if !inner.is_empty() { return inner }
+            }
+        }
+        _ => {}
+    }
+    ""
+}
+
+/// The texture seen from above, or else the one that covers most of the block.
+priv fn texture_of(p: Pack, model: str, depth: u64) -> Option<str> {
+    let (space, name) = split_id(model)
+    let .Some(file) = p.files.lookup("assets/$space/models/$name.json") else { return .None }
+    let found = texture_in(std.json.Cursor.new(file)) catch { std.json.Bad { .. } => return .None }
+    if found.is_some() || depth > 8 { return found }
+    let parent = (std.json.Cursor.new(file).str_or("parent", "") catch { std.json.Bad { .. } => return .None })
+    texture_of(p, parent, depth + 1)
+}
+
+priv fn texture_in(c: std.json.Cursor) -> Option<str> fails { std.json.Bad } {
+    let .Some(all) = c.opt_field("textures")? else { return .None }
+    for key in ["top", "all", "side", "cross", "plant", "end", "texture", "layer0", "0", "1", "particle"] {
+        if all.opt_field(key)? is .Some(v) {
+            if v.kind()? is .Str {
+                let name = v.as_str()?
+                if !name.starts_with("#") { return .Some(name) }
+            }
+        }
+    }
+    .None
+}
+
+/// The mean colour of the points that are not clear.
+priv fn average(pixels: [u8]) -> Option<u32> {
+    let sum = [0u64; 3]
+    let n: u64 = 0
+    for i in 0..pixels.len() / 4 {
+        if pixels[i * 4 + 3] > 127 {
+            for k in 0..3 { sum[k] += pixels[i * 4 + k].to_u64() }
+            n += 1
+        }
+    }
+    if n == 0 { return .None }
+    .Some(((sum[0] / n) << 16 | (sum[1] / n) << 8 | sum[2] / n).to_u32())
+}

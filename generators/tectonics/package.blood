@@ -1,0 +1,1 @@
+Package { name: "vein.tectonics", deps: [Dep { name: "vein" }] }

@@ -1,0 +1,32 @@
+namespace vein.preview
+
+/// Reads `preset=calm&seed=12&set=terrain.hills:2,climate.warmth:9`.
+priv fn choice(q: str) -> vein.setup.Choice needs { std.sys.Fs } fails { BadAsk, vein.WorldError, std.sys.IoError } {
+    let name = std.url.query_param(q, "preset") ?? "standard"
+    let changed: Map<str, f32> = Map.new()
+    for one in (std.url.query_param(q, "set") ?? "").split(",") {
+        if one.is_empty() { continue }
+        let parts = one.split(":")
+        if parts.len() != 2 { fail BadAsk { why: "$one is not name:number" } }
+        let v = std.num.parse_f64(parts[1]) catch { _ => fail BadAsk { why: "$one is not name:number" } }
+        changed.insert(parts[0].clone(), v.to_f32())
+    }
+    let seed = vein.setup.seed_of(std.url.query_param(q, "seed") ?? "1")
+    for p in vein.profiles.presets(PROFILES)? {
+        if p.name != name { continue }
+        if !p.wrong.is_empty() { fail vein.WorldError.Broken { why: "$name: ${p.wrong}" } }
+        return vein.setup.Choice { preset: p.clone(), seed, changed }
+    }
+    fail vein.WorldError.NoProfile { name }
+}
+
+/// Writes `profiles/NAME.toml`. One that is there already is replaced only with `over=1`.
+priv fn save(c: vein.setup.Choice, q: str) needs { std.sys.Fs } fails { vein.WorldError, std.sys.IoError } {
+    let id = std.url.query_param(q, "name") ?? ""
+    let plain = !id.is_empty() && id.len() <= 40
+    for b in std.bytes.of_str(id) { plain = plain && (b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45 || b == 95) }
+    if !plain { fail vein.WorldError.BadName { id } }
+    let path = "$PROFILES/$id.toml"
+    if (std.url.query_param(q, "over") ?? "") != "1" && std.sys.Fs.exists(path)? { fail vein.WorldError.Taken { id } }
+    std.sys.write_text(path, c.profile("Made from ${c.preset.name} in the preview."))?
+}

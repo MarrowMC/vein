@@ -1,0 +1,74 @@
+namespace vein.setup
+
+/// A square of land to cut out of the world: `across` squares of 32 points on each side, `step` blocks between points.
+@derive(Copy, Eq) pub struct Block { pub step: i64, pub cx: i64, pub cz: i64, pub across: u64 }
+
+/// The four sides of a block of land, north, east, south and west, each read from west to east or north to south.
+/// `px` holds them one after another as red, green, blue and alpha, every row a step higher than the one before it.
+pub struct Faces { pub low: i64, pub high: i64, pub px: Vec<u8> }
+
+const CAVE: u32 = 0x1b1714
+
+/// Cuts a block of land open, through the same cubes a game is given. Air above the ground takes the colour of the
+/// ground, so that a smooth surface drawn over the blocks meets no gap.
+pub fn faces(l: vein.Land, b: Block, low: i64, high: i64) -> Faces needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let tall = 32 * b.step
+    let bottom = low.div_floor(tall)
+    let rows = ((high - 1).div_floor(tall) - bottom + 1).to_u64() * 32
+    let wide = b.across * 32
+    let out = Faces { low: bottom * tall, high: bottom * tall + rows.to_i64() * b.step, px: std.Vec.filled<u8>(wide * rows * 16, 255) }
+    let colors = vein.look.colors(l.world.catalog)
+    let last = b.across.to_i64() - 1
+    for f in 0..4 {
+        let flat = f % 2 == 0
+        let deep = if f == 1 || f == 2 { last } else { 0 }
+        let edge: u64 = if f == 1 || f == 2 { 31 } else { 0 }
+        let stacks = if flat {
+            vein.engine.stacks(l, b.cx, b.cz + deep, b.across, 1, b.step, out.low, out.high)?
+        } else {
+            vein.engine.stacks(l, b.cx + deep, b.cz, 1, b.across, b.step, out.low, out.high)?
+        }
+        for n in 0..stacks.len() {
+            for i in 0..32 { draw(l.world, colors, stacks[n], if flat { i } else { edge }, if flat { edge } else { i }, bottom, rows, mut out.px, (f * rows * wide + n * 32 + i) * 4, wide * 4) }
+        }
+        // Under the floor of the world the lowest rock goes on.
+        let first = std.num.max(l.world.floor.div_floor(tall) - bottom, 0).to_u64() * 32
+        for row in 0..first {
+            for i in 0..wide * 4 { out.px[(f * rows + row) * wide * 4 + i] = out.px[(f * rows + first) * wide * 4 + i] }
+        }
+    }
+    out
+}
+
+/// Draws one line of blocks from the top down. `first` is where its lowest pixel goes and `row` leads to the one above.
+priv fn draw(w: vein.World, colors: [u32], s: vein.engine.Stack, x: u64, z: u64, bottom: i64, rows: u64, mut px: [u8], first: u64, row: u64) {
+    let c = s.column
+    let stone = c.bedrock[c.at(x, z)]
+    let skin: Option<u32> = .None
+    for k in 0..s.cubes.len() {
+        let cube = s.cubes[s.cubes.len() - 1 - k]
+        for j in 0..32 {
+            let y = 31 - j
+            let id = cube.blocks[cube.at(x, y, z)]
+            let up = (cube.cy - bottom).to_u64() * 32 + y
+            let solid = id != vein.AIR && id != vein.WATER
+            if !solid && skin.is_none() { continue }
+            let color = if !solid {
+                if id == vein.WATER { colors[vein.WATER.to_u64()] } else { CAVE }
+            } else if w.catalog.materials[id.to_u64()].kind is .Rock {
+                vein.look.stone(colors[(if id == vein.ROCK { stone } else { id }).to_u64()], (cube.y + y.to_i64() * cube.step).to_f32())
+            } else {
+                colors[id.to_u64()]
+            }
+            if skin.is_none() {
+                for above in up + 1..rows { tint(mut px, first + above * row, color) }
+                skin = .Some(color)
+            }
+            tint(mut px, first + up * row, color)
+        }
+    }
+}
+
+priv fn tint(mut px: [u8], at: u64, color: u32) {
+    for b in 0..3 { px[at + b] = ((color >> (16 - b * 8).to_u32()) & 255).to_u8() }
+}
