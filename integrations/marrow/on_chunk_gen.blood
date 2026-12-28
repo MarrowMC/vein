@@ -15,19 +15,26 @@ struct ServerState {
     /// Raw saved settings bytes read from `marrow.Save` (or initial `world_settings` config).
     raw_settings: Vec<u8> = []
     settings_loaded: bool = false
-    /// Suppresses repeated logs while the host has not loaded world save blobs yet (code -2).
-    warned_save_unready: bool = false
+    /// INITIAL precedes availability of the world's save blobs.
+    initializing: bool = false
+    choose_start: bool = false
+    live_bounds: bool = false
+    start: Option<vein.Spot> = .None
+    /// The one validated player start, still pending after the initial WorldLoad.
+    first_player: Option<vein.Spot> = .None
     /// Effective validated settings (including `world.floor` and `world.ceiling`) of the open world.
     effective: Map<str, f32> = Map.new()
 }
 
-priv fn ServerState.close_live(mut s: ServerState) {
+fn ServerState.close_live(mut s: ServerState) {
     if s.live != 0 {
         let h = s.live
         s.live = 0
         if std.hot.try_box_into_inner<vein.minecraft.Live>(h) is .Some(l) { l.release() }
     }
     s.has_world = false
+    s.start = .None
+    s.first_player = .None
     s.block_palette.clear()
     s.biome_palette.clear()
 }
@@ -43,28 +50,29 @@ fn server_drop() needs { marrow.Core } {
 }
 
 /// Loads persisted Vein settings from `marrow.Save`, falling back to `world_settings` config on a fresh world.
-priv fn ServerState.load_settings(mut s: ServerState) needs { marrow.Core, marrow.Save } {
+fn ServerState.load_settings(mut s: ServerState) needs { marrow.Core, marrow.Save } {
     let probe = [0u8; 1]
     let total = marrow.Save.load_blob(SETTINGS_BLOB_KEY, mut probe[0..0])
     if total == -1 {
-        let cfg = marrow.Save.cfg_get("world_settings", "")
+        let pending = marrow.Save.cfg_get(NEXT_SETTINGS, "")
+        let cfg = if pending.is_empty() { marrow.Save.cfg_get("world_settings", "") } else { pending.clone() }
         s.raw_settings = if cfg.is_empty() { [] } else { std.bytes.of_str(cfg) }
+        if !pending.is_empty() {
+            if marrow.Save.save_blob(SETTINGS_BLOB_KEY, s.raw_settings) {
+                clear_setup()
+            } else {
+                marrow.Core.log(.Warn, "vein: terrain settings will be saved on the next world save")
+            }
+        }
         s.settings_loaded = true
         return
     }
-    if total == -2 {
-        if !s.warned_save_unready {
-            s.warned_save_unready = true
-            marrow.Core.log(.Info, "vein: world save store not loaded yet; deferring saved settings read until world load")
-        }
-        s.settings_loaded = false
-        return
-    }
     if total < 0 {
-        marrow.Core.log(.Warn, "vein: could not read saved world settings (code $total)")
+        marrow.Core.log(.Warn, "vein: could not read saved world settings yet (code $total)")
         s.settings_loaded = false
         return
     }
+    if !marrow.Save.cfg_get(NEXT_SETTINGS, "").is_empty() { clear_setup() }
     let len = total.to_u64()
     if len > SETTINGS_MAX_BYTES {
         marrow.Core.log(.Warn, "vein: saved world settings blob is too large ($len bytes, max $SETTINGS_MAX_BYTES)")
@@ -103,7 +111,7 @@ priv fn resolve_block_state(name: str, fallback_stone: u32) -> u32 needs { marro
     fallback_stone
 }
 
-priv fn ServerState.ensure_world(mut s: ServerState, seed: u64, min_y: i64, height: i64) -> bool
+fn ServerState.ensure_world(mut s: ServerState, seed: u64, min_y: i64, height: i64) -> bool
     needs { marrow.Core, marrow.Save, marrow.WorldRead, vein.Pipeline } {
     if !s.settings_loaded { s.load_settings() }
     if s.has_world && s.live != 0 && s.seed == seed && s.min_y == min_y && s.height == height {
@@ -145,7 +153,25 @@ priv fn ServerState.ensure_world(mut s: ServerState, seed: u64, min_y: i64, heig
             }
         },
     )
-    let land = vein.Land.new(move w)
+    let prepared: Option<SeedLand> = if s.initializing { consume_preview(w) } else { .None }
+    let land = match move prepared {
+        .Some(done) => {
+            let SeedLand { land, spawn } = move done
+            s.start = spawn
+            marrow.Core.log(.Info, "vein: using terrain from world setup")
+            move land
+        }
+        .None => vein.Land.new(move w)
+    }
+    if s.initializing && s.choose_start {
+        let began = marrow.Core.monotonic_ns()
+        if s.start.is_none() { s.start = (try vein.engine.spawn(mut land)).ok() }
+        if s.start is .Some(at) {
+            if at.y <= 1 || at.y < min_y || at.y + 1 >= min_y + height { s.start = .None }
+        }
+        let ms = (marrow.Core.monotonic_ns() - began) / 1_000_000
+        marrow.Core.log(.Info, "vein: spawn terrain ready in $ms ms")
+    }
     match std.hot.try_box_new_shared(vein.minecraft.Live.open(move land, move pal)) {
         .Ok(h) => {
             s.live = h
@@ -172,13 +198,18 @@ priv fn take_live(handle: u64) -> Option<vein.minecraft.Live> {
     std.hot.try_with_box<vein.minecraft.Live, vein.minecraft.Live>(handle) { l => l.share() }
 }
 
-/// Reads persisted settings when a world loads and resets any prior cached world.
+/// Commits a fresh world's settings without discarding its already generated spawn terrain.
 pub fn on_world_load() needs { marrow.Core, marrow.Save } {
     let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { return }
     let l = move lease
-    l.value.close_live()
-    l.value.warned_save_unready = false
+    let fresh = l.value.initializing
+    let used = std.mem.take(mut l.value.raw_settings)
+    l.value.initializing = false
+    l.value.choose_start = false
+    l.value.settings_loaded = false
     l.value.load_settings()
+    if !fresh || !l.value.settings_loaded || used != l.value.raw_settings { l.value.close_live() }
+    if fresh { l.value.store_bounds() } else { l.value.live_bounds = saved_bounds() }
     marrow.state_release<ServerState>(move l)
 }
 
@@ -191,17 +222,19 @@ pub fn on_world_save() needs { marrow.Core, marrow.Save } {
         if !marrow.Save.save_blob(SETTINGS_BLOB_KEY, text) {
             marrow.Core.log(.Warn, "vein: failed to save world settings")
         }
+        if l.value.live_bounds && !l.value.initializing { l.value.store_bounds() }
     }
     marrow.state_release<ServerState>(move l)
 }
 
 /// Returns the `(seed, settings)` pair to send in a player-join greeting.
-fn server_greeting_info() -> (u64, Map<str, f32>) needs { marrow.Core, marrow.Save, marrow.Data, marrow.WorldRead } {
+fn server_greeting_info() -> (u64, Map<str, f32>) needs { marrow.Core, marrow.Save, marrow.Data } {
     let (seed, min_y, height) = overworld_bounds()
     let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else {
         return (seed, settings([], min_y, min_y + height))
     }
     let l = move lease
+    l.value.first_player = .None
     if !l.value.settings_loaded { l.value.load_settings() }
     let out = if l.value.has_world {
         (l.value.seed, l.value.effective.clone())
@@ -214,20 +247,12 @@ fn server_greeting_info() -> (u64, Map<str, f32>) needs { marrow.Core, marrow.Sa
     out
 }
 
-priv fn overworld_bounds() -> (u64, i64, i64) needs { marrow.Core, marrow.Data, marrow.WorldRead } {
-    let seed = if marrow.Data.dimension_worldgen_info(OVERWORLD) is .Some(info) {
-        info.seed
-    } else {
-        marrow.Core.rng_seed()
+fn overworld_bounds() -> (u64, i64, i64) needs { marrow.Core, marrow.Data } {
+    if marrow.Data.dimension_worldgen_info(OVERWORLD) is .Some(info) {
+        let h = if info.height > 0 { info.height.to_i64() } else { CEILING - FLOOR }
+        return (info.seed, info.min_y.to_i64(), h)
     }
-    // Prefer WorldRead.world_info (Level.getMinY/getHeight from dimension_type/overworld.json)
-    // because dimension_worldgen_info reports vanilla NoiseGeneratorSettings (-64..320).
-    if marrow.WorldRead.world_info(OVERWORLD) is .Some(wi) {
-        if wi.height > 0 {
-            return (seed, wi.min_y.to_i64(), wi.height.to_i64())
-        }
-    }
-    (seed, FLOOR, CEILING - FLOOR)
+    (marrow.Core.rng_seed(), FLOOR, CEILING - FLOOR)
 }
 
 /// Replaces vanilla's fused `buildTerrain` pass for `minecraft:overworld` during `.ChunkNoise`.
@@ -240,9 +265,11 @@ pub fn on_chunk_noise() needs { marrow.Core, marrow.Data, marrow.Save, marrow.Wo
     let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { return }
     let l = move lease
     provide { vein.standard.SerialStages } {
-        if l.value.ensure_world(seed, min_y, height) {
+        let (floor, span) = if l.value.live_bounds { build_bounds(min_y, height) } else { (min_y, height) }
+        let count = (span / 16).to_u64()
+        if l.value.ensure_world(seed, floor, span) {
             if take_live(l.value.live) is .Some(live) {
-                fill_chunk(live, ev.cx, ev.cz, min_y, sections, l.value.block_palette, l.value.biome_palette)
+                fill_chunk(live, ev.cx, ev.cz, floor, count, l.value.block_palette, l.value.biome_palette)
                 live.release()
                 marrow.Core.cancel_event()
             }

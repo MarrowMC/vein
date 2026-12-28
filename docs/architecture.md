@@ -28,11 +28,13 @@ Checked with Blood 0.0.25 on Windows, natively built (originally 0.0.19 on 2026-
   It runs through `vein.standard.SerialStages` so `package.blood` stays `caps: []` (avoiding `anomalyco/blood#9979`).
   Because Marrow `v0.3.20` does not stage `../` sibling workspace packages or allow nested `package.blood` in `--sandbox`,
   `integrations/marrow_stage/main.blood` stages the pure core packages and `integrations/marrow` into one `caps: []` folder.
-- Marrow `v0.3.20` does not yet expose Create New World seed/settings/create hooks, a 3D mesh-in-GUI-rect draw call (`Ui.mesh`),
-  or a per-region LOD origin offset for dynamic wide-land sinking. The in-game preview screen defaults to the 2D map view via
-  `Ui.open_local_screen` and `Ui.draw_gpu_tex`. Verified live on headless Minecraft `26.4.1` with the bundled
-  `-2032..2032` overworld dimension type (note: Marrow `v0.3.20`'s `MRS2` seam mask spans only the lowest 64 sections,
-  so `Shown` falls back to client `ViewArea` bounds on tall dimensions and defers to `LOD_FLAG_AUTO_SEAM_MASK` when Y fits).
+- Create New World → More → Shape your Vein world opens a rotatable 3D preview. Drag to rotate, scroll to zoom,
+  or choose Map for a top-down view. Preview jobs render off the client thread and publish a texture for the UI.
+  Use terrain stages the preset and controls for the next new save. Minecraft still owns the seed and Create button.
+  On stock Marrow `v0.3.20`, choose Copy seed before Use terrain and paste it into the World tab to match the preview.
+- Verified in headless Minecraft `26.4.1` with the bundled `-2032..2032` overworld dimension type. The stock
+  Marrow `v0.3.20` `MRS2` seam mask covers the lowest 64 sections. `Shown` uses client `ViewArea` bounds where
+  the mask cannot represent the surface and defers to `LOD_FLAG_AUTO_SEAM_MASK` when the vertical range fits.
 
 ## Decisions
 

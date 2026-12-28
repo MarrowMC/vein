@@ -1,0 +1,32 @@
+namespace vein.setup
+
+/// Reuse a subset of the existing grid, including matching vertices along all four cut faces.
+fn reduced(m: Mesh, side: u64, stride: u64, wall: u64) -> Mesh {
+    let edge = (side - 1) / stride
+    let out = Mesh {
+        corners: Vec.with_capacity((edge + 1) * (edge + 1 + 4 * wall))
+        order: Vec.with_capacity(6 * edge * (edge + 2 * wall))
+    }
+    for z in 0..=edge {
+        for x in 0..=edge {
+            out.corners.push(m.corners[(z * side + x) * stride])
+            if x < edge && z < edge {
+                let at = z * (edge + 1) + x
+                square(mut out, at, at + edge + 1, at + 1, at + edge + 2)
+            }
+        }
+    }
+    for face in 0..4 {
+        let from = side * (side + face * wall)
+        for n in 0..=edge {
+            let base = out.corners.len()
+            for j in 0..wall { out.corners.push(m.corners[from + n * stride * wall + j]) }
+            if n == 0 { continue }
+            for j in 0..wall / 2 {
+                let at = base + j * 2
+                square(mut out, at + 1 - wall, at - wall, at + 1, at)
+            }
+        }
+    }
+    out
+}

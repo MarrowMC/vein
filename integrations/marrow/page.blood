@@ -1,11 +1,94 @@
 namespace vein_marrow
 
-/// Cancels input before the game handles it while Vein's overlay covers a screen.
-pub fn on_input() needs { marrow.Core, marrow.Input } {
-    if marrow.state_try_claim_client<ClientState>() is .Ready { lease } {
-        let l = move lease
-        let ours = l.value.screen.making || (l.value.screen.over && marrow.Input.mouse_buttons() != 0)
-        marrow.state_release<ClientState>(move l)
-        if ours { marrow.Core.cancel_event() }
+const SETUP_ACTION: u32 = 0x7665
+/// Marrow keeps double-underscore keys in this session only.
+const NEXT_SETTINGS: str = "__vein_next_settings"
+const PREVIEW_SEED: str = "__vein_preview_seed"
+const PREVIEW_PRESET: str = "__vein_preview_preset"
+
+fn Screen.menu(mut s: Screen) needs { marrow.Core, marrow.Ui, marrow.Save } {
+    if !s.registered {
+        s.registered = marrow.Ui.set_menu_button(marrow.MenuButtonSpec {
+            id_hash: std.hash.xxh64("vein:setup", 0)
+            target: marrow.MENU_TARGET_CREATE_WORLD_MORE
+            placement: marrow.MENU_PLACE_FULL_ROW_AFTER_ICONS
+            label: "Shape your Vein world"
+            tooltip: "Preview terrain and choose a preset for this world."
+            open_screen_id: SCREEN_ID
+            action_id: SETUP_ACTION
+        })
+        if s.registered { marrow.Core.log(.Info, "vein: registered world setup on Create New World > More") }
+    }
+    while marrow.Ui.poll_menu_action() is .Some(action) {
+        if action != SETUP_ACTION { continue }
+        marrow.state_drop<Prepared>()
+        s.show(Place { x: 0, z: 0 })
+        s.making = true
+        s.advanced = false
+        s.preset = 0
+        let name = marrow.Save.cfg_get(PREVIEW_PRESET, "")
+        for i in 0..s.presets.len() { if s.presets[i].name == name { s.preset = i } }
+        let raw = marrow.Save.cfg_get(NEXT_SETTINGS, "")
+        s.changed = in_game(settings(raw, FLOOR, CEILING))
+        for key in s.presets[s.preset].settings.keys_view() {
+            if s.changed.lookup(key) == s.presets[s.preset].settings.lookup(key) { let _ = s.changed.remove(key) }
+        }
+        let previous = marrow.Save.cfg_get(PREVIEW_SEED, "")
+        s.reseed(if previous.is_empty() { marrow.Core.monotonic_ns() >> 1 } else { vein.minecraft.seed_of(previous) })
+        s.turn += 1
+    }
+}
+
+// Keep the previous choice until the local screen actually returns to Create World.
+struct SeedTransfer { value: str, settings: str, preset: str, words: str, tick: u32 }
+
+fn SeedTransfer.restore(old: SeedTransfer) needs { marrow.Save } {
+    marrow.Save.cfg_set(NEXT_SETTINGS, old.settings)
+    marrow.Save.cfg_set(PREVIEW_PRESET, old.preset)
+    marrow.Save.cfg_set(PREVIEW_SEED, old.words)
+}
+
+/// Keep the pending choice local to the existing Create World screen.
+fn Screen.keep_settings(mut s: Screen) -> bool needs { marrow.Save } {
+    s.apply = false
+    if s.words.trim().is_empty() {
+        s.problem = "Enter a seed or choose New seed."
+        return false
+    }
+    let seed = vein.minecraft.seed_of(s.words)
+    if s.seed != .Some(seed) { s.reseed(seed) }
+    let old = SeedTransfer {
+        value: vein.minecraft.seed_text(seed)
+        settings: marrow.Save.cfg_get(NEXT_SETTINGS, "")
+        preset: marrow.Save.cfg_get(PREVIEW_PRESET, "")
+        words: marrow.Save.cfg_get(PREVIEW_SEED, "")
+        tick: s.ticks
+    }
+    let text = written(s.settings())
+    marrow.Save.cfg_set(NEXT_SETTINGS, text)
+    if marrow.Save.cfg_get(NEXT_SETTINGS, "") != text {
+        old.restore()
+        s.problem = "Could not save terrain settings. Try again."
+        return false
+    }
+    marrow.Save.cfg_set(PREVIEW_PRESET, s.presets[s.preset].name)
+    marrow.Save.cfg_set(PREVIEW_SEED, s.words)
+    s.transfer = .Some(move old)
+    true
+}
+
+fn clear_setup() needs { marrow.Save } {
+    marrow.Save.cfg_set(NEXT_SETTINGS, "")
+    marrow.Save.cfg_set(PREVIEW_SEED, "")
+    marrow.Save.cfg_set(PREVIEW_PRESET, "")
+}
+
+/// Cancelling world creation must never affect another save.
+pub fn on_screen_lifecycle() needs { marrow.Core, marrow.Ui, marrow.Save } {
+    let .Some(ev) = marrow.Ui.screen_event() else { return }
+    if ev.kind != marrow.SCREEN_EVENT_OPEN_PRE && ev.kind != marrow.SCREEN_EVENT_INIT_POST { return }
+    if ev.screen_kind == marrow.SCREEN_KIND_TITLE || ev.screen_kind == marrow.SCREEN_KIND_SELECT_WORLD || ev.screen_kind == marrow.SCREEN_KIND_MULTIPLAYER {
+        marrow.state_drop<Prepared>()
+        if !marrow.Save.cfg_get(NEXT_SETTINGS, "").is_empty() { clear_setup() }
     }
 }

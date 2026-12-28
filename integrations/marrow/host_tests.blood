@@ -8,12 +8,11 @@ test "preview screen opens and closes via local screen and stays quiet when clos
         on_init()
         on_client_tick()
         on_hud_2d()
-        on_input()
         assert !marrow.Ui.gui_screen_open()
         assert !marrow.sim_event_cancelled(sim)
         assert std.sync.Shared.with_mutex(sim) { mut s => s.glyphs.is_empty() }
 
-        // Tap V to open the local preview screen.
+        // Tap the preview key to open the local screen.
         marrow.sim_tap_key(sim, KEY)
         on_client_tick()
         assert marrow.Ui.gui_screen_open()
@@ -21,12 +20,130 @@ test "preview screen opens and closes via local screen and stays quiet when clos
         on_hud_2d()
         assert std.sync.Shared.with_mutex(sim) { mut s => !s.glyphs.is_empty() }
 
-        // Release V, then tap Escape to close.
+        // Release it, then tap Escape to close.
         marrow.sim_advance_frame(sim)
         on_client_tick()
         marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
         on_client_tick()
         assert !marrow.Ui.gui_screen_open()
         on_shutdown()
+    }
+}
+
+test "applying captures the last edit and Escape keeps the previous seed and terrain" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let s = Screen {}
+        s.show(Place { x: 0, z: 0 })
+        s.making = true
+        s.reseed(3)
+        assert marrow.Ui.open_local_screen_ex(SCREEN_ID, marrow.SCREEN_FLAG_ALLOW_OVER_MENU)
+        marrow.Save.cfg_set(PREVIEW_SEED, "3")
+        marrow.Save.cfg_set(PREVIEW_PRESET, "Highlands")
+        marrow.Save.cfg_set(NEXT_SETTINGS, "hydrology.width = 5")
+        s.words = "  "
+        assert !s.keep_settings() && s.transfer.is_none()
+        s.words = "-9223372036854775808"
+        s.apply = true
+        s.tick()
+        let .Some(pending) = s.transfer else { assert false; return }
+        assert pending.value == "-9223372036854775808"
+        assert s.seed == .Some(vein.minecraft.seed_of(pending.value))
+        assert !s.leaving && s.open
+        marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+        s.tick()
+        assert !s.open && s.transfer.is_none() && s.applied.is_none()
+        assert marrow.Save.cfg_get(PREVIEW_SEED, "") == "3"
+        assert marrow.Save.cfg_get(PREVIEW_PRESET, "") == "Highlands"
+        assert marrow.Save.cfg_get(NEXT_SETTINGS, "") == "hydrology.width = 5"
+    }
+}
+
+test "More opens setup without a player and applies Highlands to one fresh save" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_client_tick()
+        on_client_tick()
+        std.sync.Shared.with_mutex(sim) { mut st =>
+            assert st.screen_meta.menu_buttons.len() == 1
+            let button = st.screen_meta.menu_buttons[0]
+            assert button.target == marrow.MENU_TARGET_CREATE_WORLD_MORE
+            assert button.placement == marrow.MENU_PLACE_FULL_ROW_AFTER_ICONS
+            assert button.open_screen_id == SCREEN_ID
+            assert button.action_id == SETUP_ACTION
+            st.screen_meta.vanilla_parent_screen = marrow.SCREEN_KIND_CREATE_WORLD
+            st.screen_meta.pending_menu_actions.push(SETUP_ACTION)
+        }
+        assert marrow.Ui.open_local_screen_ex(SCREEN_ID, marrow.SCREEN_FLAG_ALLOW_OVER_MENU)
+        on_client_tick()
+        on_hud_2d()
+        assert std.sync.Shared.with_mutex(sim) { mut st => !st.glyphs.is_empty() }
+        assert marrow.Save.cfg_get(NEXT_SETTINGS, "").is_empty()
+        // Only the first draw knows the viewport. The next tick must queue work and return.
+        on_client_tick()
+        let .Some(opening) = marrow.sim_pop_queued_job(sim) else { assert false; return }
+        assert opening.kind == PREVIEW_JOB && opening.flags == marrow.JOB_FLAG_SERIAL
+        on_client_tick()
+        on_hud_2d()
+        assert marrow.Core.job_stats().mod_queued == 0
+        let out = provide { marrow.SimJobCtx(false) } { on_job(opening.kind, opening.input.view_of()) }
+        assert out.is_empty()
+        assert marrow.sim_complete_job(sim, opening.id, marrow.JOB_STATUS_OK, out, 1)
+        on_client_tick()
+        assert marrow.Core.job_stats().mod_queued == 1
+        if marrow.state_try_claim_client<ClientState>() is .Ready { lease } {
+            let l = move lease
+            assert l.value.screen.open && l.value.screen.making
+            assert !l.value.screen.layers.is_empty() && !l.value.screen.groups.is_empty()
+            assert l.value.screen.presets[4].name == "Highlands"
+            l.value.screen.pick(4)
+            l.value.screen.reseed(3)
+            l.value.screen.apply = true
+            marrow.state_release<ClientState>(move l)
+        } else { assert false }
+        on_client_tick()
+        assert marrow.Ui.gui_screen_id() == SCREEN_ID.to_u32()
+        on_hud_2d()
+        on_client_tick()
+        assert marrow.Ui.gui_screen_id() == 0
+        assert marrow.Core.job_stats().mod_queued == 0
+        on_client_tick()
+        assert marrow.Core.job_stats().mod_done == 0
+        assert marrow.Save.cfg_get(PREVIEW_SEED, "") == "3"
+        let fresh = ServerState {}
+        fresh.load_settings()
+        let got = settings(fresh.raw_settings, FLOOR, CEILING)
+        assert got.lookup("hydrology.width") == .Some(5.0)
+        assert got.lookup("hydrology.lake_depth") == .Some(58.0)
+        assert marrow.Save.cfg_get(NEXT_SETTINGS, "").is_empty()
+        assert !std.sync.Shared.with_mutex(sim) { mut st => st.config_dirty }
+        marrow.Save.cfg_set(NEXT_SETTINGS, "# Vein\nhydrology.width = 2\n")
+        let existing = ServerState {}
+        existing.load_settings()
+        assert existing.raw_settings == fresh.raw_settings
+        assert marrow.Save.cfg_get(NEXT_SETTINGS, "").is_empty()
+        on_shutdown()
+    }
+}
+
+test "returning to the world list cancels pending settings and preserves owner defaults" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        marrow.Save.cfg_set("world_settings", "# Vein\nhydrology.width = 2\n")
+        marrow.Save.cfg_set(NEXT_SETTINGS, "# Vein\nhydrology.width = 5\n")
+        marrow.sim_set_screen_event(sim, .Some(marrow.ScreenLifecycleEvent {
+            kind: marrow.SCREEN_EVENT_INIT_POST
+            screen_kind: marrow.SCREEN_KIND_SELECT_WORLD
+            flags: 0, width: 400, height: 300, class_hash: 0, parent_class_hash: 0, target_mod_hash: 0
+        }))
+        on_screen_lifecycle()
+        let fresh = ServerState {}
+        fresh.load_settings()
+        assert settings(fresh.raw_settings, FLOOR, CEILING).lookup("hydrology.width") == .Some(2.0)
+        assert marrow.Save.cfg_get(NEXT_SETTINGS, "").is_empty()
     }
 }

@@ -1,0 +1,97 @@
+namespace vein_marrow
+
+/// A CPU-only screen copy lets the painter and builder work with their usual inputs and outputs.
+struct PreviewTask {
+    build: PreviewBuild = PreviewBuild {}
+    draft: Screen = Screen {}
+    eye: vein.setup.Eye = vein.setup.Eye {}
+    budget_ns: u64 = 0
+    more: bool = true
+}
+
+fn Screen.same_view(a: Screen, b: Screen) -> bool {
+    if a.order() != b.order() || a.flat != b.flat { return false }
+    if a.flat { a.ask() == b.ask() && a.asked() == b.asked() } else { a.wish() == b.wish() }
+}
+
+fn PreviewTask.prepare(mut t: PreviewTask, s: Screen, budget_ns: u64) {
+    t.budget_ns = budget_ns
+    t.eye = s.eye
+    t.draft.copy_inputs(s)
+}
+
+priv fn Screen.copy_inputs(mut d: Screen, s: Screen) {
+    if d.order() != s.order() {
+        d.preset = s.preset
+        d.changed = s.changed.clone()
+        d.read = .None
+        d.problem = ""
+    }
+    if d.sampled != s.sampled {
+        d.sampled = s.sampled
+        d.samples.set(s.samples.wide, s.samples.high, s.samples.px.clone())
+    }
+    d.open = true
+    d.seed = s.seed
+    d.turn = s.turn
+    d.own = s.own
+    d.me = s.me
+    d.start = s.start
+    d.moved = s.moved
+    d.x = s.x
+    d.z = s.z
+    d.step = s.step
+    d.eye = s.eye
+    d.grab = s.grab
+    d.wide = s.wide
+    d.high = s.high
+    d.flat = s.flat
+    d.layer = s.layer.clone()
+    d.hover = s.hover
+}
+
+/// Transfer finished pixels, retaining the client's texture IDs and any input since submission.
+fn PreviewTask.receive(mut t: PreviewTask, mut s: Screen) {
+    t.draft.publish(mut s, t.eye)
+}
+
+priv fn Screen.publish(mut d: Screen, mut s: Screen, original: vein.setup.Eye) {
+    if !d.layers.is_empty() {
+        s.layers = std.mem.take(mut d.layers)
+        s.cell = d.cell
+        s.ceiling = d.ceiling
+        s.unfilled.clear()
+        if s.groups.is_empty() { s.groups = std.mem.take(mut d.groups) }
+        s.problem = ""
+    }
+    if !d.problem.is_empty() {
+        s.problem = d.problem.clone()
+        s.busy = false
+    }
+    if !d.unfilled.is_empty() { s.unfilled = std.mem.take(mut d.unfilled) }
+    if d.start is .Some(at) {
+        if s.start != d.start { s.found_start(at) }
+        if !s.moved && s.eye == original { s.eye = d.eye }
+    }
+    if !d.block.px.is_empty() {
+        s.block.set(d.block.wide, d.block.high, std.mem.take(mut d.block.px))
+        s.shot = std.mem.take(mut d.shot)
+        if !s.flat { s.busy = d.busy }
+    }
+    if !d.map.px.is_empty() {
+        s.map.set(d.map.wide, d.map.high, std.mem.take(mut d.map.px))
+        s.ask = std.mem.take(mut d.ask)
+        s.read = .None
+        if s.flat { s.busy = d.busy }
+    }
+    if d.read.is_some() && d.read == s.asked() && d.read != s.read {
+        s.read = d.read
+        s.reading = d.reading.clone()
+    }
+    if !d.views.px.is_empty() { s.views.set(d.views.wide, d.views.high, std.mem.take(mut d.views.px)) }
+    if d.sampled != s.sampled {
+        s.sampled = d.sampled
+        // The worker adds each subsequent preset to this same small sheet.
+        if !d.samples.px.is_empty() { s.samples.set(d.samples.wide, d.samples.high, d.samples.px.clone()) }
+    }
+}

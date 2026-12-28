@@ -1,0 +1,74 @@
+namespace vein_marrow
+
+/// There is at most one running job. While it runs, edits accumulate in the live screen.
+struct PreviewWorker {
+    job: u64 = 0
+    pass: u64 = 0
+    sent: Option<Order> = .None
+    failed: Option<Order> = .None
+    cache: Option<PreviewTask> = .None
+    finishing: bool = false
+}
+
+fn PreviewWorker.tick(mut p: PreviewWorker, mut s: Screen, budget_ns: u64) needs { marrow.Core } {
+    if std.mem.take(mut s.applied) is .Some(order) { p.prepare_start(order) }
+    let .Some(order) = s.order() else {
+        if p.finishing && p.job != 0 { return }
+        if p.job != 0 || p.cache.is_some() || p.failed.is_some() { p.stop() }
+        return
+    }
+    if p.finishing { p.stop() }
+    if p.job != 0 || p.failed == .Some(order) { return }
+    let task = match std.mem.take(mut p.cache) {
+        .Some(old) => move old
+        .None => PreviewTask {}
+    }
+    if !task.more && task.draft.same_view(s) {
+        p.cache = .Some(move task)
+        return
+    }
+    task.prepare(s, budget_ns)
+    let .Some((id, pass)) = submit_work<PreviewTask>(PREVIEW_JOB, move task) else { return p.fail_preview(mut s, order) }
+    p.job = id
+    p.pass = pass
+    p.sent = .Some(order)
+    p.failed = .None
+}
+
+fn PreviewWorker.finish(mut p: PreviewWorker, mut s: Screen, done: marrow.JobDone) needs { marrow.Core } {
+    if done.id != p.job { return }
+    p.job = 0
+    let pass = std.mem.take(mut p.pass)
+    let packet = collect_work<PreviewTask>(pass)
+    let .Some(order) = std.mem.take(mut p.sent) else { return }
+    if p.finishing {
+        p.finishing = false
+        if done.status == marrow.JOB_STATUS_OK {
+            if move packet is .Some(ready) { send_land(move ready, order) }
+        }
+        return
+    }
+    if s.order() != .Some(order) { return }
+    if done.status != marrow.JOB_STATUS_OK { return p.fail_preview(mut s, order) }
+    let .Some(ready) = move packet else { return p.fail_preview(mut s, order) }
+    let task = move ready
+    task.receive(mut s)
+    p.cache = .Some(move task)
+}
+
+priv fn PreviewWorker.fail_preview(mut p: PreviewWorker, mut s: Screen, order: Order) {
+    p.failed = .Some(order)
+    s.busy = false
+    s.problem = "Terrain preview unavailable. Reopen setup to retry."
+}
+
+/// Cancel only Vein's preview. A queued job may never enter on_job to reclaim its box.
+fn PreviewWorker.stop(mut p: PreviewWorker) needs { marrow.Core } {
+    cancel_work<PreviewTask>(p.job, p.pass)
+    p.job = 0
+    p.pass = 0
+    p.sent = .None
+    p.failed = .None
+    p.cache = .None
+    p.finishing = false
+}

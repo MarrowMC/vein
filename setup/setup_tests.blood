@@ -141,11 +141,21 @@ test "a block of land is closed, faces outward, and its top is in the picture wh
         let matrix = Eye {}.matrix(m.extent, 1.5)
         let px = picture(m, matrix, 96, 64)
         assert px == picture(m, matrix, 96, 64)
+        assert px == picture(m, matrix, 96, 64, 3)
+        assert picture(m, matrix, 96, 0).is_empty()
+        let moving = picture(m, matrix, 96, 64, 4)
+        assert moving.len() == px.len() && moving[3] == 0 && moving[moving.len() - 1] == 0
+        for part in [reduced(m.land, m.side, 4, 4), reduced(m.water, m.side, 4, 2)] {
+            for i in part.order { assert i.to_u64() < part.corners.len() }
+            assert part.corners[16 * 17 + 16].x == m.land.corners[64 * 65 + 64].x
+            assert part.corners[16 * 17 + 16].z == m.land.corners[64 * 65 + 64].z
+        }
         assert px[3] == 0 && px[px.len() - 1] == 0
         let middle = m.land.corners[32 * 65 + 32]
         let (x, y) = seen(matrix, middle.x, middle.y, middle.z)
         let at = ((0.5 - y * 0.5) * 64.0).to_u64() * 96 + ((x * 0.5 + 0.5) * 96.0).to_u64()
         assert px[at * 4 + 3] == 255
+        assert moving[at * 4 + 3] == 255
     }
 }
 

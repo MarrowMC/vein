@@ -1,0 +1,88 @@
+namespace vein_marrow
+
+priv fn horizon_greeting() -> Greeting {
+    Greeting { land: vein.horizon.LAND, seed: 11, settings: settings("", FLOOR, CEILING) }
+}
+
+test "pending horizon keeps resident sheets and fog, then uses the latest eye" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let pose = marrow.CameraPose { dim: OVERWORLD, x: 0.0, y: 120.0, z: 0.0, ..marrow.camera_pose_empty() }
+    marrow.sim_set_camera_pose(sim, pose)
+    provide { marrow.SimHost(sim) } {
+        let c = ClientState.new()
+        c.far.meet(.Some(horizon_greeting()))
+        assert c.far.step(1)
+        assert !c.far.step(1)
+        c.far.show()
+        let .Some(opening) = marrow.sim_pop_queued_job(sim) else { assert false; return }
+        assert opening.kind == HORIZON_JOB && opening.flags == marrow.JOB_FLAG_SERIAL
+        let output = provide { marrow.SimJobCtx(false) } { on_job(opening.kind, opening.input.view_of()) }
+        assert marrow.sim_complete_job(sim, opening.id, marrow.JOB_STATUS_OK, output, 1)
+        poll_work(mut c)
+        assert !c.far.step(1)
+        c.far.show()
+        let distance = marrow.sim_active_far_plane(sim)
+        let epoch = c.far.shown.change.epoch
+        assert distance > 0.0 && epoch > 0
+        let sq = vein.horizon.Square { step: 4, cx: 2, cz: 2 }
+        c.far.shown.change.add.push(make_sheet(sq, { _i, _k => 80.0 }, { _i, _k => 0.0 }))
+        assert c.far.shown.send(64, pose)
+        assert c.far.step(1)
+        let .Some(pending) = marrow.sim_pop_queued_job(sim) else { assert false; return }
+        for i in 1..5 {
+            marrow.sim_set_camera_pose(sim, marrow.CameraPose { x: i.to_f64() * 256.0, ..pose })
+            c.far.show()
+            assert !c.far.step(1)
+            assert c.far.shown.change.epoch == epoch
+            assert marrow.sim_lod_region_count(sim) == 1
+            assert marrow.sim_active_far_plane(sim) == distance
+            assert marrow.sim_active_fog_override(sim).rd_end == distance
+        }
+        // Simulate an empty generation slice. No full atlas is needed to test the render handoff.
+        assert marrow.sim_complete_job(sim, pending.id, marrow.JOB_STATUS_OK, "", 1)
+        poll_work(mut c)
+        assert !c.far.step(1)
+        c.far.show()
+        assert c.far.shown.change.epoch == epoch + 1
+        assert c.far.step(1)
+        marrow.sim_set_camera_pose(sim, marrow.CameraPose { dim: -1, ..pose })
+        c.far.show()
+        assert marrow.sim_active_far_plane(sim) == 0.0
+        marrow.sim_set_camera_pose(sim, pose)
+        c.far.show()
+        assert marrow.sim_active_far_plane(sim) == distance
+        c.far.meet(.None)
+        assert !c.far.step(1)
+        poll_work(mut c)
+        c.far.show()
+        assert marrow.sim_lod_region_count(sim) == 0
+        assert marrow.sim_active_far_plane(sim) == 0.0
+        assert marrow.Core.job_stats().mod_bytes == 0
+    }
+}
+
+test "preview and horizon completions are routed by kind, and a new greeting can retry" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let c = preview_client()
+        c.far.meet(.Some(horizon_greeting()))
+        assert c.far.step(1)
+        c.preview.tick(mut c.screen, 1)
+        let .Some(first) = marrow.sim_pop_queued_job(sim) else { assert false; return }
+        assert first.kind == PREVIEW_JOB
+        assert marrow.sim_complete_job(sim, first.id, marrow.JOB_STATUS_TRAPPED, "", 1)
+        let .Some(next) = marrow.sim_pop_queued_job(sim) else { assert false; return }
+        assert next.kind == HORIZON_JOB
+        assert marrow.sim_complete_job(sim, next.id, marrow.JOB_STATUS_FAILED, "", 1)
+        poll_work(mut c)
+        assert !c.screen.problem.is_empty() && c.preview.job == 0
+        assert !c.far.step(1)
+        c.far.meet(.Some(horizon_greeting()))
+        assert c.far.step(1)
+        c.far.shutdown()
+        poll_work(mut c)
+        assert marrow.Core.job_stats().mod_bytes == 0
+    }
+}

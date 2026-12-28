@@ -1,0 +1,108 @@
+namespace vein_marrow
+
+priv fn preview_client() -> ClientState {
+    let c = ClientState.new()
+    c.screen.show(Place { x: 0, z: 0 })
+    c.screen.reseed(11)
+    c.screen.wide = 320
+    c.screen.high = 180
+    c
+}
+
+test "preview coalesces edits and ignores a completed job for an old seed" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let c = preview_client()
+        c.preview.tick(mut c.screen, 1)
+        let .Some(old) = marrow.sim_pop_queued_job(sim) else { assert false; return }
+        let pass = c.preview.pass
+        for n in 12u64..18 {
+            c.screen.reseed(n)
+            c.preview.tick(mut c.screen, 1)
+            assert c.preview.job == old.id
+        }
+        assert marrow.Core.job_stats().mod_queued == 0
+        let output = provide { marrow.SimJobCtx(false) } { on_job(old.kind, old.input.view_of()) }
+        assert marrow.sim_complete_job(sim, old.id, marrow.JOB_STATUS_OK, output, 1)
+        poll_work(mut c)
+        assert c.screen.layers.is_empty() && c.preview.cache.is_none()
+        assert collect_work<PreviewTask>(pass).is_none()
+        c.preview.tick(mut c.screen, 1)
+        assert c.preview.sent == .Some(Order { seed: 17, turn: c.screen.turn })
+        assert marrow.Core.job_stats().mod_queued == 1
+        c.preview.stop()
+        poll_work(mut c)
+        assert marrow.Core.job_stats().mod_done == 0
+    }
+}
+
+test "closing an active preview reclaims the pass and ignores its late completion" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let c = preview_client()
+        c.preview.tick(mut c.screen, 1)
+        let .Some(old) = marrow.sim_pop_queued_job(sim) else { assert false; return }
+        let pass = c.preview.pass
+        let .Some(working) = take_work<PreviewTask>(pass) else { assert false; return }
+        c.screen.hide()
+        c.preview.tick(mut c.screen, 1)
+        assert c.preview.job == 0 && c.preview.pass == 0
+        assert collect_work<PreviewTask>(pass).is_none()
+        provide { marrow.SimJobCtx(true) } { publish_work<PreviewTask>(pass, move working) }
+        assert marrow.sim_complete_job(sim, old.id, marrow.JOB_STATUS_OK, "", 1)
+        poll_work(mut c)
+        assert c.preview.cache.is_none() && c.screen.problem.is_empty()
+        assert marrow.Core.job_stats().mod_bytes == 0
+    }
+}
+
+test "preview publishes matching pixels and projection without stealing newer camera input" {
+    let c = preview_client()
+    c.screen.block.tex_id = 81
+    c.screen.block.sent = true
+    let t = PreviewTask {}
+    t.prepare(c.screen, 1)
+    let at = Place { x: 12, z: 34 }
+    t.draft.opened(at, 115.0)
+    t.draft.block.set(1, 1, [11, 12, 13, 255])
+    let matrix = [0.0f32; 16]
+    matrix[0] = 0.75
+    t.draft.shot = .Some(Shot {
+        layer: "relief", step: 32, matrix, pin: .Some((1.0, 2.0, 3.0)), low: 0.0, high: 4.0, found: []
+    })
+    c.screen.eye.turn = 70.0
+    t.receive(mut c.screen)
+    assert c.screen.eye.turn == 70.0 && c.screen.start == .Some(at)
+    assert c.screen.block.tex_id == 81 && !c.screen.block.sent
+    assert c.screen.block.px[2] == 13 && t.draft.block.px.is_empty()
+    let .Some(shot) = c.screen.shot else { assert false; return }
+    assert shot.matrix[0] == 0.75 && shot.pin == .Some((1.0, 2.0, 3.0))
+    assert !t.draft.same_view(c.screen)
+    t.prepare(c.screen, 1)
+    assert t.draft.same_view(c.screen)
+}
+
+test "a denied or trapped preview leaves setup interactive and does not retry every tick" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let c = preview_client()
+        marrow.sim_set_jobs_enabled(sim, false)
+        c.preview.tick(mut c.screen, 1)
+        assert c.preview.job == 0 && c.preview.pass == 0 && !c.screen.problem.is_empty()
+        marrow.sim_set_jobs_enabled(sim, true)
+        c.preview.tick(mut c.screen, 1)
+        assert marrow.Core.job_stats().mod_queued == 0
+        c.screen.reseed(42)
+        c.preview.tick(mut c.screen, 1)
+        let pass = c.preview.pass
+        assert marrow.sim_complete_job(sim, c.preview.job, marrow.JOB_STATUS_TRAPPED, "", 1)
+        poll_work(mut c)
+        assert c.screen.open && !c.screen.busy && !c.screen.problem.is_empty()
+        assert collect_work<PreviewTask>(pass).is_none()
+        c.preview.tick(mut c.screen, 1)
+        assert marrow.Core.job_stats().mod_queued == 0
+    }
+}

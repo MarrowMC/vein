@@ -1,0 +1,67 @@
+namespace vein_marrow
+
+test "only a matching first player may consume the validated start after world load" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let at = vein.Spot { x: -48, y: 84, z: 16 }
+        let ev = marrow.WorldSpawnEvent { kind: marrow.WORLD_SPAWN_FIND, flags: 0, seed: 17, dim: 0, x: -48, y: 84, z: 16 }
+        let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { assert false; return }
+        let l = move lease
+        l.value.begin(true)
+        l.value.has_world = true
+        l.value.seed = 17
+        l.value.first_player = .Some(at)
+        marrow.state_release<ServerState>(move l)
+        on_world_load()
+        let .Ready { lease: next } = marrow.state_try_claim_server<ServerState>() else { assert false; return }
+        let n = move next
+        assert !n.value.initializing && n.value.take_start(ev)
+        assert !n.value.take_start(ev)
+        n.value.first_player = .Some(at)
+        assert !n.value.take_start(marrow.WorldSpawnEvent { seed: 3, ..ev }) && !n.value.take_start(ev)
+        n.value.first_player = .Some(at)
+        assert !n.value.take_start(marrow.WorldSpawnEvent { y: 85, ..ev }) && !n.value.take_start(ev)
+        marrow.state_release<ServerState>(move n)
+        server_drop()
+    }
+}
+
+test "new saves keep dimension bounds while legacy and invalid dimensions fall back" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        assert !saved_bounds()
+        marrow.sim_set_world_info(sim, 0, marrow.WorldInfo { min_y: -2032, height: 4064, ..marrow.world_info_empty() })
+        assert build_bounds(-64, 384) == (-2032, 4064)
+        marrow.sim_set_world_info(sim, 0, marrow.WorldInfo { min_y: -2031, height: 4063, ..marrow.world_info_empty() })
+        assert build_bounds(-64, 384) == (-64, 384)
+        let old = ServerState {}
+        old.store_bounds()
+        assert !saved_bounds()
+        let fresh = ServerState { live_bounds: true }
+        fresh.store_bounds()
+        assert saved_bounds()
+    }
+}
+
+test "bonus chest and debug starts keep vanilla placement and delay setup consumption" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let raw = "# Vein\nhydrology.width = 5\n"
+        marrow.Save.cfg_set(NEXT_SETTINGS, raw)
+        for flags in [marrow.WORLD_SPAWN_FLAG_BONUS_CHEST, marrow.WORLD_SPAWN_FLAG_DEBUG_WORLD] {
+            on_world_spawn(marrow.WorldSpawnEvent { kind: marrow.WORLD_SPAWN_INITIAL, flags, dim: 0, seed: 7, x: 8, y: 64, z: 8 })
+            let .Ready { lease } = marrow.state_try_claim_server<ServerState>() else { assert false; return }
+            let l = move lease
+            assert l.value.initializing && !l.value.choose_start && !l.value.has_world
+            assert l.value.first_player.is_none() && l.value.raw_settings == std.bytes.of_str(raw)
+            marrow.state_release<ServerState>(move l)
+            assert marrow.Save.cfg_get(NEXT_SETTINGS, "") == raw
+        }
+        on_world_load()
+        assert marrow.Save.cfg_get(NEXT_SETTINGS, "").is_empty()
+        server_drop()
+    }
+}

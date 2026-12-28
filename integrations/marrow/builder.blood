@@ -8,16 +8,19 @@ struct Builder {
     /// A likely start, and later the exact one.
     start: Option<Place> = .None
     exact: bool = false
+    spawn: Option<vein.Spot> = .None
     layer: str = ""
     cut: vein.setup.Block = vein.setup.Block { step: 0, cx: 0, cz: 0, across: 0 }
     model: Option<vein.setup.Model> = .None
+    shown: vein.setup.Block = vein.setup.Block { step: 0, cx: 0, cz: 0, across: 0 }
+    drawn: Option<Wish> = .None
     sharp: bool = false
-    mark: Option<Place> = .None
     thumbs: Option<vein.setup.Block> = .None
 }
 
 /// Does the next piece. False when there is nothing left to do.
 fn Builder.carry_on(mut b: Builder, mut l: vein.Land, mut s: Screen, wish: Wish) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
+    if wish.wide == 0 || wish.high == 0 { return false }
     let .Some(start) = b.start else {
         let (start, view) = opening(l, wish.step * 32 * SQUARES.to_i64()) catch { vein.Unloaded { at } => {
             vein.engine.open_far(mut l, at)
@@ -35,30 +38,32 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, mut s: Screen, wish: Wish)
         b.cut = cut
         b.layer = wish.layer.clone()
         b.sharp = false
-        let far = l.world.cell * 2
-        if wish.step >= ROUGH_FROM && wish.step < far && !vein.engine.reached(l, cut.cx, cut.cz, cut.across, cut.across, cut.step) {
-            let wide = block_round(middle, far, SQUARES * wish.step.to_u64() / far.to_u64())
-            while fetch(mut l, wide) {}
-            b.shape(l, wide, wish, mark, mut s)
-        }
+        b.model = .None
+        b.drawn = .None
+    }
+    let drawn = if b.drawn is .Some(d) { d == wish } else { false }
+    if b.model.is_some() && !drawn {
+        b.draw(wish, mark, mut s)
         return true
     }
+    if wish.dragging && b.model.is_some() { return false }
     if !b.sharp {
+        let far = l.world.cell * 2
+        if b.model.is_none() && wish.step >= ROUGH_FROM && wish.step < far && !vein.engine.reached(l, cut.cx, cut.cz, cut.across, cut.across, cut.step) {
+            let wide = block_round(middle, far, SQUARES * wish.step.to_u64() / far.to_u64())
+            if !fetch(mut l, wide) { b.shape(l, wide, wish, mark, mut s) }
+            return true
+        }
         if fetch(mut l, cut) { return true }
         b.sharp = true
         b.shape(l, cut, wish, mark, mut s)
-        return true
-    }
-    if b.mark != .Some(mark) {
-        b.mark = .Some(mark)
-        let pin: Option<(f32, f32, f32)> = if b.model is .Some(m) { stand(m, cut, mark) } else { .None }
-        s.stick(pin)
         return true
     }
     if b.thumbs == .Some(cut) {
         if b.exact || wish.mark != .Some(start) { return false }
         b.exact = true
         if (try vein.engine.spawn(mut l)).ok() is .Some(spot) {
+            b.spawn = .Some(spot)
             // The block follows, since this may be far from the likely start.
             let found = Place { x: spot.x, z: spot.z }
             b.start = .Some(found)
@@ -110,12 +115,23 @@ priv fn tidy(mut l: vein.Land, p: Place) {
 /// Makes the model again and hands it to the screen. Heights are drawn as they are for the wanted step, whether the model is a quick one or not.
 priv fn Builder.shape(mut b: Builder, l: vein.Land, cut: vein.setup.Block, wish: Wish, mark: Place, mut s: Screen) needs { vein.Pipeline, std.tasks.Tasks } {
     let m = vein.setup.scene(l, cut, vein.look.layer(l.world, wish.layer), vein.setup.tallness(wish.step)) catch { vein.Unloaded { .. } => return }
-    let shot = Shot { layer: wish.layer.clone(), step: wish.step, extent: m.extent, pin: stand(m, cut, mark), low: m.low, high: m.high, found: m.found.clone() }
-    let block = solid_of(mut m, move shot)
-    s.next = move block
-    s.busy = !b.sharp
+    b.shown = cut
     b.model = .Some(move m)
-    b.mark = .Some(mark)
+    b.draw(wish, mark, mut s)
+}
+
+/// Orbit changes only the projection. Land, water and their skin stay with the worker.
+priv fn Builder.draw(mut b: Builder, wish: Wish, mark: Place, mut s: Screen) needs { std.tasks.Tasks } {
+    let .Some(m) = b.model else { return }
+    let matrix = wish.eye.matrix(m.extent, wish.wide.to_f32() / wish.high.to_f32())
+    let scale: u64 = if wish.dragging { 2 } else { 1 }
+    let (w, h) = (std.num.max(1u64, wish.wide / scale), std.num.max(1u64, wish.high / scale))
+    let stride: u64 = if wish.dragging && m.side > 129 { 4 } else { 1 }
+    let pixels = vein.setup.picture(m, matrix, w, h, stride)
+    s.block.set(w, h, move pixels)
+    s.shot = .Some(Shot { layer: wish.layer.clone(), step: wish.step, matrix, pin: stand(m, b.shown, mark), low: m.low, high: m.high, found: m.found.clone() })
+    s.busy = !b.sharp
+    b.drawn = .Some(wish.clone())
 }
 
 /// Where a place lies in a model, on its ground or its water, unless it lies outside.

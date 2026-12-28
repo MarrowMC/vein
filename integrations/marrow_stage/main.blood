@@ -65,6 +65,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         }
         copy_blood_tree("integrations/marrow", out, true)?
         copy_all_tree("integrations/marrow/data", "$out/data")?
+        copy_all_tree("integrations/marrow/assets", "$out/assets")?
         let man = std.sys.Fs.read("integrations/marrow/marrow.blood")?
         std.sys.Fs.write("$out/marrow.blood", man)?
         let pkg = "Package {\n    name: \"vein_marrow\"\n    caps: []\n    unloaded: [\"marrow.blood\"]\n    deps: [\n        Dep { name: \"marrow\", caps: [] },\n    ]\n}\n"

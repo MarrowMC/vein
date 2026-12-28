@@ -73,7 +73,7 @@ priv fn Ground.shore(g: Ground, x: u64, z: u64) -> f32 {
 }
 
 /// Two triangles over the north-west, south-west, north-east and south-east corner.
-priv fn square(mut m: Mesh, nw: u64, sw: u64, ne: u64, se: u64) {
+fn square(mut m: Mesh, nw: u64, sw: u64, ne: u64, se: u64) {
     for c in [nw, sw, ne, ne, sw, se] { m.order.push(c.to_u32()) }
 }
 

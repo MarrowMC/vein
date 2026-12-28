@@ -1,0 +1,82 @@
+namespace vein_marrow
+
+/// The original port used noise-generator limits. Older saves must keep those limits.
+const BOUNDS_BLOB_KEY: u64 = 0x7665_696E_6867_7431
+
+fn saved_bounds() -> bool needs { marrow.Save } {
+    let version = [0u8]
+    marrow.Save.load_blob(BOUNDS_BLOB_KEY, mut version) == 1 && version[0] == 1
+}
+
+fn ServerState.store_bounds(s: ServerState) needs { marrow.Core, marrow.Save } {
+    if s.live_bounds && !marrow.Save.save_blob(BOUNDS_BLOB_KEY, [1u8]) {
+        marrow.Core.log(.Warn, "vein: could not persist world height format")
+    }
+}
+
+/// The dimension's build limits can be wider than the vanilla noise generator.
+fn build_bounds(min_y: i64, height: i64) -> (i64, i64) needs { marrow.WorldRead } {
+    if marrow.WorldRead.world_info(OVERWORLD) is .Some(w) {
+        if w.height > 0 && w.height % 16 == 0 && w.min_y % 16 == 0 {
+            return (w.min_y.to_i64(), w.height.to_i64())
+        }
+    }
+    (min_y, height)
+}
+
+/// Read pending overrides for the first chunk. Only WorldLoad may consume them.
+fn ServerState.begin(mut s: ServerState, choose: bool) needs { marrow.Save } {
+    s.close_live()
+    let pending = marrow.Save.cfg_get(NEXT_SETTINGS, "")
+    let cfg = if pending.is_empty() { marrow.Save.cfg_get("world_settings", "") } else { pending.clone() }
+    s.raw_settings = std.bytes.of_str(cfg)
+    s.settings_loaded = true
+    s.initializing = true
+    s.live_bounds = true
+    s.choose_start = choose
+}
+
+// The first FIND follows WorldLoad. Never replace a changed spawn, a later login or a respawn.
+fn ServerState.take_start(mut s: ServerState, ev: marrow.WorldSpawnEvent) -> bool {
+    let .Some(at) = std.mem.take(mut s.first_player) else { return false }
+    s.has_world && ev.seed == s.seed && ev.flags == 0 && ev.dim == OVERWORLD
+        && ev.x == at.x.to_i32() && ev.z == at.z.to_i32() && ev.y == at.y.to_i32()
+}
+
+/// Resolve a safe spawn against the same terrain and preset used by subsequent chunks.
+pub fn on_world_spawn(ev: marrow.WorldSpawnEvent) needs { marrow.Core, marrow.Save, marrow.Data, marrow.WorldRead, marrow.WorldWrite } {
+    if ev.dim != OVERWORLD { return }
+    if ev.kind == marrow.WORLD_SPAWN_FIND {
+        if marrow.state_try_claim_server<ServerState>() is .Ready { lease } {
+            let l = move lease
+            if l.value.take_start(ev) {
+                if marrow.WorldWrite.set_world_spawn(OVERWORLD, ev.x, ev.y, ev.z, 0.0, 0.0) {
+                    marrow.Core.log(.Info, "vein: using validated player start")
+                }
+            }
+            marrow.state_release<ServerState>(move l)
+        }
+        return
+    }
+    if ev.kind != marrow.WORLD_SPAWN_INITIAL { return }
+    let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { return }
+    let l = move lease
+    // Minecraft owns the bonus chest and the special platform for debug worlds.
+    l.value.begin(ev.flags == 0)
+    if l.value.choose_start {
+        let (_, min_y, height) = overworld_bounds()
+        let (floor, span) = build_bounds(min_y, height)
+        provide { vein.standard.SerialStages } {
+            if l.value.ensure_world(ev.seed, floor, span) {
+                if l.value.start is .Some(at) {
+                    if marrow.WorldWrite.set_world_spawn(OVERWORLD, at.x.to_i32(), at.y.to_i32(), at.z.to_i32(), 0.0, 0.0) {
+                        l.value.first_player = .Some(at)
+                    } else {
+                        marrow.Core.log(.Warn, "vein: spawn unavailable, falling back to the game")
+                    }
+                }
+            }
+        }
+    }
+    marrow.state_release<ServerState>(move l)
+}

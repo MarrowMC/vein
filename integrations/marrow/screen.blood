@@ -20,10 +20,13 @@ const MAIN: [str; 6] = ["relief", "height", "biome", "temperature", "rain", "pla
 @derive(Eq) struct Ask { layer: str, step: i64, cx: i64, cz: i64, side: i64 }
 
 /// A block of land that is wanted, round a place or else round the start.
-@derive(Eq) struct Wish { layer: str, step: i64, round: Option<Place>, mark: Option<Place> }
+@derive(Eq) struct Wish {
+    layer: str, step: i64, round: Option<Place>, mark: Option<Place>
+    eye: vein.setup.Eye, wide: u64, high: u64, dragging: bool
+}
 
 /// What a block shows: how large it is, where the mark stands on it, and what is found in it.
-struct Shot { layer: str, step: i64, extent: vein.setup.Extent, pin: Option<(f32, f32, f32)>, low: f32, high: f32, found: Vec<vein.look.Key> }
+struct Shot { layer: str, step: i64, matrix: [f32; 16], pin: Option<(f32, f32, f32)>, low: f32, high: f32, found: Vec<vein.look.Key> }
 
 /// The world the background thread works on. `turn` counts changes of the settings.
 @derive(Copy, Eq) struct Order { seed: u64, turn: u64 }
@@ -35,12 +38,13 @@ struct Screen {
     key: bool = false
     /// Set by the button that finishes the screen.
     leaving: bool = false
-    /// Minecraft's Create New World page is there, and the pointer is on the button that Vein puts on it.
-    page: bool = false
-    over: bool = false
-    /// The screen was opened from that page, and somebody wants the world made.
+    registered: bool = false
+    /// Only the More tab may apply terrain to a new world.
     making: bool = false
-    create: bool = false
+    apply: bool = false
+    transfer: Option<SeedTransfer> = .None
+    applied: Option<Order> = .None
+    copied: str = ""
     /// The seed that is looked at, and the one of the world the player is in.
     seed: Option<u64> = .None
     /// The seed as it is written, and whether somebody is writing it.
@@ -58,7 +62,8 @@ struct Screen {
     step: i64 = FIRST_STEP
     eye: vein.setup.Eye = vein.setup.Eye {}
     wide: i64 = 0
-    flat: bool = true
+    high: i64 = 0
+    flat: bool = false
     layer: str = "relief"
     more: bool = false
     advanced: bool = false
@@ -76,12 +81,12 @@ struct Screen {
     ceiling: f32 = 0.0
     groups: Vec<vein.setup.Group> = []
     unfilled: Vec<str> = []
-    /// The block that is on its way to the graphics card, and the one that is there.
-    next: Solid = Solid {}
-    land: Solids = Solids {}
+    /// A rendered frame and the exact projection that produced it.
+    block: Picture = Picture {}
     shot: Option<Shot> = .None
     views: Picture = Picture {}
     samples: Picture = Picture {}
+    checked_samples: bool = false
     sampled: u64 = 0
     map: Picture = Picture {}
     /// What the map shows.
@@ -94,6 +99,14 @@ struct Screen {
 
 fn Screen.show(mut s: Screen, me: Place) {
     s.open = true
+    s.wide = 0
+    s.high = 0
+    s.flat = false
+    s.step = FIRST_STEP
+    s.eye = vein.setup.Eye {}
+    s.layer = "relief"
+    s.shot = .None
+    s.ask = .None
     s.ticks = 0
     s.typed = 0
     s.seed = .None
@@ -109,7 +122,9 @@ fn Screen.hide(mut s: Screen) {
     s.open = false
     s.leaving = false
     s.making = false
-    s.create = false
+    s.apply = false
+    s.transfer = .None
+    s.copied = ""
     s.typing = false
     s.grab = .None
     s.hover = .None
@@ -182,7 +197,7 @@ fn Screen.ask(s: Screen) -> Ask {
 
 fn Screen.wish(s: Screen) -> Wish {
     let round: Option<Place> = if s.moved { .Some(Place { x: s.x.to_i64(), z: s.z.to_i64() }) } else if s.at_home() { .Some(s.me) } else { .None }
-    Wish { layer: s.layer.clone(), step: s.step, round, mark: s.mark() }
+    Wish { layer: s.layer.clone(), step: s.step, round, mark: s.mark(), eye: s.eye, wide: s.wide.to_u64(), high: s.high.to_u64(), dragging: s.grab.is_some() }
 }
 
 /// Zooms by a power of two and keeps the land at (`x`, `z`) where it is on the screen.

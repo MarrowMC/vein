@@ -27,18 +27,30 @@ pub fn seen(matrix: [f32], x: f32, y: f32, z: f32) -> (f32, f32) {
     (matrix[0] * x + matrix[1] * y + matrix[2] * z + matrix[3], matrix[4] * x + matrix[5] * y + matrix[6] * z + matrix[7])
 }
 
-/// Draws a block as red, green, blue and alpha, clear where nothing is. Each pixel is the middle of four.
-pub fn picture(m: Model, matrix: [f32], w: u64, h: u64) -> Vec<u8> needs { std.tasks.Tasks } {
-    let land = placed(m.land, matrix, w * 2, h * 2)
-    let water = placed(m.water, matrix, w * 2, h * 2)
+/// Draws a block in RGBA with four samples per pixel. A stride above one simplifies geometry during movement.
+pub fn picture(m: Model, matrix: [f32], w: u64, h: u64, stride: u64 = 1) -> Vec<u8> needs { std.tasks.Tasks } {
+    if w == 0 || h == 0 { return [] }
+    if stride > 1 && m.side > stride && (m.side - 1) % stride == 0 {
+        let land = reduced(m.land, m.side, stride, 4)
+        let water = reduced(m.water, m.side, stride, 2)
+        return raster(land, water, m.skin, matrix, w, h)
+    }
+    raster(m.land, m.water, m.skin, matrix, w, h)
+}
+
+priv fn raster(ground: Mesh, sea: Mesh, skin: Skin, matrix: [f32], w: u64, h: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let land = placed(ground, matrix, w * 2, h * 2)
+    let water = placed(sea, matrix, w * 2, h * 2)
+    let ground_rows = spans(ground, land)
+    let water_rows = spans(sea, water)
     let out = std.Vec.filled<u8>(w * h * 4, 0)
     let band = (h + 31) / 32
     std.tasks.par_for_chunks_mut(mut out, band * w * 4) { n, mut px =>
         let rows = px.len() / (w * 4)
         let b = Band { wide: w * 2, first: n * band * 2, rows: rows * 2, deep: std.Vec.filled<f32>(w * rows * 4, 2.0), color: std.Vec.filled<u32>(w * rows * 4, 0) }
-        b.fill(m.skin, m.land, land)
-        let over = Band { wide: b.wide, first: b.first, rows: b.rows, deep: b.deep.clone(), color: std.Vec.filled<u32>(w * rows * 4, 0) }
-        over.fill(m.skin, m.water, water)
+        b.fill(skin, ground, land, ground_rows)
+        let over = Band { wide: b.wide, first: b.first, rows: b.rows, deep: std.mem.take(mut b.deep), color: std.Vec.filled<u32>(w * rows * 4, 0) }
+        over.fill(skin, sea, water, water_rows)
         for y in 0..rows {
             for x in 0..w {
                 let at = (y * w * 2 + x) * 2
@@ -65,10 +77,42 @@ priv fn placed(m: Mesh, t: [f32], w: u64, h: u64) -> Vec<Corner> needs { std.tas
     out
 }
 
-priv fn Band.fill(mut b: Band, skin: Skin, m: Mesh, at: [Corner]) {
+/// Adjacent triangles share a short run of rows. Keep their order for equal-depth pixels.
+priv const RUN: u64 = 32
+priv struct Span { low: f32, high: f32 }
+
+priv fn spans(m: Mesh, at: [Corner]) -> Vec<Span> {
+    let count = m.order.len() / 3
+    let ranges: Vec<Span> = Vec.with_capacity((count + RUN - 1) / RUN)
+    for i in 0..(count + RUN - 1) / RUN {
+        let start = i * RUN * 3
+        let low = at[m.order[start].to_u64()].y
+        let high = low
+        for n in start + 1..std.num.min(start + RUN * 3, count * 3) {
+            let y = at[m.order[n].to_u64()].y
+            low = low.min(y)
+            high = high.max(y)
+        }
+        ranges.push(Span { low, high })
+    }
+    ranges
+}
+
+@budget(max_heap_allocs: 0)
+priv fn Band.fill(mut b: Band, skin: Skin, m: Mesh, at: [Corner], ranges: [Span]) {
     let top = b.first.to_f32()
     let bottom = (b.first + b.rows).to_f32()
-    for n in 0..m.order.len() / 3 {
+    for i in 0..ranges.len() {
+        if ranges[i].high <= top || ranges[i].low >= bottom { continue }
+        b.paint(skin, m, at, i * RUN, std.num.min((i + 1) * RUN, m.order.len() / 3))
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn Band.paint(mut b: Band, skin: Skin, m: Mesh, at: [Corner], start: u64, end: u64) {
+    let top = b.first.to_f32()
+    let bottom = (b.first + b.rows).to_f32()
+    for n in start..end {
         let p = at[m.order[n * 3].to_u64()]
         let q = at[m.order[n * 3 + 1].to_u64()]
         let r = at[m.order[n * 3 + 2].to_u64()]

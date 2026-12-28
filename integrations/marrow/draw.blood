@@ -14,15 +14,31 @@ fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow
     marrow.Ui.capture_mouse()
     falling(marrow.rect(0.0, 0.0, vw, vh), NIGHT, DUSK)
     let stage = marrow.rect(left, MARGIN, vw - left - MARGIN, vh - foot - MARGIN * 2.0)
-    if s.flat || !HAS_UI_MESH { s.map(stage) } else { s.block(stage) }
+    if s.flat { s.map(stage) } else { s.draw_block(stage) }
+    if s.transfer is .Some(pending) {
+        let x = MARGIN * 2.0
+        glass(marrow.rect(MARGIN, MARGIN, side, vh - MARGIN * 2.0))
+        label("", "Applying terrain", x, MARGIN + 9.0, FAINT)
+        let r = marrow.rect(x, MARGIN + 22.0, side - MARGIN * 2.0, 15.0)
+        let _ = marrow.Ui.text_edit("vein.apply.seed", pending.value, "", 20, r, marrow.EDIT_FLAG_READ_ONLY)
+        s.leaving = true
+        marrow.Ui.pop_layer()
+        return
+    }
     s.heading(stage)
     s.scale(marrow.rect(stage.x + stage.w - 74.0, stage.y + stage.h * 0.22, 74.0, (stage.h * 0.56).floor()))
     let done: f32 = if low { 72.0 } else { 88.0 }
     s.buttons(marrow.rect(left, vh - foot - MARGIN, stage.w - done - MARGIN, foot), low)
     let end = marrow.rect(vw - MARGIN - done, vh - MARGIN - 20.0, done, 20.0)
     if s.making {
-        if finish("vein.create", "Create world", end) { s.create = true }
-        if button("vein.options", "Game options", false, marrow.rect(end.x, end.y - 18.0, end.w, 14.0)) { s.leaving = true }
+        if finish("vein.apply", "Use terrain", end) { s.apply = true }
+        if button("vein.copy", if s.copied != "" && s.copied == s.words { "Copied!" } else { "Copy seed" }, false, marrow.rect(end.x, end.y - 18.0, end.w, 14.0)) {
+            if !s.words.trim().is_empty() && marrow.Ui.set_clipboard(vein.minecraft.seed_text(vein.minecraft.seed_of(s.words))) {
+                s.copied = s.words.clone()
+            } else {
+                s.problem = "Copy failed. Type the seed in World."
+            }
+        }
     } else if finish("vein.done", "Done", end) {
         s.leaving = true
     }
@@ -50,16 +66,10 @@ priv fn Screen.heading(mut s: Screen, stage: marrow.Rect) needs { marrow.Ui } {
     }
     label("vein.note", note, stage.x + 4.0, stage.y + 15.0, if s.problem != "" { ALARM } else { FAINT })
     let r = marrow.rect(stage.x + stage.w - 62.0, stage.y, 30.0, 14.0)
-    if s.flat {
-        if HAS_UI_MESH {
-            glass(marrow.rect(r.x - 3.0, r.y, 65.0, 17.0))
-        } else {
-            glass(marrow.rect(r.x + 29.0, r.y, 33.0, 17.0))
-        }
-    }
-    if HAS_UI_MESH && button("vein.block", "3D", !s.flat, r) { s.flat = false }
+    if s.flat { glass(marrow.rect(r.x - 3.0, r.y, 65.0, 17.0)) }
+    if button("vein.block", "3D", !s.flat, r) { s.flat = false }
     if s.moved && button("vein.home", "Back", false, marrow.rect(r.x - 35.0, r.y, r.w, r.h)) { s.back() }
-    if button("vein.map", "Map", s.flat || !HAS_UI_MESH, marrow.rect(r.x + 32.0, r.y, r.w, r.h)) { s.flat = true }
+    if button("vein.map", "Map", s.flat, marrow.rect(r.x + 32.0, r.y, r.w, r.h)) { s.flat = true }
 }
 
 /// A distance in words.

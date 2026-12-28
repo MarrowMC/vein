@@ -3,6 +3,18 @@ namespace vein_marrow
 /// The world the pictures of the presets are taken from.
 const SAMPLE_SEED: u64 = 12345
 
+/// All preset pictures use one fixed seed. Missing packs can still draw them in the background.
+fn Screen.load_samples(mut s: Screen) needs { marrow.Assets } {
+    if s.checked_samples { return }
+    s.checked_samples = true
+    let wide = SAMPLE_WIDE * s.presets.len()
+    let px = Vec.filled<u8>(wide * SAMPLE_HIGH * 4, 0)
+    let key = std.hash.xxh64("assets/vein/data/presets.bin", 0)
+    if marrow.Assets.read_asset(key, mut px.view_of_mut()) != px.len().to_i64() { return }
+    s.samples.set(wide, SAMPLE_HIGH, move px)
+    s.sampled = s.presets.len()
+}
+
 /// Takes the picture of the next preset that has none. False when all have one.
 fn sample(mut s: Screen) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
     if s.sampled >= s.presets.len() { return false }

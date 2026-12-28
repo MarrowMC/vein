@@ -1,10 +1,4 @@
 namespace vein_marrow
 
-/// In-game 2D map preview screen is enabled via `Ui.open_local_screen` and `Ui.draw_gpu_tex`.
+/// Both terrain views use the local screen and RGBA texture API.
 const SCREEN: bool = true
-
-/// Marrow v0.3.20 does not expose a 3D mesh-in-GUI-rect draw call (`Ui.mesh`), so the 3D block toggle stays hidden.
-const HAS_UI_MESH: bool = false
-
-/// Placeholder hook for `Ui.mesh`, gated behind `HAS_UI_MESH` (never called on Marrow v0.3.20).
-fn draw_mesh(_r: marrow.Rect, _mesh: u32, _skin: u32, _view: [f32; 16]) needs { marrow.Ui } {}

@@ -1,0 +1,28 @@
+namespace vein_marrow
+
+test "prepared terrain is single use and rejects changes to seed, controls or dimension bounds" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim), vein.standard.SerialStages } {
+        let warnings: Vec<str> = []
+        let at = vein.Spot { x: 0, y: 74, z: 16 }
+        let order = Order { seed: 7, turn: 1 }
+        let defaults = settings([], FLOOR, CEILING)
+        let .Some((expected, _)) = world_with_warnings(7, defaults, mut warnings) else { assert false; return }
+        for i in 0..4 {
+            let seed: u64 = if i == 1 { 8 } else { 7 }
+            let raw = if i == 2 { "# Vein\nhydrology.width = 5\n" } else { "" }
+            let floor = if i == 3 { -64 } else { FLOOR }
+            let map = settings(raw, floor, CEILING)
+            let .Some((w, _)) = world_with_warnings(seed, map, mut warnings) else { assert false; return }
+            let prepared = SeedLand { land: vein.Land.new(move w), spawn: .Some(at) }
+            let .Some(slot) = marrow.state_init<Prepared>(Prepared { order, ready: .Some(move prepared) }) else { assert false; return }
+            marrow.state_release<Prepared>(move slot)
+            if consume_preview(expected) is .Some(r) {
+                assert i == 0 && r.spawn == .Some(at)
+            } else { assert i != 0 }
+            assert consume_preview(expected).is_none()
+        }
+        assert warnings.is_empty()
+    }
+}
