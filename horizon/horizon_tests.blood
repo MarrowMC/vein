@@ -385,3 +385,41 @@ test "stale completions and a busy board never report a new eye as settled" {
         let _ = Mutex.into_inner(move link)
     }
 }
+
+test "pure camera rotation keeps epoch and calm when already settled" {
+    let link = Mutex.new(empty_board(32))
+    let change = Change.new(8)
+    let east = Eye { x: 64, z: -32, up: 128.0, look: 1.5, half: 1.45 }
+    let west = Eye { look: 4.5, half: 1.2, ..east }
+    glance(link, east, mut change)
+    assert change.epoch == 1 && !change.settled
+
+    // Rotating while unsettled bumps the epoch so the new heading gets prioritized.
+    glance(link, west, mut change)
+    assert change.epoch == 2 && !change.settled
+
+    link.with { mut b =>
+        b.scanned = west
+        b.scanned_epoch = 2
+        b.holes = false
+        b.pending = 0
+        settle_board(mut b, 2)
+    }
+    glance(link, west, mut change)
+    assert change.epoch == 2 && change.covered && change.settled && change.pending == 0
+
+    // Rotating while settled keeps epoch and readiness, even if the board is busy.
+    link.with { mut _b => glance(link, east, mut change) }
+    assert change.epoch == 2 && change.covered && change.settled && change.pending == 0
+
+    glance(link, east, mut change)
+    assert change.epoch == 2 && change.covered && change.settled && change.pending == 0
+    link.with { mut b => assert b.calm && b.epoch == 2 && b.eye == east && b.scanned == east }
+
+    // Changing position or height still bumps the epoch and clears calm.
+    let higher = Eye { up: 160.0, ..east }
+    glance(link, higher, mut change)
+    assert change.epoch == 3 && !change.settled && change.pending >= 1
+    let end = Mutex.into_inner(move link)
+    assert !end.calm
+}

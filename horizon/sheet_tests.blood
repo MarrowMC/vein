@@ -172,6 +172,46 @@ test "distant tree crowns do not stretch into spires on slopes or coarse steps" 
         }
     }
 }
+test "a giant crown fits its own square and leaves the shared ground and tint untouched" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let w = small(Map.new())?
+        let item = w.catalog.plants.len()
+        for i in 0..item {
+            if w.catalog.plants[i].name == "elder_titan" { item = i; break }
+        }
+        assert item < w.catalog.plants.len()
+        let colors = vein.look.colors(w.catalog)
+        let brush = Brush.new(w, Paint.Blocks { blocks: Blocks {
+            high: colors.clone(), deep: move colors, tints: std.Vec.filled<u32>(w.catalog.biomes.len(), 0x85ac51)
+        } })
+        // This 92-block tree formerly lifted an entire 32-block tile by 48-76 blocks at its edges.
+        let titan = vein.Feature {
+            kind: .Plant, item: item.to_u16(), x: -9270, y: 73, z: 9271, size: 30.0, reach: 27, low: 73, high: 164, key: 11
+        }
+        for step in [1i64, 2, 4] {
+            let width = 32 * step
+            let c = vein.Column.new(titan.x.div_floor(width), titan.z.div_floor(width), step)
+            let bare = brush.cover(w, c)
+            for tree in [titan, vein.Feature { x: c.cx * width, z: c.cz * width, reach: vein.SHAPE_REACH, ..titan }] {
+                c.features.clear()
+                c.features.push(tree)
+                let out = brush.cover(w, c)
+                let peak: u64 = 0
+                for n in 0..PAINTED * PAINTED {
+                    let x = n % PAINTED
+                    let z = n / PAINTED
+                    if x <= 2 || x >= 34 || z <= 2 || z >= 34 {
+                        assert out.rise[n] == 0 && out.color[n] == bare.color[n]
+                    }
+                    if out.rise[n] > out.rise[peak] { peak = n }
+                }
+                assert out.rise[peak] > 0 && out.rise[peak].to_i64() < width
+                assert out.color[peak] != bare.color[peak]
+            }
+        }
+    }
+}
+
 /// Test structure layer placing a horizontal rock deck 24 blocks above the ground of square (0, 0).
 priv layer DeckStructures: vein.Structures {
     fn column(_: vein.World, _: vein.Atlas, mut c: vein.Column) {

@@ -1,7 +1,11 @@
 namespace vein.horizon
 
 /// Land's colours, and how the crowns of its plants look from afar, by the plant's number.
-pub struct Brush { priv paint: Paint, priv crowns: Vec<Crown> }
+pub struct Brush {
+    priv paint: Paint
+    priv crowns: Vec<Crown>
+    priv forms: Vec<TreeForm> = []
+}
 
 /// Over all looks of a plant: how high it stands on average within its reach, the average colour of its leaves, and its
 /// outline, which is how high it is in rings around its middle as a part of its full height.
@@ -133,33 +137,41 @@ priv fn Brush.roof(b: Brush, w: vein.World, c: vein.Column, woods: [f32], mut ou
     }
 }
 
-/// A tree that stands beside the square is not known here, so one near the edge moves in until all of it fits.
+/// Only this square knows its trees. Keep the whole sampled crown inside its shared perimeter.
+@budget(max_heap_allocs: 0)
 priv fn Brush.crown(b: Brush, c: vein.Column, f: vein.Feature, mut out: Cover) {
-    // Measure from the tree's own base so slopes and edge clamping never stretch a crown into a spire.
-    let tall = std.num.max(f.high + 1 - f.y, 0).to_f32()
-    if tall <= 0.0 { return }
-    let wide = f.reach.to_f32() + 0.5
+    let high = std.num.max(f.high + 1 - f.y, 0).to_f32()
+    if high <= 0.0 { return }
     let step = c.step.to_f32()
+    // Trade height for width at constant projected area on tall trees. A height field cannot show open trunks.
+    let radius = f.reach.to_f32() + 0.5
+    let spread = (high * radius / 1.5).sqrt().max(radius).min(radius * 1.5)
+    let wide = spread.min(15.0 * step)
+    let tall = high.min(1.5 * wide)
     let off = step * 0.25
-    let span = wide + off
+    let span = (wide + off).to_i64()
     let crown = b.crowns[f.item.to_u64()]
-    let mid_x = inside(f.x - c.cx * 32 * c.step, f.reach, c.step)
-    let mid_z = inside(f.z - c.cz * 32 * c.step, f.reach, c.step)
-    for k in 0..PAINTED {
+    let mid_x = inside(f.x - c.cx * 32 * c.step, span, c.step)
+    let mid_z = inside(f.z - c.cz * 32 * c.step, span, c.step)
+    let x0 = 2 + ((mid_x - span + c.step - 1) / c.step).to_u64()
+    let x1 = 2 + ((mid_x + span) / c.step).to_u64()
+    let z0 = 2 + ((mid_z - span + c.step - 1) / c.step).to_u64()
+    let z1 = 2 + ((mid_z + span) / c.step).to_u64()
+    let inv = 1.0 / (wide * wide)
+    for k in z0..=z1 {
         let dz = ((k.to_i64() - 2) * c.step - mid_z).to_f32()
-        if dz.abs() > span { continue }
-        for i in 0..PAINTED {
+        for i in x0..=x1 {
             let dx = ((i.to_i64() - 2) * c.step - mid_x).to_f32()
-            if dx.abs() > span { continue }
-            // Average 2x2 sub-samples across the cell so a narrow crown does not spike one vertex.
+            // Taper the measured outline to zero at the rim, including crowns wider than the square.
             let sum: f32 = 0.0
             let hits: f32 = 0.0
             for s in 0..4 {
                 let sx = dx + if s % 2 == 0 { -off } else { off }
                 let sz = dz + if s < 2 { -off } else { off }
-                let ring = ring_of((sx * sx + sz * sz).sqrt() / wide)
+                let rr = (sx * sx + sz * sz) * inv
+                let ring = ring_of(rr.sqrt())
                 if ring <= 7 {
-                    sum += crown.rings[ring]
+                    sum += crown.rings[ring].min(1.0 - rr)
                     hits += 1.0
                 }
             }
@@ -198,9 +210,5 @@ priv fn soften_crowns(mut rise: Vec<u8>, step: i64) {
     }
 }
 
-/// `at` moved so far from both ends of a square that `reach` fits, or to the middle if it never does.
-priv fn inside(at: i64, reach: i64, step: i64) -> i64 {
-    let last = 32 * step
-    if reach * 2 + step * 2 >= last { return last / 2 }
-    std.num.clamp(at, reach + step, last - reach - step)
-}
+/// The shared edge is one block beyond the last sub-sample that could hit the crown.
+priv fn inside(at: i64, span: i64, step: i64) -> i64 { std.num.clamp(at, span + 1, 32 * step - span - 1) }

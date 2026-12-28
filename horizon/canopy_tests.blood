@@ -1,0 +1,129 @@
+namespace vein.horizon
+
+test "the worker returns real tree records and preserves the plain sheet verbatim" {
+    provide { std.tasks.PoolTasks, vein.standard.SerialStages } {
+        let settings: Map<str, f32> = Map.new()
+        settings.insert("horizon.distance", 256.0)
+        let w = small(settings)?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        let plain = Brush.new(h.world, Paint.Look { colors: vein.look.colors(h.world.catalog) })
+        h.with_canopies()
+        h.with_canopies()
+        assert h.brush.forms.len() == h.world.catalog.plants.len()
+        let r = h.runner()
+        let change = Change.new(64)
+        for _ in 0..128 {
+            r.look(Eye { x: 0, z: 0 }, mut change)
+            for s in change.add {
+                if s.trees() == 0 { continue }
+                let base = make(r.land, plain, s.at)?
+                assert base.trees() == 0 && s.data.slice(0, base.data.len()) == base.data
+                let c = vein.engine.column(r.land, s.at.cx, s.at.cz, s.at.step)?
+                let copy = s.clone()
+                let i: u64 = 0
+                for f in c.features {
+                    if !owned(h.brush, c, f) { continue }
+                    let .Some(t) = copy.tree(i) else { assert false; return }
+                    assert s.tree(i) == .Some(t)
+                    assert t.x + c.cx * s.at.wide() == f.x && t.z + c.cz * s.at.wide() == f.z
+                    assert t.low == f.y.to_f32() && t.high == (f.high + 1).to_f32() && t.reach == f.reach
+                    assert t.crown_y >= t.low && t.crown_y < t.high
+                    i += 1
+                }
+                assert i == s.trees()
+                check_residency(copy)
+                return
+            }
+            let _ = r.step(h, 1000000)
+        }
+        assert false
+    }
+}
+
+priv fn check_residency(s: Sheet) {
+    let b = empty_board(32)
+    let eye = Eye { x: 0, z: 0 }
+    let change = Change.new(4)
+    let adds = Outbox { adds: [s.clone()], drops: [], steps: [Step { adds: 1, drops: 0 }] }
+    post(mut b, mut adds, 0)
+    assert b.tree_bytes == canopy_bytes(s.trees()) && b.slots() == 2
+    let link = Mutex.new(move b)
+    glance(link, eye, mut change)
+    link.with { mut board =>
+        let drops = Outbox { adds: [], drops: [s.id], steps: [Step { adds: 0, drops: 1 }] }
+        let taken = SHEET + board.tree_bytes
+        post(mut board, mut drops, taken)
+    }
+    glance(link, eye, mut change)
+    let end = Mutex.into_inner(move link)
+    assert end.tree_bytes == 0 && end.tree_sizes.is_empty() && end.slots() == 0
+}
+
+priv fn recorded(brush: Brush, c: vein.Column, layers: u64) -> Sheet {
+    let n = canopy_count(brush, c)
+    let prefix = std.Vec.filled<u8>(HEAD + layers * SIDE * SIDE * POINT, 0)
+    prefix[16] = c.step.to_u8()
+    prefix[28] = SIDE.to_u8()
+    prefix[30] = layers.to_u8()
+    let out = std.bytes.Bytes.with_capacity(prefix.len() + canopy_bytes(n))
+    out.push_bytes(prefix)
+    if n > 0 { write_canopies(brush, c, n, mut out) }
+    Sheet { id: 0, at: Square { cx: c.cx, cz: c.cz, step: c.step }, data: std.bytes.Bytes.into_vec(move out) }
+}
+
+test "a root on either side of a seam belongs to exactly one sheet at its true position" {
+    provide { vein.standard.SerialStages } {
+        let w = small(Map.new())?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        h.with_canopies()
+        let spruce = vein.Feature { kind: .Plant, item: 0, x: -1, y: -12, z: -1, size: 8.0, reach: 7, low: -12, high: 2, key: 1 }
+        for step in [1i64, 2, 4] {
+            for cx in [-1i64, 0] {
+                let c = vein.Column.new(cx, -1, step)
+                c.features.push(spruce)
+                c.features.push(vein.Feature { x: 0, key: 2, ..spruce })
+                c.features.push(vein.Feature { x: -32 * step - 1, key: 3, ..spruce })
+                let s = recorded(h.brush, c, 2)
+                assert s.trees() == 1 && s.tree(1).is_none()
+                let .Some(t) = s.tree(0) else { assert false; return }
+                assert t.x == (if cx == 0 { 0 } else { 32 * step - 1 }) && t.z == 32 * step - 1
+                assert t.reach == 7 && t.low == -12.0 && t.high == 3.0 && t.conical
+                assert t.leaf == h.brush.crowns[0].leaf && t.wood == h.brush.forms[0].wood && t.leaf != t.wood
+            }
+        }
+        let far = vein.Column.new(-1, -1, 8)
+        far.features.push(spruce)
+        assert canopy_count(h.brush, far) == 0
+    }
+}
+
+test "malformed and oversized tree lists fall back without reading past the sheet" {
+    provide { vein.standard.SerialStages } {
+        let w = small(Map.new())?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        h.with_canopies()
+        let c = vein.Column.new(0, 0, 1)
+        let tree = vein.Feature { kind: .Plant, item: 0, x: 2, y: 0, z: 3, size: 8.0, reach: 7, low: 0, high: 16, key: 1 }
+        c.features.push(vein.Feature { y: 0x100000000, high: 0x100000010, ..tree })
+        c.features.push(vein.Feature { high: 65535, ..tree })
+        c.features.push(tree)
+        let s = recorded(h.brush, c, 1)
+        let n = s.data.len()
+        assert s.trees() == 1 && s.tree(0).is_some()
+        let short = Sheet { id: s.id, at: s.at, data: s.data.slice(0, n - 1) }
+        assert short.trees() == 0 && short.tree(0).is_none()
+        let empty = Sheet { id: s.id, at: s.at, data: [] }
+        assert empty.trees() == 0 && empty.tree(0).is_none()
+        s.data[n - TREE_BYTES] = 32
+        assert s.tree(0).is_none()
+        s.data[n - TREE_BYTES - 1] = 255
+        assert s.trees() == 0
+        for _ in 1..MAX_TREES { c.features.push(tree) }
+        assert recorded(h.brush, c, 1).trees() == MAX_TREES
+        c.features.push(tree)
+        assert canopy_count(h.brush, c) == 0
+    }
+}

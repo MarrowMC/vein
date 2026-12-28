@@ -63,7 +63,7 @@ pub fn Shelf.learn(mut s: Shelf, w: vein.World, q: Square, at: vein.Realm) {
     s.stands.insert(regional, move realms)
 }
 
-/// Takes the atlases the moves need while they fit in `room` bytes: first for holes, then for all that atlases in hand can
+/// Takes the atlases the moves need while they fit in `room` bytes: first for urgent moves, then for all that atlases in hand can
 /// still give, then for the rest, best first. An atlas let go too soon would have to be simulated again. `spare` bytes are
 /// left for sheets, unless the first move needs them.
 pub fn Shelf.choose(s: Shelf, l: vein.Land, t: Tree, moves: [Move], room: u64, spare: u64) -> Choice {
@@ -74,7 +74,7 @@ pub fn Shelf.choose(s: Shelf, l: vein.Land, t: Tree, moves: [Move], room: u64, s
     for turn in 0..3 {
         for m in moves {
             if c.make.len() >= MAKERS { return c }
-            if (m.kind is .Plant) != (turn == 0) || !t.may(m) { continue }
+            if m.urgent() != (turn == 0) || !t.may(m) { continue }
             shown.clear()
             need.clear()
             m.shows(mut shown)

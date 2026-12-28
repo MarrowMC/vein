@@ -36,6 +36,9 @@ pub struct Board {
     priv calm: bool
     priv stop: bool
     priv held: u64
+    /// Appended tree lists remain resident until the consumer drops the corresponding sheet.
+    priv tree_bytes: u64
+    priv tree_sizes: Map<u64, u64>
     priv adds: std.VecDeque<Sheet>
     priv drops: std.VecDeque<u64>
     /// How many of each belong together. Taking only part would leave a hole or show land twice.
@@ -103,16 +106,12 @@ pub fn Horizon.open(move w: vein.World, move paint: Paint) -> Horizon fails { ve
     Horizon { range: Range.fit(w, most), brush: Brush.new(w, move paint), world: move w, limit, most }
 }
 
+fn Board.slots(b: Board) -> u64 { b.held + (b.tree_bytes + SHEET - 1) / SHEET }
+
 /// What `work` and `look` share. Release it with `Mutex.into_inner` once `work` has returned.
-pub fn Horizon.link(h: Horizon) -> Mutex<Board> {
-    let nobody = Eye { x: 0, z: 0 }
-    Mutex.new(Board {
-        top: h.range.top, eye: nobody, seen: false, epoch: 0, scanned: nobody, scanned_epoch: 0
-        holes: true, pending: 0, calm: false, stop: false, held: 0
-        adds: std.VecDeque.new(), drops: std.VecDeque.new(), steps: std.VecDeque.new(), plants: 0
-        tally: Tally { peak: 0, made: 0, sheets: 0, sheets_ns: 0 }
-    })
-}
+pub fn Horizon.link(h: Horizon) -> Mutex<Board> { Mutex.new(empty_board(h.range.top)) }
+
+fn same_spot(a: Eye, b: Eye) -> bool { a.x == b.x && a.z == b.z && a.up == b.up }
 
 /// Tells where the eye is now and takes what changed since the last look. Never waits: when the board is in use, the
 /// change is empty and the next look brings it.
@@ -120,7 +119,8 @@ pub fn look(link: Mutex<Board>, e: Eye, mut change: Change) {
     change.add.clear()
     change.drop.clear()
     // Never leave the previous eye's readiness latched when the board is busy on a move or teleport.
-    if !change.seen || e != change.eye {
+    let turned_settled = change.seen && change.settled && change.pending == 0 && same_spot(e, change.eye)
+    if (!change.seen || e != change.eye) && !turned_settled {
         change.covered = false
         change.settled = false
         if change.pending == 0 { change.pending = 1 }
@@ -130,10 +130,15 @@ pub fn look(link: Mutex<Board>, e: Eye, mut change: Change) {
 
 priv fn Board.hand(mut b: Board, e: Eye, mut change: Change) {
     if !b.seen || e != b.eye {
-        b.epoch += 1
-        b.calm = false
-        b.eye = e
-        b.seen = true
+        if b.seen && b.calm && b.pending == 0 && b.steps.is_empty() && same_spot(e, b.eye) {
+            b.eye = e
+            b.scanned = e
+        } else {
+            b.epoch += 1
+            b.calm = false
+            b.eye = e
+            b.seen = true
+        }
     }
     loop {
         let .Some(s) = b.steps.front() else { break }
@@ -141,7 +146,12 @@ priv fn Board.hand(mut b: Board, e: Eye, mut change: Change) {
         if change.add.len() + step.adds > change.most + 3 || change.drop.len() + step.drops > change.most * 4 + 16 { break }
         b.steps.pop_front()
         for _ in 0..step.adds { if b.adds.pop_front() is .Some(s) { change.add.push(move s) } }
-        for _ in 0..step.drops { if b.drops.pop_front() is .Some(id) { change.drop.push(id) } }
+        for _ in 0..step.drops {
+            if b.drops.pop_front() is .Some(id) {
+                if b.tree_bytes > 0 { b.tree_bytes -= b.tree_sizes.remove(id) ?? 0 }
+                change.drop.push(id)
+            }
+        }
         if step.drops == 0 { b.plants -= 1 }
         b.held -= step.drops
     }

@@ -60,6 +60,10 @@ pub fn Range.fit(w: vein.World, most: u64) -> Range {
 /// Every useful move from what is shown now, best first: holes, then the squares that are too coarse by most, those in
 /// view before the rest. Joins come after what is in view.
 pub fn Tree.moves(t: Tree, r: Range, e: Eye, mut out: Vec<Move>) {
+    t.ranked(r, e, false, mut out)
+}
+
+fn Tree.ranked(t: Tree, r: Range, e: Eye, foreground: bool, mut out: Vec<Move>) {
     out.clear()
     let wide = 32 * t.top
     let reach = (r.far / wide.to_f64()).to_i64() + 2
@@ -68,7 +72,7 @@ pub fn Tree.moves(t: Tree, r: Range, e: Eye, mut out: Vec<Move>) {
     for k in cz - reach..=cz + reach {
         for i in cx - reach..=cx + reach {
             let q = Square { step: t.top, cx: i, cz: k }
-            if t.roots.lookup(q) is .Some(n) { look_under(t, n, r, e, mut out) }
+            if t.roots.lookup(q) is .Some(n) { look_under(t, n, r, e, foreground, mut out) }
             else if r.wants(e, q) {
                 out.push(Move { kind: .Plant, at: q, rank: q.gap(e.x, e.z) / r.far - if e.sees(q) { 8.0 } else { 4.0 } })
             }
@@ -81,22 +85,28 @@ pub fn Tree.moves(t: Tree, r: Range, e: Eye, mut out: Vec<Move>) {
 priv fn Range.wants(r: Range, e: Eye, q: Square) -> bool { r.far > 0.0 && q.gap(e.x, e.z) < r.far + q.wide().to_f64() / 4.0 }
 priv fn Range.keeps(r: Range, e: Eye, q: Square) -> bool { r.far > 0.0 && q.gap(e.x, e.z) < r.far + q.wide().to_f64() }
 
-priv fn look_under(t: Tree, n: u64, r: Range, e: Eye, mut out: Vec<Move>) {
+priv fn look_under(t: Tree, n: u64, r: Range, e: Eye, foreground: bool, mut out: Vec<Move>) {
     let node = t.nodes[n]
     let rest = r.rest(e, node.at)
     if node.kids == 0 {
         if rest < 1.0 && node.at.step > 1 {
-            out.push(Move { kind: .Split, at: node.at, rank: if e.sees(node.at) { rest } else { rest * 4.0 } })
+            // A neighbour behind the eye can block refinement ahead. Allow a little travel before the next handoff.
+            let close = foreground && node.at.gap(e.x, e.z) <= node.at.wide().to_f64() * CALM
+            let rank = if close { rest - 1.0 } else if e.sees(node.at) { rest } else { rest * 4.0 }
+            out.push(Move { kind: .Split, at: node.at, rank })
         }
         return
     }
     let plain = true
     for i in 0..4 {
         if t.nodes[node.kids + i].kids != 0 { plain = false }
-        look_under(t, node.kids + i, r, e, mut out)
+        look_under(t, node.kids + i, r, e, foreground, mut out)
     }
     if plain && rest > CALM { out.push(Move { kind: .Join, at: node.at, rank: 1.0 + 1.0 / rest }) }
 }
+
+/// Negative ranks come before ordinary detail. Holes always take precedence, even with a custom rank.
+fn Move.urgent(m: Move) -> bool { m.kind is .Plant || m.rank < 0.0 }
 
 /// Whether the move leaves neighbours within one level.
 pub fn Tree.may(t: Tree, m: Move) -> bool {
