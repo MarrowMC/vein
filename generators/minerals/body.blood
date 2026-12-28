@@ -4,7 +4,7 @@ namespace vein.minerals
 @derive(Copy) pub struct Axis { x: f32, y: f32, z: f32 }
 
 /// One body of ore around (`x`, `y`, `z`).
-@derive(Copy) pub struct Body {
+pub struct Body {
     x: i64
     y: i64
     z: i64
@@ -67,6 +67,8 @@ pub fn Body.meets(b: Body, cube: vein.Cube) -> bool {
 /// one stretch, so eight rows at a time are solved for their middle and half their length.
 pub fn Body.draw(b: Body, host: u16, ore: u16, c: vein.Column, mut cube: vein.Cube) {
     let steep = b.along.x * b.along.x + b.rise.x * b.rise.x + b.thick.x * b.thick.x
+    let flat = 1.0 / steep
+    let rich_steep = all(b.rich * steep)
     let first = std.num.max(b.z - b.reach[2] - cube.z, 0).to_u64()
     let end = std.num.min(b.z + b.reach[2] - cube.z, 31).to_u64()
     let sway = [0.0f32; 32]
@@ -75,7 +77,7 @@ pub fn Body.draw(b: Body, host: u16, ore: u16, c: vein.Column, mut cube: vein.Cu
     for y in std.num.max(b.y - b.reach[1] - cube.y, 0)..=std.num.min(b.y + b.reach[1] - cube.y, 31) {
         let dy = (cube.y + y - b.y).to_f32()
         let lift = if b.wave > 0.0 { wave(dy * 0.13 + b.phase) * b.wave } else { 0.0 }
-        for n in 0..=(end - first) / 8 { b.solve(1.0 / steep, dy, lift, sway, cube, std.num.min(first + n * 8, 24), mut rows) }
+        for n in 0..=(end - first) / 8 { b.solve(flat, dy, lift, sway, cube, std.num.min(first + n * 8, 24), mut rows) }
         let buried = all(b.cover + (cube.y + y).to_f32())
         for z in first..=end {
             if rows.square[z] <= 0.0 { continue }
@@ -87,7 +89,7 @@ pub fn Body.draw(b: Body, host: u16, ore: u16, c: vein.Column, mut cube: vein.Cu
                 let x = steps(at.to_f32())
                 let off = x - all(rows.middle[z])
                 let much = all(rows.square[z]) - off * off
-                let some = if b.solid { much >= all(0.0) } else { fraction(all(grain) + x * all(GOLDEN)) < much * all(b.rich * steep) }
+                let some = if b.solid { much >= all(0.0) } else { fraction(all(grain) + x * all(GOLDEN)) < much * rich_steep }
                 let under = std.simd.f32x8.load_slice(c.height, c.at(at, z)) >= buried
                 let hits = std.simd.boolx8.bitmask(some) & std.simd.boolx8.bitmask(under)
                 let start = std.num.min(at, 16)
