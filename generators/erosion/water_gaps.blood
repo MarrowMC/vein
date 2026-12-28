@@ -4,14 +4,15 @@ const GAP_REACH: f32 = 4000.0
 
 /// Opens the notch through which each gate's river passes, over the border and on both sides of it. It depends on the
 /// gate alone, so both realms cut the same one.
-priv fn open_gaps(mut a: vein.Atlas) needs { std.tasks.Tasks } {
+priv fn open_gaps(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     if a.gates.len() == 0 { return }
+    let width = if (w.catalog.knobs.any { k => k.name == "hydrology.width" }) { w.knob("hydrology.width") } else { 1.0 }
     let height = std.mem.take(mut a.height)
     let side = a.side
     let cell = a.cell.to_f32()
     std.tasks.par_for_chunks_mut(mut height, side) { k, mut row =>
         for g in a.gates {
-            let floor = gap_floor(g, cell)
+            let floor = (3.5 * cell).max(1.5 * vein.channel_width(g.flow, width))
             let dz = a.z(k).to_f32() - g.z
             if dz.abs() > GAP_REACH { continue }
             for i in 0..side {
@@ -27,9 +28,3 @@ priv fn open_gaps(mut a: vein.Atlas) needs { std.tasks.Tasks } {
     }
     a.height = move height
 }
-
-/// Half the width of the flat ground a gate's river crosses the border on.
-priv fn gap_floor(g: vein.Gate, cell: f32) -> f32 { (3.5 * cell).max(1.5 * river_width(g.flow)) }
-
-/// How wide water of this many cubic blocks a second makes its bed.
-priv fn river_width(flow: f32) -> f32 { (22.0 * flow.max(0.0).sqrt()).max(2.0).min(200.0) }

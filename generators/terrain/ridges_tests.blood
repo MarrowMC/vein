@@ -1,0 +1,29 @@
+namespace vein.terrain
+
+priv fn ridge_line(w: vein.World, p: Plan, start: i64, z: i64, push: f32, step: i64) -> Vec<Ground> {
+    let f = Fields.new(w, 256)
+    let places = [Place { land: 0.8, push, uplift: 0.0, age: 0.1, vent: 0.0, edge: 0.0 }; 256]
+    let row = std.Vec.filled<Ground>(256, Ground { height: 20.0, towers: 0.0, bands: 0.0 })
+    raise_ridges(w, p, places, mut row, f, start, z, step)
+    row
+}
+
+test "broken crests have finite reach, meet between overlapping strips and respect quiet plates" {
+    let w = bare()
+    let p = Plan { ridges: 1.0, ridge_spacing: 3581.0, ..Plan.read(w) }
+    let high: u64 = 0
+    let low: u64 = 0
+    for k in -6..6i64 {
+        let west = ridge_line(w, p, -24576, k * 500, 0.8, 128)
+        let east = ridge_line(w, p, -8192, k * 500, 0.8, 128)
+        for i in 0..128 {
+            let h = east[i].height
+            assert h == west[i + 128].height && h <= p.peak
+            if h > 300.0 { high += 1 }
+            if h == 20.0 { low += 1 }
+        }
+    }
+    assert high > 10 && low > 100
+    for g in ridge_line(w, p, -16384, 0, -0.5, 128) { assert g.height == 20.0 }
+    for g in ridge_line(w, p, -16384, 0, 0.8, 2048) { assert g.height == 20.0 }
+}

@@ -1,0 +1,62 @@
+namespace vein
+
+@budget(max_heap_allocs: 0)
+priv fn check_section(r: River) {
+    let c = r.channel()
+    for d in 0..=10 {
+        let near = r.closest(5.0, d.to_f32())
+        let gap = c.bank(near.distance)
+        assert gap == d.to_f32() - 5.0
+        let floor = c.bed(near.level, gap)
+        if d == 0 { assert floor == 10.0 }
+        if d < 5 { assert floor < 14.0 && floor >= 10.0 } else { assert floor == 14.0 }
+    }
+    assert r.channel(64.0).width == 30.0
+}
+
+test "channel widths grow downstream and depth can change without moving the banks" {
+    let first = Channel.from_flow(0.0, 6.0)
+    assert first.width == 2.0
+    let usual = Channel.from_flow(1.0)
+    let wide = Channel.from_flow(1.0, 6.0)
+    assert wide.width == usual.width * 6.0 && wide.depth == usual.depth
+    assert Channel.from_flow(1.0, 6.0, 2.0).depth > wide.depth
+    let last = first.width
+    for i in 1..=2048 {
+        let width = channel_width(i.to_f32() * 0.01, 6.0)
+        assert width >= last && width <= 320.0
+        last = width
+    }
+    check_section(River { ax: 0.0, az: 0.0, bx: 10.0, bz: 0.0, level_a: 16.0, level_b: 12.0, width: 10.0, depth: 4.0, discharge: 0.2 })
+}
+
+test "at a confluence the closest centerline and the deepest inside bank can differ" {
+    let w = tiny()
+    let a = Atlas.near(w, HOME)
+    let trunk = River { ax: -400.0, az: -18.0, bx: 20.0, bz: -18.0, level_a: 8.0, level_b: 8.0, width: 70.0, depth: 6.0, discharge: 4.0 }
+    let arm = River { ax: 0.0, az: 45.0, bx: 0.0, bz: -18.0, width: 6.0, discharge: 0.5, ..trunk }
+    a.rivers.push(arm)
+    a.rivers.push(trunk)
+    assert a.river_rows(0, 0, 0, 0).count == 1
+    a.index_rivers()
+    let l = Land.new(move w)
+    l.near.push(move a)
+    query_confluence(l)?
+}
+
+@budget(max_heap_allocs: 0)
+priv fn query_confluence(l: Land) fails { Unloaded } {
+    let .Some(near) = l.nearest_river(0, 0)? else { assert false; return }
+    assert near.river.width == 6.0
+    let a = l.atlas_at(0, 0)?
+    let rows = a.river_rows(0, 0, 0, 0)
+    let gap: f32 = 0.0
+    let widest: f32 = 0.0
+    for k in 0..rows.count {
+        for r in a.river_row(rows, k) {
+            let edge = r.channel().bank(r.closest(0.0, 0.0).distance)
+            if edge < gap { gap = edge; widest = r.width }
+        }
+    }
+    assert widest == 70.0
+}

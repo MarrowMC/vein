@@ -34,11 +34,14 @@ pub fn Atlas.soil_at(a: Atlas, x: i64, z: i64) -> Earth {
 pub fn Atlas.nearest_river(a: Atlas, x: i64, z: i64) -> Option<RiverNear> {
     let best: Option<RiverNear> = .None
     let limit = RIVER_REACH
-    for r in a.rivers {
-        let near = r.closest(x.to_f32(), z.to_f32())
-        if near.distance < limit {
-            limit = near.distance
-            best = .Some(near)
+    let rows = a.river_rows(x, z, x, z, RIVER_REACH)
+    for k in 0..rows.count {
+        for r in a.river_row(rows, k) {
+            let near = r.closest(x.to_f32(), z.to_f32())
+            if near.distance < limit {
+                limit = near.distance
+                best = .Some(near)
+            }
         }
     }
     best
@@ -48,13 +51,16 @@ pub fn Atlas.nearest_river(a: Atlas, x: i64, z: i64) -> Option<RiverNear> {
 pub fn River.closest(r: River, x: f32, z: f32) -> RiverNear {
     let dx = r.bx - r.ax
     let dz = r.bz - r.az
-    let t = (((x - r.ax) * dx + (z - r.az) * dz) / (dx * dx + dz * dz).max(0.001)).max(0.0).min(1.0)
+    let per = 1.0 / (dx * dx + dz * dz).max(0.0001)
+    let t = (((x - r.ax) * dx + (z - r.az) * dz) * per).max(0.0).min(1.0)
     let px = r.ax + dx * t
     let pz = r.az + dz * t
+    let rx = (x - r.ax) - dx * t
+    let rz = (z - r.az) - dz * t
     RiverNear {
         x: px
         z: pz
-        distance: ((x - px) * (x - px) + (z - pz) * (z - pz)).sqrt()
+        distance: (rx * rx + rz * rz).sqrt()
         level: r.level_a + (r.level_b - r.level_a) * t
         river: r
     }

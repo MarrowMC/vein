@@ -1,0 +1,74 @@
+namespace vein.terrain
+
+// A bowed crest with one steep scarp, a gentler back and subsidiary summits on both sides of a saddle.
+@derive(Copy) priv struct Ridge {
+    east: f32
+    south: f32
+    bend: f32
+    back: f32
+    peak: f32
+    saddle: f32
+}
+
+priv fn ridge(key: u64) -> Ridge {
+    let angle = vein.unit(key) * 6.2831853
+    let s = vein.Stream { key }
+    Ridge {
+        east: angle.cos()
+        south: angle.sin()
+        bend: vein.between(s.fork(1).key, -0.48, 0.48)
+        back: vein.between(s.fork(2).key, 0.34, 0.61)
+        peak: vein.between(s.fork(3).key, 0.7, 1.0)
+        saddle: vein.between(s.fork(4).key, -0.22, 0.22)
+    }
+}
+
+@inline
+priv fn Ridge.relief(r: Ridge, dx: f32, dz: f32, detail: f32) -> f32 {
+    let along = dx * r.east + dz * r.south
+    let across = dz * r.east - dx * r.south + r.bend * along * along
+    let side = if across < 0.0 { r.back } else { 0.22 }
+    let flank = unit(1.0 - across.abs() / side)
+    let spine = unit(1.0 - along * along * 1.6)
+    let horn = (along - r.saddle).abs()
+    let notch = 1.0 - ease(0.0, 0.18, horn)
+    let crest = r.peak * (1.0 - detail * (0.31 * notch + 0.13 * horn))
+    flank * flank * spine * spine * crest
+}
+
+// Both atlases sample the same bounded features. Keep the domain warp inside the search margin.
+@budget(max_heap_allocs: 0)
+priv fn raise_ridges(w: vein.World, p: Plan, places: [Place], mut row: [Ground], f: Fields, x: i64, z: i64, step: i64) {
+    let pitch = (p.ridge_spacing * p.scale).to_i64()
+    let sample = step.to_f32() / pitch.to_f32()
+    let strength = p.ridges * ease(0.48, 0.12, sample)
+    if strength <= 0.0 { return }
+    let detail = ease(0.18, 0.04, sample)
+    let points = vein.Scatter { stream: w.stream("terrain.ridges"), pitch: pitch.to_u32(), gap: (pitch * 4 / 5).to_u32() }
+    let reach = pitch * 3 / 2
+    let last = x + (row.len().to_i64() - 1) * step
+    let per = 1.0 / pitch.to_f32()
+    for k in (z - reach).div_floor(pitch)..=(z + reach).div_floor(pitch) {
+        for j in (x - reach).div_floor(pitch)..=(last + reach).div_floor(pitch) {
+            let .Some(point) = points.at(j, k) else { continue }
+            let dz = z - point.z
+            if dz.abs() > reach || point.x + reach < x || point.x - reach > last { continue }
+            let r = ridge(point.key)
+            let first = std.num.max((point.x - reach - x).div_floor(step), 0).to_u64()
+            let end = std.num.min((point.x + reach - x).div_floor(step) + 1, row.len().to_i64()).to_u64()
+            for i in first..end {
+                let g = places[i]
+                if g.land <= 0.0 || g.push <= 0.1 { continue }
+                let dx = x + i.to_i64() * step - point.x
+                let u = dx.to_f32() * per + (f.dx[i] * per * 0.24).max(-0.18).min(0.18)
+                let v = dz.to_f32() * per + (f.dz[i] * per * 0.24).max(-0.18).min(0.18)
+                let crest = r.relief(u, v, detail)
+                if crest <= 0.0 { continue }
+                let belt = ease(0.1, 0.46, g.push) * ease(0.0, 0.28, g.land)
+                let target = p.peak * belt * crest * (1.0 - 0.55 * g.age)
+                let h = row[i].height
+                row[i].height = h + (target - h.max(0.0)).max(0.0) * strength
+            }
+        }
+    }
+}

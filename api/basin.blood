@@ -1,0 +1,74 @@
+namespace vein
+
+/// Reusable scratch for one bounded flood or upstream catchment on a row-major grid.
+pub struct Basin {
+    priv width: u64
+    priv limit: u64
+    priv marked: Vec<u8>
+    priv queue: Vec<u64>
+}
+
+/// Reserve one byte per cell and a queue bounded by the largest footprint to accept.
+pub fn Basin.new(width: u64, depth: u64, limit: u64) -> Basin {
+    assert width > 0 && depth > 0 && limit > 0
+    let n = width * depth
+    let capacity = std.num.min(n, limit)
+    Basin { width, limit: capacity, marked: std.Vec.filled<u8>(n, 0), queue: Vec.with_capacity<u64>(capacity) }
+}
+
+/// Cells reached, starting at the seed. A rejected search always leaves this empty.
+pub fn Basin.cells(b: Basin) -> [u64] { b.queue.view_of() }
+
+/// Whether the last successful search included this index.
+pub fn Basin.contains(b: Basin, at: u64) -> bool { b.marked[at] != 0 }
+
+/// Four-connected ground strictly below level. Reject a spill off the grid or beyond the limit.
+@budget(max_heap_allocs: 0)
+pub fn Basin.fill(mut b: Basin, height: [f32], seed: u64, level: f32) -> bool {
+    gather(mut b, height, [], seed, level)
+}
+
+/// Connected upstream cells below a ceiling, following the eight-neighbor drainage grid in reverse.
+@budget(max_heap_allocs: 0)
+pub fn Basin.upstream(mut b: Basin, height: [f32], down: [u32], outlet: u64, ceiling: f32) -> bool {
+    assert down.len() == height.len()
+    gather(mut b, height, down, outlet, ceiling)
+}
+
+priv fn clear_basin(mut b: Basin) {
+    for at in b.queue { b.marked[at] = 0 }
+    b.queue.clear()
+}
+
+priv fn gather(mut b: Basin, h: [f32], down: [u32], seed: u64, level: f32) -> bool {
+    let n = b.marked.len()
+    assert h.len() == n && seed < n
+    clear_basin(mut b)
+    if !std.f32.is_finite(level) || !std.f32.is_finite(h[seed]) || h[seed] >= level { return false }
+    b.queue.push(seed)
+    b.marked[seed] = 1
+    let next: u64 = 0
+    let s = b.width.to_i64()
+    let ways = [-1i64, 1, 0 - s, s, -1 - s, 1 - s, s - 1, s + 1]
+    let count: u64 = if down.len() == 0 { 4 } else { 8 }
+    while next < b.queue.len() {
+        let at = b.queue[next]
+        next += 1
+        if at < b.width || at >= n - b.width || at % b.width == 0 || at % b.width == b.width - 1 {
+            clear_basin(mut b)
+            return false
+        }
+        for j in 0..count {
+            let i = (at.to_i64() + ways[j]).to_u64()
+            if b.marked[i] != 0 || !std.f32.is_finite(h[i]) || h[i] >= level { continue }
+            if down.len() != 0 && down[i].to_u64() != at { continue }
+            if b.queue.len() == b.limit {
+                clear_basin(mut b)
+                return false
+            }
+            b.marked[i] = 1
+            b.queue.push(i)
+        }
+    }
+    true
+}

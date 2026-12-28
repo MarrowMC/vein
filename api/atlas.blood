@@ -43,6 +43,10 @@ pub struct Atlas {
     pub down: Vec<u32>
     pub water: Vec<f32>
     pub rivers: Vec<River>
+    /// Optional acceleration for channel and bank queries.
+    pub river_index: RiverIndex = RiverIndex {}
+    /// Standing inland waters and their footprints, in generation order.
+    pub lakes: Vec<Lake> = []
     /// Soil: depth in blocks, and fertility from 0 to 1.
     pub soil: Vec<f32>
     pub fertility: Vec<f32>

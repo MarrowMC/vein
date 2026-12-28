@@ -24,7 +24,7 @@ priv fn trace(w: vein.World, a: vein.Atlas) -> Network {
 }
 
 /// The smallest flow that stays on the ground as a stream.
-priv fn least_stream(w: vein.World) -> f32 { flow_for_width(2.0) / w.knob("hydrology.streams").max(0.01) }
+priv fn least_stream(w: vein.World) -> f32 { (4.0 / 484.0) / w.knob("hydrology.streams").max(0.01) }
 
 /// Water cuts a dry gully long before it gathers enough to stay.
 priv fn is_channel(a: vein.Atlas, net: Network, at: u64) -> bool { a.flow[at] >= net.least * GULLY && a.height[at] > 0.0 }
@@ -94,6 +94,8 @@ priv fn set_levels(a: vein.Atlas, mut net: Network) {
         let to = a.down[i].to_u64()
         if is_channel(a, net, i) && a.down[to].to_u64() != to { net.level[to] = net.level[to].min(net.level[i]) }
     }
+    // A tributary cannot lower the shared crossing. Back it up to the gate instead.
+    for d in net.doors { net.level[d.at] = d.gate.level }
     let n = net.order.len()
     for back in 0..n {
         let i = net.order[n - 1 - back].to_u64()

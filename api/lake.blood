@@ -1,0 +1,83 @@
+namespace vein
+
+/// A connected body of standing water at atlas resolution.
+pub struct Lake {
+    /// Water surface in blocks above sea level.
+    pub level: f32
+    /// Maximum depth in blocks at the sampled points.
+    pub depth: f32
+    /// Atlas index where water leaves the lake, or the sink of a closed basin.
+    pub outlet: u64
+    /// Submerged atlas indices in increasing order. Each represents cell × cell square blocks.
+    pub cells: Vec<u32>
+}
+
+/// Fill an eight-connected footprint including its outlet, rejecting duplicates and occupied or foreign ground.
+pub fn Atlas.fill_lake(mut a: Atlas, cells: [u64], level: f32, outlet: u64) -> bool {
+    if cells.len() == 0 || outlet >= a.height.len() || !(level > 0.0 && level <= std.f32.MAX) { return false }
+    let wet = Vec.with_capacity<u32>(cells.len())
+    let depth: f32 = 0.0
+    for i in cells {
+        if i >= a.height.len() || !(a.edge[i] > 0.0) || a.water[i] != DRY || !(a.height[i] < level) { return false }
+        wet.push(i.to_u32())
+        depth = depth.max(level - a.height[i])
+    }
+    wet.sort_by() { p, q => if p < q { .Less } else if p > q { .Greater } else { .Equal } }
+    for i in 1..wet.len() { if wet[i - 1] == wet[i] { return false } }
+    let lake = Lake { level, depth, outlet, cells: move wet }
+    if !std.f32.is_finite(depth) || !lake.contains(outlet) || !connected(lake, a.side) { return false }
+    for i in cells { a.water[i] = level }
+    a.lakes.push(move lake)
+    true
+}
+
+priv fn position(lake: Lake, at: u64) -> u64 {
+    let low: u64 = 0
+    let high = lake.cells.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if lake.cells[mid].to_u64() < at { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// Whether this lake covers the given atlas index.
+pub fn Lake.contains(lake: Lake, at: u64) -> bool {
+    let i = position(lake, at)
+    i < lake.cells.len() && lake.cells[i].to_u64() == at
+}
+
+// Scratch is proportional to this footprint, even in a very large realm.
+priv fn connected(lake: Lake, side: u64) -> bool {
+    let n = lake.cells.len()
+    let visit = Vec.with_capacity<u32>(n)
+    let seen = std.Vec.filled<u8>(n, 0)
+    visit.push(lake.cells[0])
+    seen[0] = 1
+    let next: u64 = 0
+    while next < visit.len() && visit.len() < n {
+        let at = visit[next].to_u64()
+        next += 1
+        for z in std.num.max(at / side, 1) - 1..=std.num.min(at / side + 1, side - 1) {
+            for x in std.num.max(at % side, 1) - 1..=std.num.min(at % side + 1, side - 1) {
+                let neighbor = z * side + x
+                let i = position(lake, neighbor)
+                if i < n && seen[i] == 0 && lake.cells[i].to_u64() == neighbor {
+                    visit.push(lake.cells[i])
+                    seen[i] = 1
+                }
+            }
+        }
+    }
+    visit.len() == n
+}
+
+/// Lake at the nearest atlas point. Use column water and height for the exact shoreline.
+pub fn Atlas.lake_at(a: Atlas, x: i64, z: i64) -> Option<view Lake> {
+    let at = a.index(x, z)
+    if a.water[at] <= 0.0 { return .None }
+    for i in 0..a.lakes.len() {
+        if a.lakes[i].level == a.water[at] && a.lakes[i].contains(at) { return a.lakes.get_view(i) }
+    }
+    .None
+}

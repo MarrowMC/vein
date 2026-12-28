@@ -1,0 +1,41 @@
+namespace vein
+
+/// Full width and center depth of a channel in blocks, independent of the path it follows.
+@derive(Copy) pub struct Channel {
+    /// Distance between banks.
+    pub width: f32
+    /// Depth below the water surface at the center.
+    pub depth: f32
+}
+
+/// Bankfull width for cubic blocks per second. Extra width builds up from headwaters to trunk rivers.
+@inline
+pub fn channel_width(flow: f32, scale: f32 = 1.0) -> f32 {
+    let width = 22.0 * flow.max(0.0).sqrt()
+    if scale <= 1.0 { return (width * scale).max(2.0).min(200.0) }
+    let grown = ((width - 2.0) * 0.125).max(0.0).min(1.0)
+    (width * (1.0 + (scale - 1.0) * grown)).max(2.0).min((200.0 * scale).min(320.0))
+}
+
+/// Cross-section for a discharge in cubic blocks per second, with independent width and depth scales.
+pub fn Channel.from_flow(flow: f32, widen: f32 = 1.0, deepen: f32 = 1.0) -> Channel {
+    Channel { width: channel_width(flow, widen), depth: 1.0 + 2.2 * flow.max(0.0).pow(0.35) * deepen }
+}
+
+/// Cross-section of this reach at a sampling step, keeping small channels visible on coarse maps.
+@inline
+pub fn River.channel(r: River, step: f32 = 1.0) -> Channel {
+    Channel { width: r.width.max((step * 1.2).min(3.0 * r.width)), depth: r.depth }
+}
+
+/// Signed distance from the edge of a channel, negative in the water.
+@inline
+pub fn Channel.bank(c: Channel, distance: f32) -> f32 { distance - c.width * 0.5 }
+
+/// Bottom elevation at a signed distance from the bank, returning the waterline outside the channel.
+@inline
+pub fn Channel.bed(c: Channel, level: f32, gap: f32) -> f32 {
+    if gap >= 0.0 || c.width <= 0.0 { return level }
+    let t = (0.0 - gap / (c.width * 0.5)).min(1.0)
+    level - c.depth * (t * (2.0 - t)).max(0.35)
+}

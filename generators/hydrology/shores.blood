@@ -1,0 +1,95 @@
+namespace vein.hydrology
+
+// A near column spans at most 39 atlas intervals, plus four points for the shoreline kernel.
+const STRIDE: u64 = 43
+
+@budget(max_heap_allocs: 0)
+priv fn shores(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
+    assert c.step > 0 && c.step <= a.cell
+    let x0 = (c.x0 - a.x0).div_floor(a.cell) - 1
+    let z0 = (c.z0 - a.z0).div_floor(a.cell) - 1
+    let u = (c.x0 - a.x0).rem_floor(a.cell)
+    let v = (c.z0 - a.z0).rem_floor(a.cell)
+    let width = (vein.COLUMN_SIDE - 1).to_i64() * c.step
+    let tile = [0.0f32; 1849]
+    let any = false
+    for z in 0..(v + width) / a.cell + 4 {
+        for x in 0..(u + width) / a.cell + 4 {
+            if x0 + x < 0 || z0 + z < 0 || x0 + x >= a.side.to_i64() || z0 + z >= a.side.to_i64() { continue }
+            let i = (x0 + x).to_u64()
+            let k = (z0 + z).to_u64()
+            if a.water[k * a.side + i] <= 0.0 { continue }
+            if a.lake_at(a.x(i), a.z(k)) is .Some(lake) {
+                tile[z.to_u64() * STRIDE + x.to_u64()] = lake.level
+                any = true
+            }
+        }
+    }
+    if !any { return }
+    let noise = vein.Noise { stream: w.stream("hydrology.shores"), period: a.cell.to_f32() * 1.25, octaves: 3 }
+    let bumps = [0.0f32; 1600]
+    noise.fill2(mut bumps, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    let per = 1.0 / a.cell.to_f32()
+    for k in 0..vein.COLUMN_SIDE {
+        let z = v + k.to_i64() * c.step
+        let t = (z % a.cell).to_f32() * per
+        for i in 0..vein.COLUMN_SIDE {
+            let x = u + i.to_i64() * c.step
+            let j = (z / a.cell).to_u64() * STRIDE + (x / a.cell).to_u64()
+            let s = (x % a.cell).to_f32() * per
+            let (level, cover) = footprint(tile, j, s, t)
+            if level <= 0.0 { continue }
+            let at = k * vein.COLUMN_SIDE + i
+            if c.water[at] != vein.DRY && c.water[at] != level && !has_lake_level(tile, j, c.water[at]) { continue }
+            let h = c.height[at]
+            let slope = ((h - level) * 0.006).max(-0.075).min(0.075)
+            let gap = (0.65 + slope - cover + 0.13 * bumps[at]) * a.cell.to_f32()
+            let ramp = level + gap * 0.3
+            let slack = gap * gap * 0.06
+            let ground = h.max(ramp - slack).min(ramp + slack)
+            let bank = ground.max(level + 0.6)
+            c.height[at] = if gap < 0.0 { ground.min(level - 1.01) } else { h + (bank - h) * ease(0.0, 0.28, cover) }
+            c.water[at] = if gap < 0.0 { level } else { vein.DRY }
+        }
+    }
+}
+
+@inline
+priv fn has_lake_level(tile: [f32], first: u64, water: f32) -> bool {
+    for k in 0..4 {
+        for i in 0..4 {
+            if tile[first + k * STRIDE + i] == water { return true }
+        }
+    }
+    false
+}
+
+// Sum compact radial weights, never elevations. At the midpoint of even a diagonal link
+// the two endpoints contribute 2 * (7/9)^3, above the largest shore threshold.
+@inline
+priv fn footprint(tile: [f32], first: u64, s: f32, t: f32) -> (f32, f32) {
+    let level: f32 = 0.0
+    let coverage: f32 = 0.0
+    let peak: f32 = 0.0
+    let other: f32 = 0.0
+    for k in 0..4 {
+        let dz = k.to_f32() - 1.0 - t
+        for i in 0..4 {
+            let h = tile[first + k * STRIDE + i]
+            if h <= 0.0 { continue }
+            let dx = i.to_f32() - 1.0 - s
+            let weight = 1.0 - (dx * dx + dz * dz) * (4.0 / 9.0)
+            if weight <= 0.0 { continue }
+            let influence = weight * weight * weight
+            if influence > peak {
+                if h != level { other = peak }
+                peak = influence
+                level = h
+            } else if level != h { other = other.max(influence) }
+            coverage += influence
+        }
+    }
+    // Neighboring authored basins at different levels need a dry divide between them.
+    if other > 0.0 { coverage = peak * ease(1.0, 0.2, other / peak) }
+    (level, coverage)
+}

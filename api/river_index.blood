@@ -1,0 +1,71 @@
+namespace vein
+
+/// Spatial index of a realm's river pieces, grouped by the atlas cell under each midpoint.
+pub struct RiverIndex {
+    priv starts: Vec<u32> = []
+    priv reach: f32 = 0.0
+    /// Largest channel radius at any step up to the atlas spacing.
+    pub radius: f32 = 0.0
+}
+
+/// Consecutive runs of river candidates in one atlas, including any pieces reaching into the query.
+@derive(Copy) pub struct RiverRows {
+    /// Number of runs, including empty rows.
+    pub count: u64
+    priv first: u64
+    priv width: u64
+}
+
+priv fn midpoint(a: Atlas, r: River) -> u64 {
+    a.index(((r.ax + r.bx) * 0.5).floor().to_i64(), ((r.az + r.bz) * 0.5).floor().to_i64())
+}
+
+/// Stably group pieces and build integer row offsets. Rebuild after moving or resizing any piece.
+pub fn Atlas.index_rivers(mut a: Atlas) {
+    let n = a.side * a.side
+    let grid = RiverIndex {}
+    if !a.rivers.is_empty() {
+        grid.starts = std.Vec.filled<u32>(n + 1, 0)
+        for r in a.rivers {
+            grid.starts[midpoint(a, r)] += 1
+            let long = (r.bx - r.ax).abs().max((r.bz - r.az).abs())
+            let half = r.channel(a.cell.to_f32()).width * 0.5
+            grid.radius = grid.radius.max(half)
+            grid.reach = grid.reach.max(long * 0.5 + half)
+        }
+        for i in 1..=n { grid.starts[i] += grid.starts[i - 1] }
+        let sorted = a.rivers.clone()
+        for j in 0..a.rivers.len() {
+            let r = a.rivers[a.rivers.len() - 1 - j]
+            let cell = midpoint(a, r)
+            grid.starts[cell] -= 1
+            sorted[grid.starts[cell].to_u64()] = r
+        }
+        a.rivers = move sorted
+    }
+    a.river_index = move grid
+}
+
+/// Rows whose channels may reach an inclusive world rectangle, with optional extra bank clearance in blocks.
+pub fn Atlas.river_rows(a: Atlas, x0: i64, z0: i64, x1: i64, z1: i64, clearance: f32 = 0.0) -> RiverRows {
+    assert x0 <= x1 && z0 <= z1 && clearance >= 0.0
+    if a.rivers.is_empty() { return RiverRows { first: 0, width: 0, count: 0 } }
+    let index = a.river_index
+    if index.starts.len() != a.side * a.side + 1 || index.starts[a.side * a.side].to_u64() != a.rivers.len() {
+        return RiverRows { first: 0, width: 0, count: 1 }
+    }
+    let pad = (index.reach + clearance).ceil().to_i64() + 1
+    let low = a.index(x0 - pad, z0 - pad)
+    let high = a.index(x1 + pad, z1 + pad)
+    RiverRows { first: low, width: high % a.side - low % a.side + 1, count: high / a.side - low / a.side + 1 }
+}
+
+/// Borrow one run from the same atlas. An unindexed list is returned as one exhaustive run.
+pub fn Atlas.river_row(a: Atlas, rows: RiverRows, k: u64) -> [River] {
+    assert k < rows.count
+    if rows.width == 0 { return a.rivers.view_of() }
+    let first = rows.first + k * a.side
+    let start = a.river_index.starts[first].to_u64()
+    let end = a.river_index.starts[first + rows.width].to_u64()
+    a.rivers[start..end]
+}

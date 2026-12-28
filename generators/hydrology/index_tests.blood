@@ -1,0 +1,37 @@
+namespace vein.hydrology
+
+priv fn empty_search() -> Nearest {
+    let blank = [0.0f32; 1600]
+    Nearest { roof: [FAR; 1600], gap: [FAR; 1600], level: blank, half: blank, depth: blank, any: false }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn compare_search(a: vein.Atlas, c: vein.Column) {
+    let indexed = empty_search()
+    let full = empty_search()
+    find_nearest(a, 0.01, c, mut indexed)
+    for r in a.rivers { mark(r, 0.01, c, mut full) }
+    assert indexed.gap == full.gap && indexed.level == full.level
+    assert indexed.roof == full.roof && indexed.half == full.half && indexed.depth == full.depth
+}
+
+test "river index finds long bends and wide banks even in the first and last cells" {
+    let a = plain_with_stream()
+    let runs: Vec<vein.River> = []
+    for sign in [-1.0f32, 1.0] {
+        let left = Point { x: sign * 146.0, z: sign * 17.0 }
+        let right = Point { x: sign * 1417.0, z: sign * 199.0 }
+        runs.push(piece(left, right, 12.0, 11.0, 320.0, 8.0, 1.0))
+        let tip = Point { x: sign * 3072.0, z: sign * 3072.0 }
+        runs.push(piece(tip, tip, 9.0, 9.0, 100.0, 6.0, 1.0))
+    }
+    a.rivers = move runs
+    a.index_rivers()
+    for step in [1i64, 16, 64] {
+        for x in [-3072i64, -1568, -320, -64, 0, 32, 320, 1568, 3040] {
+            for z in [-3072i64, -448, -160, 0, 128, 416, 3040] {
+                compare_search(a, vein.Column.new(x.div_floor(32 * step), z.div_floor(32 * step), step))
+            }
+        }
+    }
+}

@@ -1,0 +1,16 @@
+# Broad rivers and deep lakes below broken ridges and tilted rock shelves.
+
+[terrain]
+ridges = 1
+benches = 0.84
+bed_height = 36
+
+[hydrology]
+width = 5
+depth = 2.6
+meanders = 0.58
+lakes = 1
+lake_depth = 58
+
+[vegetation]
+trees = 0.35

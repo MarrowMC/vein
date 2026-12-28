@@ -1,0 +1,33 @@
+namespace vein
+
+@budget(max_heap_allocs: 0)
+priv fn check_stack(s: Strata, dip: f32) {
+    let prior = s.at(-256.0, dip)
+    let last: f32 = -300.0
+    for n in -4096..=4096i64 {
+        let y = n.to_f32() / 16.0
+        let b = s.at(y, dip)
+        assert b.base <= y && y < b.top
+        if prior.index != b.index {
+            assert b.index == prior.index + 1 && prior.top == b.base
+            assert s.at(b.base, dip).index == b.index
+        }
+        let ramp = Span { lo: 0.27, hi: 0.62 }
+        let strength = 0.96 * unit(s.stream.at2(b.index, 1))
+        let raised = b.terrace(y, ramp, strength)
+        assert raised > last && raised >= b.base && raised <= b.top
+        assert b.terrace(y, ramp, 0.0) == y
+        assert b.terrace(b.base, ramp, 1.0) == b.base && b.terrace(b.top, ramp, 1.0) == b.top
+        last = raised
+        prior = b
+    }
+}
+
+test "uneven signed beds share edges and preserve height order under tilt" {
+    let stream = Stream.named(5, "strata")
+    for jitter in [0.0f32, 0.29, 0.49] {
+        for dip in [-37.25f32, 0.0, 59.0] {
+            check_stack(Strata { stream, spacing: 21.5, jitter }, dip)
+        }
+    }
+}

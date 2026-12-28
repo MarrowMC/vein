@@ -12,7 +12,8 @@ priv fn plain_with_stream() -> vein.Atlas {
         let level = 60.0 - i.to_f32()
         pieces.push(piece(Point { x, z: 16.0 }, Point { x: x + 32.0, z: 16.0 }, level, level - 1.0, 10.0, 3.0, 1.0))
     }
-    keep_sorted(mut a, pieces)
+    a.rivers = move pieces
+    a.index_rivers()
     for h in mut a.height { h = 70.0 }
     a
 }
@@ -52,4 +53,20 @@ test "a bed holds level water below its banks" {
         assert c.water[at] != vein.DRY || c.height[at] >= c.water[middle]
     }
     assert c.water[c.at(31, 16)] < c.water[c.at(0, 16)]
+}
+
+test "a fractional bank is wet on both copies of a shared column point" {
+    let a = plain_with_stream()
+    let x: f32 = 0.9999995
+    a.rivers = [piece(Point { x, z: -16.0 }, Point { x, z: 16.0 }, 50.4, 50.4, 2.0, 1.1, 1.0)]
+    a.index_rivers()
+    let west = vein.Column.new(-1, 0, 1)
+    let east = column_on(a)
+    for h in mut west.height { h = 70.0 }
+    carve_unaided(a, mut west)
+    carve_unaided(a, mut east)
+    let i = west.at(32, 0)
+    let j = east.at(0, 0)
+    assert west.water[i] == 50.4 && west.water[i] == east.water[j]
+    assert west.height[i] == east.height[j] && west.stand(i, true) > west.stand(i, false)
 }
