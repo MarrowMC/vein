@@ -1,6 +1,8 @@
 """Check the Java 26.1.2 Anvil save against the exported Blood route. Requires nbtlib."""
 import io
+import itertools
 import json
+import math
 import sys
 import zlib
 from functools import lru_cache
@@ -43,18 +45,57 @@ def block(x, y, z):
     return str(entry["Name"]).split(":")[-1], str(entry.get("Properties", {}).get("shape", ""))
 
 
-wrong, rotated, obstructed = [], [], []
+def verify_ride():
+    """With --ride, compare the saved per-tick cart positions to both ordered tracks."""
+    storage = Path(save) / "data/crossing/command_storage.dat"
+    trial = nbtlib.load(storage)["data"]["contents"]["trial"]
+    # Each row emits west then east, in increasing route order on each track.
+    tracks = {"north": [], "south": []}
+    for z, group in itertools.groupby(route["rails"], key=lambda rail: rail[2]):
+        row = list(group)
+        assert len(row) in (2, 6), (z, row)
+        half = len(row) // 2
+        tracks["north"].extend(row[:half])
+        tracks["south"].extend(row[half:])
+    tracks["north"].reverse()
+    result = {}
+    for name, track in tracks.items():
+        index = -1
+        previous = None
+        for tick, sample in enumerate(trial[name]):
+            pos = tuple(map(float, sample))
+            if previous is not None and math.dist(previous, pos) > 1:
+                raise ValueError((name, tick, "discontinuous motion", previous, pos))
+            previous = pos
+            cell = math.floor(pos[0]), math.floor(pos[2])
+            if index < 0 or cell != (track[index][0], track[index][2]):
+                index += 1
+            x, y, z, _, shape = track[index]
+            if cell != (x, z) or abs(pos[1] - y) > (1.1 if shape.startswith("ascending") else 0.2):
+                raise ValueError((name, tick, pos, track[index]))
+            if index == len(track) - 1:
+                result[name] = dict(rails=index + 1, ticks=tick)
+                break
+        else:
+            raise ValueError((name, "incomplete ride", index + 1, len(track)))
+    return result
+
+
+wrong, rotated, obstructed, unpowered = [], [], [], []
 for x, y, z, kind, shape in route["rails"]:
     actual, facing = block(x, y, z)
     if actual != kind:
         wrong.append((x, y, z, kind, actual))
     elif shape != facing:
         rotated.append((x, y, z, shape, facing))
+    elif kind == "powered_rail" and entry_at(x, y, z)["Properties"]["powered"] != "true":
+        unpowered.append((x, y, z))
     for dy in (1, 2):
         above = block(x, y + dy, z)[0]
         if above != "air":
             obstructed.append((x, y + dy, z, above))
 print(json.dumps(dict(variant=variant, expected=len(route["rails"]), wrong=len(wrong),
                       rotated=len(rotated), obstructed=len(obstructed),
-                      examples=wrong[:4]+rotated[:4]+obstructed[:4])))
-sys.exit(int(bool(wrong or rotated or obstructed)))
+                      unpowered=len(unpowered), ride=verify_ride() if "--ride" in sys.argv else None,
+                      examples=wrong[:4]+rotated[:4]+obstructed[:4]+unpowered[:4])))
+sys.exit(int(bool(wrong or rotated or obstructed or unpowered)))

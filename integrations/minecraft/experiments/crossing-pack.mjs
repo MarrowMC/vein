@@ -1,9 +1,13 @@
-// Disposable capture world only. Run with valley.bin and an empty output directory.
+// node crossing-pack.mjs valley.bin NEW_DIRECTORY --enable-rail-test
+// No load or tick hooks. Invoke crossing:load, wait for chunks, then crossing:original
+// and crossing:run_original. For a chase view, tag a spectator vein_camera first.
+// After arrival invoke crossing:stop and crossing:unload, then save and quit.
 // Place only one alignment per fresh save. Both functions clear terrain.
 import {readFileSync, mkdirSync, writeFileSync, existsSync} from 'node:fs'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
 
+assert(process.argv[4] === '--enable-rail-test', 'Rail test disabled. Use --enable-rail-test only for a disposable world.')
 const data = readFileSync(process.argv[2])
 const dir = process.argv[3]
 assert(dir && !existsSync(dir), 'Choose a new output directory for this disposable pack')
@@ -48,8 +52,10 @@ function alignment(radius) {
   for(let z=192;z<704;z++){
     const r=Math.max(0,Math.min(30,Math.floor((z-200)/16)))
     const a=nodes[r], b=nodes[r+1], t=Math.max(0,Math.min(16,z-a.z))
-    const x=a.x+Math.sign(b.x-a.x)*Math.floor(t/2)
-    const y=(t<(b.y>a.y?10:9)?a.y:b.y)+4
+    // Two corners separated by a powered tangent. Keep the grade change
+    // on the north-south straight between the second and third turns.
+    const x=a.x+Math.sign(b.x-a.x)*2*Math.floor((t+2)/4)
+    const y=(t<8?a.y:b.y)+4
     assert(Math.abs(b.y-a.y)<=1 && [0,8].includes(Math.abs(b.x-a.x)))
     sections.push({x,y,z})
   }
@@ -61,8 +67,10 @@ assert.equal(detour.cost,30032)
 for(const point of detour.sections.slice(256,272)) {
   assert(point.x-6 > -969, 'Deck entered protected land')
 }
-save('load',['forceload add -1024 192 -913 703'])
-save('unload',['forceload remove -1024 192 -913 703'])
+// Include both buffers one block beyond the track.
+const bounds='-1024 191 -913 704'
+save('load',['forceload add '+bounds])
+save('unload',['forceload remove '+bounds])
 function build(name,route){
   const civil=[], track=[], check=['scoreboard objectives add survey dummy','scoreboard players set rails survey 0']
   const put=(x,y,z,b)=>civil.push(`setblock ${x} ${y} ${z} ${b}`)
@@ -90,7 +98,6 @@ function build(name,route){
         put(edge,y+3,z,'lantern')
       }
       const rail=x+2*side
-      const powered=last.x===x&&next.x===x&&z%4===1
       const slope=last.y>y?'ascending_north':next.y>y?'ascending_south':'north_south'
       const add=(rx,shape,power)=>{
         put(rx,y-1,z,power?'redstone_block':'dark_oak_planks')
@@ -102,15 +109,36 @@ function build(name,route){
       if(last.x!==x){
         const right=x>last.x
         add(last.x+2*side,right?'north_east':'north_west',false)
+        add(rail-Math.sign(x-last.x),'east_west',true)
         add(rail,right?'south_west':'south_east',false)
-      } else add(rail,slope,powered)
+      } else add(rail,slope,true)
     }
   }
   route.rails=rails
+  const first=route.sections[0], last=route.sections.at(-1)
+  for(const end of [first,last]){
+    const stop=end.z===192?191:704
+    for(const dx of [-2,2]) put(end.x+dx,end.y,stop,'polished_andesite')
+  }
+  save('run_'+name,[
+    'kill @e[type=minecart,tag=vein_trial]',
+    'data modify storage crossing:trial north set value []',
+    'data modify storage crossing:trial south set value []',
+    `summon minecart ${last.x-1.5} ${last.y+0.1} 703.5 {Tags:["vein_trial","vein_north"],Motion:[0.0d,0.0d,-0.3d]}`,
+    `summon minecart ${first.x+2.5} ${first.y+0.1} 192.5 {Tags:["vein_trial","vein_south"],Motion:[0.0d,0.0d,0.3d]}`,
+    'function crossing:sample'
+  ])
   save(name,[...civil,...track])
   save('check_'+name,check)
 }
 build('original',base)
 build('protected',detour)
+save('sample',[
+  'execute as @e[type=minecart,tag=vein_trial,tag=vein_north,limit=1] run data modify storage crossing:trial north append from entity @s Pos',
+  'execute as @e[type=minecart,tag=vein_trial,tag=vein_south,limit=1] run data modify storage crossing:trial south append from entity @s Pos',
+  'execute at @e[type=minecart,tag=vein_trial,tag=vein_north,limit=1] run tp @a[tag=vein_camera,gamemode=spectator] ~ ~4 ~8 180 19',
+  'execute if entity @e[type=minecart,tag=vein_trial] unless data storage crossing:trial north[2999] unless data storage crossing:trial south[2999] run schedule function crossing:sample 1t replace'
+])
+save('stop',['schedule clear crossing:sample','tag @a remove vein_camera','kill @e[type=minecart,tag=vein_trial]'])
 writeFileSync(join(dir,'routes.json'),JSON.stringify({base,detour}))
 console.log(base.cost,detour.cost,base.rails.length,detour.rails.length)
