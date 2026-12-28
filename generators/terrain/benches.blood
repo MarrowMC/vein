@@ -1,0 +1,37 @@
+namespace vein.terrain
+
+// Keep every height in a bed on the same ramp. Fading by the point's own height can invert a slope.
+@inline
+priv fn ledge(stack: vein.Strata, shape: vein.Stream, h: f32, dip: f32, strength: f32) -> f32 {
+    let bed = stack.at(h, dip)
+    let high = ease(0.0, stack.spacing, bed.base)
+    let key = shape.at2(bed.index, 0)
+    let centre = vein.between(key, 0.38, 0.62)
+    let half = vein.between(vein.mix(key), 0.12, 0.25)
+    let ramp = vein.Span { lo: centre - half, hi: centre + half }
+    bed.terrace(h, ramp, strength * high * 0.94)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn terrace(w: vein.World, p: Plan, mut c: vein.Column, steep: [f32]) {
+    let across = c.step.to_f32() / p.bed_height
+    let strength = p.benches * ease(0.6, 0.12, across)
+    if strength <= 0.0 { return }
+    let stack = vein.Strata { stream: w.stream("terrain.bench_edges"), spacing: p.bed_height, jitter: 0.27 }
+    let shape = w.stream("terrain.bench_shape")
+    let dip = [0.0f32; 1600]
+    let exposed = [0.0f32; 1600]
+    vein.Noise { stream: w.stream("terrain.bench_dip"), period: 1200.0 * p.scale, octaves: 3, gain: 0.4 }
+        .fill_smooth(mut dip, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    vein.Noise { stream: w.stream("terrain.outcrop"), period: 470.0 * p.scale, octaves: 3 }
+        .fill_smooth(mut exposed, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    for i in 0..dip.len() {
+        let slope = steep[i]
+        // Cliffs already have their own bands. Suppress shelves too narrow to resolve at this step.
+        let mask = ease(0.065, 0.26, slope) * ease(1.05, 0.52, slope) * ease(0.36, 0.12, slope * across)
+        if mask > 0.0 && c.height[i] > 0.0 {
+            let bare = ease(-0.48, 0.16, exposed[i])
+            c.height[i] = ledge(stack, shape, c.height[i], dip[i] * p.bed_height, strength * mask * bare)
+        }
+    }
+}

@@ -1,0 +1,40 @@
+namespace vein.surface
+
+test "a basin fills to its lowest outlet and leaves no partial flood on escape" {
+    let h = [20.0f32; 35]
+    for k in 1..4 { for i in 1..6 { h[k * 7 + i] = 2.0 } }
+    h[0] = -1.0
+    h[3] = 9.0
+    h[17] = 12.0
+    let f = Field.new(7, 5)
+    f.spill(h, [1.0f32; 35], [0u64, 3])
+    assert f.cost[8] == 9.0
+    let b = Basin.new(7, 5, 14)
+    assert b.fill(h, 8, f.cost[8])
+    assert b.cells().len() == 14 && !b.contains(0) && !b.contains(17)
+    assert !b.fill(h, 8, 9.01)
+    assert b.cells().len() == 0
+    for i in 0..35 { assert !b.contains(i) }
+    h[3] = 20.0
+    assert !b.fill(h, 8, 13.0)
+    assert b.fill(h, 8, 9.0)
+    assert !b.fill(h, 17, 12.0) && !b.contains(8)
+}
+
+test "catchments follow inflows, include diagonals and stop at a divide or a high step" {
+    let down = [0u32; 25]
+    for i in 0..25 { down[i] = i.to_u32() }
+    down[12] = 17
+    down[6] = 12
+    down[11] = 12
+    down[16] = 11
+    let h = [2.0f32; 25]
+    h[11] = 6.0
+    let b = Basin.new(5, 5, 10)
+    assert b.upstream(h, down, 12, 6.0)
+    assert b.cells().len() == 2 && b.contains(6) && !b.contains(16)
+    assert b.upstream(h, down, 12, 7.0)
+    assert b.cells().len() == 4 && !b.contains(17) && !b.contains(13)
+    down[5] = 6
+    assert !b.upstream(h, down, 12, 7.0) && b.cells().len() == 0
+}

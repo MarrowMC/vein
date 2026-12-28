@@ -1,6 +1,7 @@
 Workspace {
     members: [
         "api"
+        "api/surface"
         "engine"
         "profiles"
         "look"

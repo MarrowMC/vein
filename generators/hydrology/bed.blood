@@ -19,6 +19,7 @@ priv fn carve_rivers(a: vein.Atlas, least: f32, uneven: vein.Noise, mut c: vein.
     let plain = blank
     a.refine(a.height, mut plain, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
     for i in 0..AREA {
+        if c.water[i] > c.height[i] { continue }
         let gap = near.gap[i]
         let was = c.height[i]
         let cut = was.min(near.roof[i] + (gap.min(12.0) * 0.15).max(0.0) * bumps[i])
@@ -29,14 +30,12 @@ priv fn carve_rivers(a: vein.Atlas, least: f32, uneven: vein.Noise, mut c: vein.
         }
         let level = near.level[i]
         if gap < 0.0 {
-            let in_from_edge = (0.0 - gap / near.half[i]).min(1.0)
-            let bed = level - near.depth[i] * (in_from_edge * (2.0 - in_from_edge)).max(0.35)
-            c.height[i] = c.height[i].min(bed)
+            let channel = vein.Channel { width: near.half[i] * 2.0, depth: near.depth[i] }
+            c.height[i] = c.height[i].min(channel.bed(level, gap)).min(level - 1.01)
             c.water[i] = level
         } else {
             let bank = level + 0.6 - (gap - 3.0).max(0.0) * 0.4
             c.height[i] = free.max(bank)
-            if c.water[i] > c.height[i] && c.water[i] > level + 1.0 { c.water[i] = vein.DRY }
         }
     }
 }
@@ -48,15 +47,10 @@ priv fn ease(low: f32, high: f32, v: f32) -> f32 {
 }
 
 priv fn find_nearest(a: vein.Atlas, least: f32, c: vein.Column, mut near: Nearest) {
-    let Option.Some(ends) = a.extra.find(INDEX) else { return }
     let wide = ((vein.COLUMN_SIDE - 1).to_i64()) * c.step
-    let pad = a.cell * 2
-    let low = a.index(c.x0 - pad, c.z0 - pad)
-    let high = a.index(c.x0 + wide + pad, c.z0 + wide + pad)
-    for k in low / a.side..high / a.side + 1 {
-        let first = k * a.side + low % a.side
-        let from = if first == 0 { 0 } else { ends[first - 1].to_u64() }
-        for j in from..ends[k * a.side + high % a.side].to_u64() { mark(a.rivers[j], least, c, mut near) }
+    let rows = a.river_rows(c.x0, c.z0, c.x0 + wide, c.z0 + wide, reach_of(a.river_index.radius))
+    for k in 0..rows.count {
+        for r in a.river_row(rows, k) { mark(r, least, c, mut near) }
     }
 }
 
@@ -81,7 +75,8 @@ priv fn rise(gap: f32, half: f32, reach: f32, wet: bool) -> f32 {
 priv fn mark(r: vein.River, least: f32, c: vein.Column, mut near: Nearest) {
     let wet = r.discharge >= least
     let step = c.step.to_f32()
-    let half = (r.width * 0.5).max((step * 0.6).min(r.width * 1.5))
+    let channel = r.channel(step)
+    let half = channel.width * 0.5
     let far = reach_of(half)
     let reach = half + far
     let ax = r.ax - c.x0.to_f32()
@@ -97,13 +92,14 @@ priv fn mark(r: vein.River, least: f32, c: vein.Column, mut near: Nearest) {
     near.any = true
     let per = 1.0 / (bx * bx + bz * bz).max(0.0001)
     for k in k0.to_u64()..k1.to_u64() + 1 {
-        let pz = k.to_f32() * step - az
+        // The same world sample must round the same way on both sides of a padded seam.
+        let pz = (c.z0 + k.to_i64() * c.step).to_f32() - r.az
         for i in i0.to_u64()..i1.to_u64() + 1 {
-            let px = i.to_f32() * step - ax
+            let px = (c.x0 + i.to_i64() * c.step).to_f32() - r.ax
             let t = ((px * bx + pz * bz) * per).max(0.0).min(1.0)
             let dx = px - bx * t
             let dz = pz - bz * t
-            let gap = (dx * dx + dz * dz).sqrt() - half
+            let gap = channel.bank((dx * dx + dz * dz).sqrt())
             let at = k * vein.COLUMN_SIDE + i
             if gap >= far { continue }
             let level = r.level_a + (r.level_b - r.level_a) * t

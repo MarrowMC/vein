@@ -1,0 +1,46 @@
+namespace vein.setup
+
+priv fn lake_cubes(reverse: bool) -> Vec<vein.Cube> needs { vein.Pipeline } fails { vein.engine.BadSetting, vein.Unloaded } {
+    let settings: Map<str, f32> = Map.new()
+    for p in presets() { if p.name == "Highlands" { settings = p.settings.clone() } }
+    let land = vein.Land.new(vein.engine.open("highlands", 1, settings)?)
+    let home = vein.Realm { x: 0, z: 0 }
+    vein.engine.open_near(mut land, home)
+    let a = land.near_atlas(home)?
+    assert !a.lakes.is_empty() && !a.rivers.is_empty()
+    let lake = a.lakes[0]
+    let deepest = lake.outlet
+    for c in lake.cells {
+        let i = c.to_u64()
+        assert a.water[i] == lake.level && a.edge[i] > 0.0
+        if a.height[i] < a.height[deepest] { deepest = i }
+    }
+    let x = a.x(deepest % a.side)
+    let z = a.z(deepest / a.side)
+    let col = vein.engine.column(land, x.div_floor(32), z.div_floor(32), 1)?
+    let at = col.at(x.rem_floor(32).to_u64(), z.rem_floor(32).to_u64())
+    assert col.water[at] == lake.level
+    let y = col.stand(at, true) - 1
+    let top = y.div_floor(32)
+    let cubes: Vec<vein.Cube> = []
+    let scratch = vein.Cube.new(0, 0, 0, 1)
+    for j in 0..2i64 {
+        let cy = if reverse { top - j } else { top - 1 + j }
+        assert vein.engine.cube(land, col, col.features, cy, mut scratch)?
+        if cy == top {
+            let block = scratch.at(x.rem_floor(32).to_u64(), y.rem_floor(32).to_u64(), z.rem_floor(32).to_u64())
+            assert scratch.blocks[block] == vein.WATER
+        }
+        cubes.push(scratch.clone())
+    }
+    cubes
+}
+
+test "Highlands lake cubes match with serial and parallel stages in opposite generation orders" {
+    let serial = provide { vein.standard.SerialStages } { lake_cubes(false)? }
+    let parallel = provide { std.tasks.PoolTasks, vein.standard.Stages } { lake_cubes(true)? }
+    for i in 0..2 {
+        assert serial[i].density == parallel[1 - i].density
+        assert serial[i].blocks == parallel[1 - i].blocks
+    }
+}

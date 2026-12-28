@@ -1,0 +1,50 @@
+namespace vein
+
+/// A stack of uneven beds, repeatable at any signed height without scanning from the origin.
+@derive(Copy) pub struct Strata {
+    /// Random stream for the boundary heights.
+    pub stream: Stream
+    /// Mean thickness in blocks.
+    pub spacing: f32
+    /// Maximum displacement of a boundary as a fraction of spacing, from 0 to just below 0.5.
+    pub jitter: f32 = 0.0
+}
+
+/// One interval of a stack, including its base and excluding its top.
+@derive(Copy) pub struct Bed {
+    /// Stable signed index, also suitable for looking up a material or a resistance.
+    pub index: i64
+    /// Lower boundary in blocks.
+    pub base: f32
+    /// Upper boundary in blocks.
+    pub top: f32
+}
+
+@inline
+priv fn Strata.boundary(s: Strata, i: i64, dip: f32) -> f32 {
+    let shift = between(s.stream.at2(i, 0), -s.jitter, s.jitter)
+    (i.to_f32() + shift) * s.spacing - dip
+}
+
+/// Bed containing y where the entire stack dips by the given number of blocks.
+@inline
+pub fn Strata.at(s: Strata, y: f32, dip: f32 = 0.0) -> Bed {
+    assert s.spacing > 0.0 && s.jitter >= 0.0 && s.jitter < 0.5
+    // A boundary can move less than half a cell, so only the nearest nominal one can cross y.
+    let i = ((y + dip) / s.spacing + 0.5).floor().to_i64()
+    let edge = s.boundary(i, dip)
+    if y < edge { return Bed { index: i - 1, base: s.boundary(i - 1, dip), top: edge } }
+    Bed { index: i, base: edge, top: s.boundary(i + 1, dip) }
+}
+
+/// Move height toward a smooth step over a fractional ramp, fixing both edges of the bed.
+@inline
+pub fn Bed.terrace(b: Bed, y: f32, ramp: Span, strength: f32) -> f32 {
+    assert ramp.lo >= 0.0 && ramp.lo < ramp.hi && ramp.hi <= 1.0 && strength >= 0.0 && strength <= 1.0
+    if strength == 0.0 || y <= b.base || y >= b.top { return y }
+    let size = b.top - b.base
+    let phase = (y - b.base) / size
+    let t = ((phase - ramp.lo) / (ramp.hi - ramp.lo)).max(0.0).min(1.0)
+    let ledge = b.base + size * t * t * (3.0 - 2.0 * t)
+    y + (ledge - y) * strength
+}

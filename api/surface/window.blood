@@ -1,0 +1,57 @@
+namespace vein.surface
+
+/// An absent sample, source or parent.
+pub const NONE: u64 = std.u64.MAX
+
+/// A rectangle of world samples in row-major order, aligned to multiples of step.
+@derive(Copy) pub struct Window {
+    /// World X of the first sample.
+    pub x: i64
+    /// World Z of the first sample.
+    pub z: i64
+    /// Blocks per sample, positive on both axes.
+    pub step: i64
+    /// Samples per row.
+    pub width: u64
+    /// Rows in the window.
+    pub depth: u64
+}
+
+// Subtract only after comparing in signed space. The distance can span all of u64.
+@inline @overflow(wrap)
+priv fn distance(high: i64, low: i64) -> u64 { high.to_u64() - low.to_u64() }
+
+/// Index of an exact sample, or NONE outside the window or between samples.
+pub fn Window.index(w: Window, x: i64, z: i64) -> u64 {
+    assert w.step > 0 && w.x % w.step == 0 && w.z % w.step == 0
+    if x < w.x || z < w.z || x % w.step != 0 || z % w.step != 0 { return NONE }
+    let i = distance(x, w.x) / w.step.to_u64()
+    let k = distance(z, w.z) / w.step.to_u64()
+    if i >= w.width || k >= w.depth { return NONE }
+    assert w.depth <= std.u64.MAX / w.width
+    k * w.width + i
+}
+
+/// Copy the owned overlap of a padded column layer into the window and return the sample count.
+@budget(max_heap_allocs: 0)
+pub fn Window.collect<T: Copy>(w: Window, c: vein.Column, layer: [T], mut out: [T]) -> u64 {
+    assert w.step == c.step && w.step > 0 && w.x % w.step == 0 && w.z % w.step == 0
+    assert layer.len() == vein.COLUMN_AREA && out.len() == w.width * w.depth
+    let left = c.cx * vein.CUBE_SIDE.to_i64()
+    let top = c.cz * vein.CUBE_SIDE.to_i64()
+    let x = w.x / w.step
+    let z = w.z / w.step
+    let i = distance(std.num.max(left, x), left)
+    let k = distance(std.num.max(top, z), top)
+    let u = distance(std.num.max(left, x), x)
+    let v = distance(std.num.max(top, z), z)
+    if i >= vein.CUBE_SIDE || k >= vein.CUBE_SIDE || u >= w.width || v >= w.depth { return 0 }
+    let across = std.num.min(w.width - u, vein.CUBE_SIDE - i)
+    let rows = std.num.min(w.depth - v, vein.CUBE_SIDE - k)
+    for row in 0..rows {
+        let from = c.at(i, k + row)
+        let into = (v + row) * w.width + u
+        for col in 0..across { out[into + col] = layer[from + col] }
+    }
+    across * rows
+}

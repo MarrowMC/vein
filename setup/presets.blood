@@ -50,6 +50,17 @@ pub fn presets() -> Vec<Preset> {
             ("climate.contrast", 12.0)
             ("climate.wetness", 1.4)
         ])
+        saved("Highlands", "Broad rivers and deep lakes below broken ridges and tilted rock shelves.", [
+            ("terrain.ridges", 1.0)
+            ("terrain.benches", 0.84)
+            ("terrain.bed_height", 36.0)
+            ("hydrology.width", 5.0)
+            ("hydrology.depth", 2.6)
+            ("hydrology.meanders", 0.58)
+            ("hydrology.lakes", 1.0)
+            ("hydrology.lake_depth", 58.0)
+            ("vegetation.trees", 0.35)
+        ])
     ]
 }
 

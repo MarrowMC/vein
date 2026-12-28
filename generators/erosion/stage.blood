@@ -28,7 +28,7 @@ priv fn erode_atlas(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } 
         return
     }
     sink_middle(w, mut a)
-    open_gaps(mut a)
+    open_gaps(w, mut a)
     wear_down(w, mut a)
 }
 

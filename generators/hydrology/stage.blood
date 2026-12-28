@@ -19,15 +19,23 @@ pub layer Serial: vein.Hydrology {
 priv fn declare_knobs(mut c: vein.Catalog) {
     c.knob("hydrology.streams", 1.0, 0.0, 20.0, "How many small streams show. 0 leaves none.")
     c.knob("hydrology.meanders", 1.0, 0.0, 3.0, "How far rivers swing from side to side on flat ground.")
+    c.knob("hydrology.width", 1.0, 0.25, 8.0, "Width multiplier for mature rivers. Extra width tapers off at the springs.")
+    c.knob("hydrology.depth", 1.0, 0.25, 6.0, "Depth multiplier below the first block of water.")
+    c.knob("hydrology.lakes", 0.0, 0.0, 1.0, "Share of candidate valleys and closed basins that hold lakes.")
+    c.knob("hydrology.lake_depth", 36.0, 4.0, 120.0, "Maximum depth in blocks to scour below a lake outlet.")
+    c.knob("hydrology.lake_area", 65536.0, 256.0, 4000000.0, "Smallest lake footprint in square blocks.")
 }
 
 priv fn lay_atlas(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let net = trace(w, a)
+    form_lakes(w, mut a, mut net)
     let pieces = lay_rivers(w, a, net)
-    keep_sorted(mut a, pieces)
+    if a.rivers.is_empty() { a.rivers = move pieces } else { for r in pieces { a.rivers.push(r) } }
+    a.index_rivers(net.least)
 }
 
 priv fn lay_column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
     if a.far { return }
+    if !a.lakes.is_empty() { shores(w, a, mut c) }
     carve_rivers(a, least_stream(w), vein.Noise { stream: w.stream("hydrology.banks"), period: 28.0, octaves: 3 }, mut c)
 }

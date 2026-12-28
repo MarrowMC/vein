@@ -1,0 +1,29 @@
+namespace vein
+
+test "scattered points keep their distance across signed cells and in reverse order" {
+    let s = Stream.named(917, "scatter")
+    for gap in [0u32, 1, 17, 51, 65, 104] {
+        let grid = Scatter { stream: s, pitch: 51, gap }
+        let found: Vec<ScatterPoint> = []
+        for k in -12..12i64 {
+            for i in -12..12i64 {
+                let .Some(p) = grid.at(i, k) else { continue }
+                assert p.x.div_floor(51) == i && p.z.div_floor(51) == k
+                for q in found {
+                    let dx = q.x - p.x
+                    let dz = q.z - p.z
+                    assert dx * dx + dz * dz >= gap.to_i64() * gap.to_i64()
+                }
+                found.push(p)
+            }
+        }
+        assert found.len() > 16
+        if gap <= 1 { assert found.len() == 576 }
+        for n in 0..576i64 {
+            let .Some(p) = grid.at(11 - n % 24, 11 - n / 24) else { continue }
+            let q = found.pop()?
+            assert p.x == q.x && p.z == q.z && p.key == q.key
+        }
+        assert found.is_empty()
+    }
+}

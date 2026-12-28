@@ -1,0 +1,51 @@
+namespace vein.terrain
+
+test "the first upland shelf never drops a voxel as the ground rises" {
+    let w = bare()
+    let s = vein.Strata { stream: w.stream("terrain.bench_edges"), spacing: 32.0 }
+    let shape = w.stream("terrain.bench_shape")
+    let a = ledge(s, shape, 43.0, -0.625, 0.94)
+    let b = ledge(s, shape, 44.0, -0.625, 0.94)
+    assert a < b && (a - 0.5).ceil() <= (b - 0.5).ceil()
+    for dip in [-33.0f32, -0.625, 0.0, 19.0] {
+        let last: f32 = -33.0
+        for n in -512..=4096i64 {
+            let h = n.to_f32() / 16.0
+            let raised = ledge(s, shape, h, dip, 1.0)
+            if h <= 0.0 { assert raised == h }
+            assert raised > last
+            last = raised
+        }
+    }
+}
+
+priv fn shelf_column(w: vein.World, p: Plan, x: i64, z: i64, step: i64, slope: f32) -> vein.Column {
+    let c = vein.Column.new(x, z, step)
+    let steep = [slope; 1600]
+    for i in 0..vein.COLUMN_AREA {
+        let dx = c.x0 + (i % vein.COLUMN_SIDE).to_i64() * step
+        let dz = c.z0 + (i / vein.COLUMN_SIDE).to_i64() * step
+        c.height[i] = 150.0 + (dx + dz).to_f32() * 0.25
+    }
+    terrace(w, p, mut c, steep)
+    c
+}
+
+test "tilted ledges meet in both directions and fade on flats, sheer walls and coarse maps" {
+    let w = bare()
+    let off = Plan.read(w)
+    let on = Plan { benches: 1.0, ..off }
+    let a = shelf_column(w, on, -1, -1, 1, 0.35)
+    let east = shelf_column(w, on, 0, -1, 1, 0.35)
+    let south = shelf_column(w, on, -1, 0, 1, 0.35)
+    let plain = shelf_column(w, off, -1, -1, 1, 0.35)
+    assert plain.height != a.height
+    for i in 0..32 {
+        for pad in 0..vein.COLUMN_PAD {
+            assert (a.height[a.at(32 + pad, i)] - east.height[east.at(pad, i)]).abs() < 0.001
+            assert (a.height[a.at(i, 32 + pad)] - south.height[south.at(i, pad)]).abs() < 0.001
+        }
+    }
+    for slope in [0.0f32, 1.6] { assert shelf_column(w, on, -1, -1, 1, slope).height == plain.height }
+    assert shelf_column(w, on, -1, -1, 32, 0.35).height == shelf_column(w, off, -1, -1, 32, 0.35).height
+}

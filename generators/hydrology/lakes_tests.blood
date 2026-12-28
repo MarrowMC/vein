@@ -1,0 +1,99 @@
+namespace vein.hydrology
+
+priv fn water_world() -> vein.World needs { vein.Hydrology } {
+    let c = vein.Catalog.new()
+    vein.Hydrology.declare(mut c)
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 4096.0)
+    s.insert("hydrology.lakes", 1.0)
+    s.insert("hydrology.width", 5.0)
+    s.insert("hydrology.depth", 2.0)
+    s.insert("hydrology.meanders", 3.0)
+    vein.World.new("water", 1, move c, s)
+}
+
+priv fn bowl(w: vein.World) -> vein.Atlas {
+    let a = vein.Atlas.near(w, vein.Realm { x: 0, z: 0 })
+    let c = a.index(0, 0)
+    for i in 0..a.height.len() {
+        a.height[i] = 150.0
+        a.down[i] = i.to_u32()
+    }
+    for z in -2..=2i64 {
+        for x in -2..=2i64 {
+            let at = a.index(x * a.cell, z * a.cell)
+            a.height[at] = 60.0 + (x.abs() + z.abs()).to_f32()
+            a.down[at] = a.index(x / 2 * a.cell, z / 2 * a.cell).to_u32()
+        }
+    }
+    a.flow[c] = 1.0
+    a
+}
+
+test "a closed lake backs up tributaries without moving its floor or crossing an occupied rim" {
+    let w = provide { std.tasks.PoolTasks, Stage } { water_world() }
+    for hazard in 0..3 {
+        let a = bowl(w)
+        let c = a.index(0, 0)
+        if hazard == 1 { a.water[c + 3] = 81.0 }
+        if hazard == 2 { a.edge[c + 1] = 0.5 }
+        let heights = a.height.clone()
+        let water = a.water.clone()
+        let net = trace(w, a)
+        form_lakes(w, mut a, mut net)
+        assert a.height == heights
+        if hazard > 0 {
+            assert a.water == water && a.lakes.is_empty()
+            continue
+        }
+        assert a.lakes.len() == 1 && a.lakes[0].cells.len() == 25
+        assert a.lakes[0].outlet == c && a.lakes[0].level > 64.0 && a.lakes[0].level < 150.0
+        for i in 0..a.height.len() {
+            if a.lakes[0].contains(i) { assert a.water[i] == a.water[c] && net.level[i] == a.water[c] }
+            else { assert a.water[i] == vein.DRY }
+            assert net.level[i] >= net.level[a.down[i].to_u64()]
+        }
+    }
+}
+
+priv fn rough_shore(w: vein.World, a: vein.Atlas, x: i64, z: i64) -> vein.Column {
+    let c = vein.Column.new(x, z, 1)
+    for i in 0..vein.COLUMN_AREA { c.height[i] = 105.0 }
+    shores(w, a, mut c)
+    c
+}
+
+test "a diagonal lake has a walk of water blocks across both column seams" {
+    let w = provide { std.tasks.PoolTasks, Stage } { water_world() }
+    let a = bowl(w)
+    let mid = a.index(0, 0)
+    assert a.fill_lake([mid, mid + a.side + 1], 80.42, mid)
+    for j in 0..2i64 {
+        let c = rough_shore(w, a, j, j)
+        let east = rough_shore(w, a, j + 1, j)
+        let south = rough_shore(w, a, j, j + 1)
+        for i in 0..32 {
+            for at in [c.at(i, i), c.at(i + 1, i)] {
+                assert c.water[at] == 80.42 && c.stand(at, true) > c.stand(at, false)
+            }
+            for pad in 0..vein.COLUMN_PAD {
+                assert c.water[c.at(32 + pad, i)] == east.water[east.at(pad, i)]
+                assert c.height[c.at(32 + pad, i)] == east.height[east.at(pad, i)]
+                assert c.water[c.at(i, 32 + pad)] == south.water[south.at(i, pad)]
+                assert c.height[c.at(i, 32 + pad)] == south.height[south.at(i, pad)]
+            }
+        }
+    }
+}
+
+test "nearby authored lakes keep separate levels and a dry divide" {
+    let w = provide { std.tasks.PoolTasks, Stage } { water_world() }
+    let a = bowl(w)
+    let mid = a.index(0, 0)
+    assert a.fill_lake([mid], 70.0, mid)
+    assert a.fill_lake([mid + 1], 90.0, mid + 1)
+    let c = rough_shore(w, a, 0, 0)
+    let d = rough_shore(w, a, 2, 0)
+    assert c.water[c.at(0, 0)] == 70.0 && d.water[d.at(0, 0)] == 90.0
+    assert c.water[c.at(32, 0)] == vein.DRY
+}

@@ -16,6 +16,14 @@ namespace vein.terrain
     pub volcanoes: f32
     pub titans: f32
     pub cliffs: f32
+    /// Strength of local shelves on sloping uplands.
+    pub benches: f32 = 0.0
+    /// Mean vertical distance between shelves in blocks.
+    pub bed_height: f32 = 36.0
+    /// Strength of broken crests along mountain belts.
+    pub ridges: f32 = 0.0
+    /// Typical distance in blocks between neighbouring crests before terrain scaling.
+    pub ridge_spacing: f32 = 5600.0
     pub floor: f32
     pub ceiling: f32
 }
@@ -37,6 +45,10 @@ pub fn add_knobs(mut c: vein.Catalog) {
     c.knob("terrain.volcanoes", 1.0, 0.0, 10.0, "Height of volcanoes.")
     c.knob("terrain.titans", 0.6, 0.0, 1.0, "How often a mountain range holds one giant peak that rises over all the others.")
     c.knob("terrain.cliffs", 1.0, 0.0, 3.0, "How strongly slopes break into sheer bands with ledges between them.")
+    c.knob("terrain.benches", 0.0, 0.0, 1.0, "Strength of tilted shelves on upland slopes. 0 leaves the slopes unchanged.")
+    c.knob("terrain.bed_height", 36.0, 8.0, 128.0, "Mean height in blocks between the shelves made by terrain.benches.")
+    c.knob("terrain.ridges", 0.0, 0.0, 1.0, "Strength of broken rock crests in mountain belts. 0 leaves the original skyline.")
+    c.knob("terrain.ridge_spacing", 5600.0, 1600.0, 24000.0, "Usual spacing in blocks between crests, multiplied by terrain.scale.")
     c.knob("terrain.overhangs", 1.0, 0.0, 3.0, "How far cliffs lean out and are undercut. 0 leaves every wall upright.")
     c.vary("terrain.peak_height", 1.15)
     c.vary("terrain.scale", 1.35)
@@ -71,6 +83,10 @@ pub fn Plan.read(w: vein.World) -> Plan {
         volcanoes: w.knob("terrain.volcanoes")
         titans: w.knob("terrain.titans")
         cliffs: w.knob("terrain.cliffs")
+        benches: w.knob("terrain.benches")
+        bed_height: w.knob("terrain.bed_height")
+        ridges: w.knob("terrain.ridges")
+        ridge_spacing: w.knob("terrain.ridge_spacing")
         floor: w.floor.to_f32()
         ceiling: w.ceiling.to_f32()
     }

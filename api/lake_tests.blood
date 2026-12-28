@@ -1,0 +1,34 @@
+namespace vein
+
+test "lakes reject partial writes and distinguish neighbors with the same waterline" {
+    let w = tiny()
+    let a = Atlas.near(w, HOME)
+    let c = a.index(0, 0)
+    a.water[c + 1] = 11.0
+    a.height[c] = 8.0
+    assert !a.fill_lake([c - 1, c, c + 1], 16.0, c)
+    assert !a.fill_lake([c, c], 16.0, c)
+    assert !a.fill_lake([c, c - 1], 8.0, c)
+    assert !a.fill_lake([c, 0], 16.0, c)
+    assert !a.fill_lake([c], 16.0, 0)
+    assert !a.fill_lake([c, c + 2], 16.0, c)
+    a.height[c - 1] = std.f32.NAN
+    assert !a.fill_lake([c, c - 1], 16.0, c)
+    a.height[c - 1] = 0.0
+    assert a.water[c] == DRY && a.water[c + 1] == 11.0 && a.lakes.len() == 0
+    assert a.fill_lake([c, c - 1], 16.0, c)
+    assert a.fill_lake([c + 2], 16.0, c + 2)
+    assert a.lakes[0].depth == 16.0 && a.lakes[0].cells[0].to_u64() == c - 1
+    assert !a.lakes[0].contains(c + 2)
+    let l = Land.new(move w)
+    l.near.push(move a)
+    check_lakes(l, c)?
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_lakes(l: Land, c: u64) fails { Unloaded } {
+    let .Some(west) = l.lake_at(0, 0)? else { assert false; return }
+    let .Some(east) = l.lake_at(2 * l.world.cell, 0)? else { assert false; return }
+    assert west.outlet == c && east.outlet == c + 2
+    assert l.lake_at(l.world.cell, 0)?.is_none()
+}

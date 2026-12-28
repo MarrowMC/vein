@@ -67,7 +67,7 @@ priv fn set_to_work(d: Drainage, g: Ground, cap: [f32], mut spots: Vec<Spot>) ne
             let at = k * d.side + i
             let land = d.kind[at] == LAND
             row[i].cut = if land { g.bite[at] * ((d.flow[at] * per).pow(0.6) - SLOPES_ONLY).max(0.0) } else { 0.0 }
-            row[i].wide = river_width(d.flow[at]) * 4.0
+            row[i].wide = vein.channel_width(d.flow[at]) * 4.0
             row[i].roof = if land { cap[at] } else { SOLVED }
             row[i].plain = 0.0
         }

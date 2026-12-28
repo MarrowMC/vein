@@ -1,0 +1,88 @@
+namespace vein.hydrology
+
+// Erosion already found the exits. Scour upstream of a river sill, keeping the sill and its
+// downstream waterline fixed. A closed catchment instead fills its existing low ground.
+priv fn form_lakes(w: vein.World, mut a: vein.Atlas, mut net: Network) {
+    let density = w.knob("hydrology.lakes")
+    if density == 0.0 { return }
+    let sites = w.stream("hydrology.lakes")
+    let depths = w.stream("hydrology.lake_depths")
+    let depth = w.knob("hydrology.lake_depth")
+    let area = (a.cell * a.cell).to_f32()
+    let least = (w.knob("hydrology.lake_area") / area).ceil().max(4.0).to_u64()
+    let pool = vein.surface.Basin.new(a.side, a.side, std.num.max(least, (16000000.0 / area).to_u64()))
+    for i in 0..a.height.len() {
+        if a.flow[i] < net.least * 2.0 || a.water[i] != vein.DRY || a.edge[i] < a.cell.to_f32() * 9.0 { continue }
+        let closed = a.down[i].to_u64() == i
+        if a.height[i] <= 0.0 || (!closed && net.level[i] < 3.0) { continue }
+        let x = a.x(i % a.side)
+        let z = a.z(i / a.side)
+        let chance = if closed { density } else { density * a.cell.to_f32() / 2048.0 }
+        if vein.unit(sites.at2(x, z)) >= chance { continue }
+        let cut = depth * vein.between(depths.at2(x, z), 0.45, 1.0)
+        let level = if closed { a.height[i] + cut } else { net.level[i] }
+        if closed {
+            if backs_up(a, net, i, level) { continue }
+            if !pool.fill(a.height, i, level) { continue }
+        } else if !pool.upstream(a.height, a.down, i, level + cut) { continue }
+        if pool.cells().len() < least || !contained(a, pool, i, level) { continue }
+        settle(mut a, mut net, pool.cells(), i, level, if closed { 0.0 } else { cut })
+    }
+    // A terminal lake can back water up into tributaries.
+    for j in 0..net.order.len() {
+        let i = net.order[net.order.len() - 1 - j].to_u64()
+        net.level[i] = net.level[i].max(net.level[a.down[i].to_u64()])
+    }
+}
+
+// A terminal lake may not drown an upstream gate or an already settled outlet.
+priv fn backs_up(a: vein.Atlas, net: Network, sink: u64, level: f32) -> bool {
+    for d in net.doors {
+        if d.gate.level < level && drains_to(a, d.at, sink) { return true }
+    }
+    for l in a.lakes {
+        if l.level < level && drains_to(a, l.outlet, sink) { return true }
+    }
+    false
+}
+
+priv fn drains_to(a: vein.Atlas, from: u64, sink: u64) -> bool {
+    let i = from
+    while a.down[i].to_u64() != i { i = a.down[i].to_u64() }
+    i == sink
+}
+
+// Only the downstream exit may be below the waterline. Leave three dry cells between lakes.
+@budget(max_heap_allocs: 0)
+priv fn contained(a: vein.Atlas, pool: vein.surface.Basin, outlet: u64, level: f32) -> bool {
+    let s = a.side
+    let lower = a.down[outlet].to_u64()
+    let squares: u64 = 0
+    for at in pool.cells() {
+        if a.height[at] <= 0.0 || a.edge[at] < 9.0 * a.cell.to_f32() { return false }
+        if at % s < 3 || at / s < 3 || at % s + 3 >= s || at / s + 3 >= s { return false }
+        if at != outlet && !pool.contains(a.down[at].to_u64()) { return false }
+        if pool.contains(at + 1) && pool.contains(at + s) && pool.contains(at + s + 1) { squares += 1 }
+        for dz in -3..=3i64 {
+            for dx in -3..=3i64 {
+                let i = (at.to_i64() + dz * s.to_i64() + dx).to_u64()
+                if a.water[i] != vein.DRY { return false }
+                if dz.abs() > 1 || dx.abs() > 1 || pool.contains(i) || i == lower { continue }
+                if a.height[i] < level + 0.6 { return false }
+            }
+        }
+    }
+    // A one-cell-wide reach is still a river.
+    squares * 7 >= pool.cells().len()
+}
+
+priv fn settle(mut a: vein.Atlas, mut net: Network, cells: [u64], outlet: u64, level: f32, cut: f32) {
+    for i in cells {
+        if cut > 0.0 {
+            a.height[i] = if i == outlet { level - 1.0 } else { (a.height[i] - cut).min(level - 1.0) }
+        }
+        net.level[i] = level
+    }
+    let accepted = a.fill_lake(cells, level, outlet)
+    assert accepted
+}

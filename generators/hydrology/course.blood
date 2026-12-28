@@ -13,6 +13,7 @@ priv fn lay_rivers(w: vein.World, a: vein.Atlas, net: Network) -> Vec<vein.River
     for i in 0..a.down.len() {
         let to = a.down[i].to_u64()
         if to == i || !is_channel(a, net, i) { continue }
+        if a.water[i] > 0.0 && a.water[i] == a.water[to] { continue }
         let from = nodes[i]
         let next = nodes[to]
         if net.main[to] != i.to_u32() || a.height[to] <= 0.0 {
@@ -24,20 +25,20 @@ priv fn lay_rivers(w: vein.World, a: vein.Atlas, net: Network) -> Vec<vein.River
         let after = if beyond == to { ahead(from.at, next.at) } else { nodes[beyond].at }
         lay_reach(mut out, before, from, next, after, a.flow[i], net.least)
     }
-    for d in net.doors { out.push(crossing(a, d.gate)) }
+    for d in net.doors { out.push(crossing(a, d.gate, nodes[d.at])) }
     out
 }
 
 /// The straight piece on which a gate's river crosses the border. Both realms lay the same one.
-priv fn crossing(a: vein.Atlas, g: vein.Gate) -> vein.River {
+priv fn crossing(a: vein.Atlas, g: vein.Gate, door: Node) -> vein.River {
     let up = door_step(a, g, -1.0)
     let down = door_step(a, g, 1.0)
     vein.River {
         ax: up.x, az: up.z, bx: down.x, bz: down.z
         level_a: g.level
         level_b: g.level
-        width: width_of(g.flow)
-        depth: depth_of(g.flow)
+        width: door.width
+        depth: door.depth
         discharge: g.flow
     }
 }
@@ -61,15 +62,27 @@ priv fn place_nodes(w: vein.World, a: vein.Atlas, net: Network) -> Vec<Node> nee
     let blank = Node { at: zero, nx: 0.0, nz: 0.0, swing: 0.0, phase: 0.0, level: 0.0, width: 0.0, depth: 0.0 }
     let nodes = std.Vec.filled<Node>(a.down.len(), blank)
     let meander = w.knob("hydrology.meanders")
+    let widen = w.knob("hydrology.width")
+    let deepen = w.knob("hydrology.depth")
     std.tasks.par_for_chunks_mut(mut nodes, a.side) { k, mut row =>
-        for i in 0..a.side { row[i] = node(a, net, loose, k * a.side + i, meander) }
+        for i in 0..a.side {
+            let at = k * a.side + i
+            row[i] = node(a, net, loose, at, meander, vein.Channel.from_flow(a.flow[at], widen, deepen))
+        }
     }
-    for d in net.doors { nodes[d.at].at = door_step(a, d.gate, if d.gate.from == a.at { -1.0 } else { 1.0 }) }
+    for d in net.doors {
+        let channel = vein.Channel.from_flow(d.gate.flow, widen, deepen)
+        nodes[d.at].at = door_step(a, d.gate, if d.gate.from == a.at { -1.0 } else { 1.0 })
+        nodes[d.at].swing = 0.0
+        nodes[d.at].width = channel.width
+        nodes[d.at].depth = channel.depth
+        nodes[d.at].level = d.gate.level
+    }
     let n = net.order.len()
     for back in 0..n {
         let i = net.order[n - 1 - back].to_u64()
         let to = a.down[i].to_u64()
-        nodes[i].phase = nodes[to].phase + between(nodes[i].at, nodes[to].at) * std.f32.TAU / bend_length(nodes[i].width)
+        nodes[i].phase = nodes[to].phase + between(nodes[i].at, nodes[to].at) * std.f32.TAU / bend_length(vein.channel_width(a.flow[i]))
     }
     nodes
 }
@@ -89,13 +102,18 @@ priv fn scatter(s: vein.Stream, a: vein.Atlas) -> Vec<Point> needs { std.tasks.T
     out
 }
 
-priv fn node(a: vein.Atlas, net: Network, loose: [Point], i: u64, meander: f32) -> Node {
+priv fn node(a: vein.Atlas, net: Network, loose: [Point], i: u64, meander: f32, channel: vein.Channel) -> Node {
     let p = loose[i]
+    if a.water[i] > 0.0 {
+        let anchor = Point { x: a.x(i % a.side).to_f32(), z: a.z(i / a.side).to_f32() }
+        return Node { at: anchor, nx: 0.0, nz: 0.0, swing: 0.0, phase: 0.0, level: net.level[i], width: channel.width, depth: channel.depth }
+    }
     let to = a.down[i].to_u64()
     let up = if net.main[i] == NONE { p } else { loose[net.main[i].to_u64()] }
     let next = loose[to]
     let long = between(up, next).max(0.001)
-    let width = width_of(a.flow[i])
+    // Widening the bed must not move the centerline or change a tributary's phase.
+    let width = vein.channel_width(a.flow[i])
     let fall = (net.level[i] - net.level[to]).max(0.0) / a.cell.to_f32() * 40.0
     let still = to == i || a.height[i] <= 0.0
     Node {
@@ -105,8 +123,8 @@ priv fn node(a: vein.Atlas, net: Network, loose: [Point], i: u64, meander: f32) 
         swing: if still { 0.0 } else { meander * (1.5 * width + 12.0).min(bend_length(width) * 0.24) / (1.0 + fall * fall) }
         phase: 0.0
         level: net.level[i]
-        width
-        depth: depth_of(a.flow[i])
+        width: channel.width
+        depth: channel.depth
     }
 }
 
@@ -114,12 +132,16 @@ priv fn curve(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
     p1 + 0.5 * t * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
 }
 
+priv fn anchor(n: Node) -> Point {
+    Point { x: n.at.x + n.nx * n.swing * n.phase.sin(), z: n.at.z + n.nz * n.swing * n.phase.sin() }
+}
+
 /// Lays one step of a river. A stream takes a steep step in one fall, a dry gully as a slope.
 priv fn lay_reach(mut out: Vec<vein.River>, before: Point, a: Node, b: Node, after: Point, flow: f32, least: f32) {
     let parts = std.num.clamp((between(a.at, b.at) / 14.0).to_u64(), 2, 8)
     let drop = a.level - b.level
     let lip = if drop > 7.0 && flow >= least { parts / 2 } else { parts }
-    let last = Point { x: a.at.x + a.nx * a.swing * a.phase.sin(), z: a.at.z + a.nz * a.swing * a.phase.sin() }
+    let last = anchor(a)
     let level = a.level
     for j in 1..=parts {
         let t = j.to_f32() / parts.to_f32()
@@ -128,9 +150,10 @@ priv fn lay_reach(mut out: Vec<vein.River>, before: Point, a: Node, b: Node, aft
             x: curve(before.x, a.at.x, b.at.x, after.x, t) + (a.nx + (b.nx - a.nx) * t) * off
             z: curve(before.z, a.at.z, b.at.z, after.z, t) + (a.nz + (b.nz - a.nz) * t) * off
         }
+        if j == parts { next = anchor(b) }
         let width = a.width + (b.width - a.width) * t
         let depth = a.depth + (b.depth - a.depth) * t
-        let low = if lip == parts { a.level - drop * t } else if j < lip { a.level } else { b.level }
+        let low = if j == parts { b.level } else if lip == parts { a.level - drop * t } else if j < lip { a.level } else { b.level }
         if j == lip && lip < parts {
             let brink = (1.0 - 1.5 / between(last, next).max(0.001)).max(0.0)
             let edge = Point { x: last.x + (next.x - last.x) * brink, z: last.z + (next.z - last.z) * brink }

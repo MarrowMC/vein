@@ -21,6 +21,7 @@ pub fn detail(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
             cut_row(g, mut c.height[at..at + side], mut gx[at..at + side], mut gz[at..at + side], c.x0, c.z0 + k.to_i64() * c.step, c.step)
         }
     }
+    if p.benches > 0.0 { terrace(w, p, mut c, steep) }
     band(w, p, a, mut c, steep)
     let tall = [0.0f32; 1600]
     spread(a, "terrain.towers", c, mut tall)

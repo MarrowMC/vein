@@ -1,0 +1,108 @@
+namespace vein.surface
+
+/// Reusable least-cost paths on a bounded rectangle, indexed by z * width + x.
+pub struct Field {
+    /// Integrated travel cost or lowest connecting water level, valid where source is present.
+    pub cost: Vec<f32>
+    /// Origin of a cheapest connection, or NONE for blocked and unreachable cells.
+    pub source: Vec<u64>
+    /// Next sample toward the origin, self at a root, NONE outside the forest.
+    pub parent: Vec<u64>
+    priv width: u64
+    priv count: u64
+    priv heap: Vec<u64>
+    priv slot: Vec<u64>
+}
+
+/// Allocate once, including one heap entry per sample. No storage is attached to a world.
+pub fn Field.new(width: u64, depth: u64) -> Field {
+    assert width > 0 && depth > 0
+    let n = width * depth
+    Field {
+        width
+        count: 0
+        cost: std.Vec.filled<f32>(n, 0.0)
+        source: std.Vec.filled<u64>(n, NONE)
+        parent: std.Vec.filled<u64>(n, NONE)
+        heap: std.Vec.filled<u64>(n, 0)
+        slot: std.Vec.filled<u64>(n, NONE)
+    }
+}
+
+/// Eight-way travel at mean weight per block plus climb per vertical block, with nonpositive weights blocked.
+@budget(max_heap_allocs: 0)
+pub fn Field.spread(mut f: Field, height: [f32], weight: [f32], starts: [u64], step: f32, max_grade: f32, climb: f32) {
+    assert step > 0.0 && step <= std.f32.MAX && max_grade >= 0.0 && max_grade <= std.f32.MAX && climb >= 0.0 && climb <= std.f32.MAX
+    solve(mut f, height, weight, starts, step, max_grade, climb, false)
+}
+
+/// Lowest water level reaching an outlet by cardinal steps through positive mask cells.
+@budget(max_heap_allocs: 0)
+pub fn Field.spill(mut f: Field, height: [f32], mask: [f32], outlets: [u64]) {
+    solve(mut f, height, mask, outlets, 1.0, 0.0, 0.0, true)
+}
+
+priv fn seed(mut f: Field, h: [f32], w: [f32], starts: [u64], flood: bool) {
+    let n = f.cost.len()
+    assert h.len() == n && w.len() == n
+    for i in 0..n {
+        assert h[i].abs() <= std.f32.MAX && w[i].abs() <= std.f32.MAX
+        f.cost[i] = 0.0
+        f.source[i] = NONE
+        f.parent[i] = NONE
+    }
+    for i in starts {
+        assert i < n
+        if w[i] <= 0.0 || f.source[i] != NONE { continue }
+        f.cost[i] = if flood { h[i] } else { 0.0 }
+        f.source[i] = i
+        f.parent[i] = i
+        promote(mut f, i)
+    }
+}
+
+// Both routes around a corner must be passable in both directions.
+priv fn corner(h: [f32], w: [f32], a: u64, b: u64, u: u64, v: u64, limit: f32) -> bool {
+    w[u] > 0.0 && w[v] > 0.0 &&
+        (h[u] - h[a]).abs() <= limit && (h[v] - h[a]).abs() <= limit &&
+        (h[u] - h[b]).abs() <= limit && (h[v] - h[b]).abs() <= limit
+}
+
+priv fn solve(mut f: Field, h: [f32], w: [f32], starts: [u64], step: f32, grade: f32, climb: f32, flood: bool) {
+    seed(mut f, h, w, starts, flood)
+    let width = f.width.to_i64()
+    while f.count > 0 {
+        let a = take_min(mut f)
+        let x = a.to_i64() % width
+        for d in 0..9i64 {
+            let dx = d % 3 - 1
+            let dz = d / 3 - 1
+            if d == 4 || x + dx < 0 || x + dx >= width { continue }
+            let to = a.to_i64() + dz * width + dx
+            if to < 0 || to >= h.len().to_i64() { continue }
+            let b = to.to_u64()
+            // An outlet stays its own root even on a perfectly level floodplain.
+            if w[b] <= 0.0 || f.parent[b] == b || (f.source[b] != NONE && f.slot[b] == NONE) { continue }
+            let diagonal = dx != 0 && dz != 0
+            if diagonal {
+                if flood { continue }
+                let u = (a.to_i64() + dx).to_u64()
+                let v = (a.to_i64() + dz * width).to_u64()
+                if !corner(h, w, a, b, u, v, grade * step) { continue }
+            }
+            let cost = f.cost[a].max(h[b])
+            if !flood {
+                let run = if diagonal { step * 1.41421356237 } else { step }
+                let rise = (h[b] - h[a]).abs()
+                if rise > grade * run { continue }
+                cost = f.cost[a] + run * (w[a] * 0.5 + w[b] * 0.5) + climb * rise
+                assert cost <= std.f32.MAX
+            }
+            if f.source[b] != NONE && (cost > f.cost[b] || (cost == f.cost[b] && f.source[a] >= f.source[b])) { continue }
+            f.cost[b] = cost
+            f.source[b] = f.source[a]
+            f.parent[b] = a
+            promote(mut f, b)
+        }
+    }
+}

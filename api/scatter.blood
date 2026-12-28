@@ -1,0 +1,56 @@
+namespace vein
+
+/// One jittered candidate per square cell, thinned by local priority without visiting other winners.
+@derive(Copy) pub struct Scatter {
+    /// Independent source of positions and priorities.
+    pub stream: Stream
+    /// Width of a candidate cell in blocks, at least one.
+    pub pitch: u32
+    /// Minimum Euclidean separation of retained points in blocks.
+    pub gap: u32
+}
+
+/// A world position and stable key for any detail drawn there.
+@derive(Copy) pub struct ScatterPoint {
+    /// World X in blocks.
+    pub x: i64
+    /// World Z in blocks.
+    pub z: i64
+    /// Random bits independent of the rank comparison.
+    pub key: u64
+}
+
+@inline
+priv fn candidate(s: Scatter, i: i64, k: i64) -> ScatterPoint {
+    let bits = s.stream.at2(i, k)
+    let dx = ((bits & 0xffffffff) * s.pitch.to_u64()) >> 32
+    let dz = ((bits >> 32) * s.pitch.to_u64()) >> 32
+    ScatterPoint {
+        x: i * s.pitch.to_i64() + dx.to_i64()
+        z: k * s.pitch.to_i64() + dz.to_i64()
+        key: mix(bits)
+    }
+}
+
+/// Winner in signed cell (i, k), if no higher-priority candidate lies closer than gap.
+@budget(max_heap_allocs: 0)
+pub fn Scatter.at(s: Scatter, i: i64, k: i64) -> Option<ScatterPoint> {
+    assert s.pitch > 0
+    let p = candidate(s, i, k)
+    if s.gap <= 1 { return .Some(p) }
+    let gap = s.gap.to_u64()
+    let rank = mix(p.key)
+    let reach = (s.gap.to_i64() - 2) / s.pitch.to_i64() + 1
+    for z in k - reach..=k + reach {
+        for x in i - reach..=i + reach {
+            if x == i && z == k { continue }
+            let q = candidate(s, x, z)
+            let other = mix(q.key)
+            if other > rank || (other == rank && (z > k || (z == k && x > i))) { continue }
+            let dx = (q.x - p.x).abs().to_u64()
+            let dz = (q.z - p.z).abs().to_u64()
+            if dx < gap && dz < gap && dx * dx < gap * gap - dz * dz { return .None }
+        }
+    }
+    .Some(p)
+}

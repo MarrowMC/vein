@@ -1,0 +1,34 @@
+namespace vein.surface
+
+/// A reusable summed-area table for an X-fast scalar field.
+pub struct Integral { priv stride: u64, priv rows: u64, priv table: Vec<f64> }
+
+/// Reserve the table once, including a zero border above and to the left.
+pub fn Integral.new(width: u64, depth: u64) -> Integral {
+    assert width > 0 && depth > 0
+    Integral { stride: width + 1, rows: depth, table: std.Vec.filled<f64>((width + 1) * (depth + 1), 0.0) }
+}
+
+/// Rebuild from finite samples in one pass, accumulating in double precision.
+@budget(max_heap_allocs: 0)
+pub fn Integral.build(mut s: Integral, values: [f32]) {
+    let width = s.stride - 1
+    assert values.len() == width * s.rows
+    for z in 0..s.rows {
+        let row: f64 = 0.0
+        for x in 0..width {
+            row += values[z * width + x].to_f64()
+            let i = (z + 1) * s.stride + x + 1
+            s.table[i] = row + s.table[i - s.stride]
+        }
+    }
+}
+
+/// Sum width by depth samples starting at (x, z) in constant time, including empty rectangles.
+@budget(max_heap_allocs: 0)
+pub fn Integral.sum(s: Integral, x: u64, z: u64, width: u64, depth: u64) -> f64 {
+    assert x < s.stride && z <= s.rows && width < s.stride - x && depth <= s.rows - z
+    let a = z * s.stride + x
+    let b = a + depth * s.stride
+    (s.table[b + width] - s.table[b]) - (s.table[a + width] - s.table[a])
+}
