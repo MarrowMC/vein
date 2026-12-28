@@ -1,11 +1,13 @@
 // node crossing-pack.mjs valley.bin NEW_DIRECTORY --enable-rail-test
 // No load or tick hooks. Invoke crossing:load, wait for chunks, then crossing:original
-// and crossing:run_original. For a chase view, tag a spectator vein_camera first.
+// and crossing:run_original. Optionally plant with crossing:groves_original.
+// Substitute protected for original on the detour. Tag a spectator vein_camera for chase view.
 // After arrival invoke crossing:stop and crossing:unload, then save and quit.
 // Place only one alignment per fresh save. Both functions clear terrain.
 import {readFileSync, mkdirSync, writeFileSync, existsSync} from 'node:fs'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
+import {groves} from './groves.mjs'
 
 assert(process.argv[4] === '--enable-rail-test', 'Rail test disabled. Use --enable-rail-test only for a disposable world.')
 const data = readFileSync(process.argv[2])
@@ -52,9 +54,10 @@ function alignment(radius) {
   for(let z=192;z<704;z++){
     const r=Math.max(0,Math.min(30,Math.floor((z-200)/16)))
     const a=nodes[r], b=nodes[r+1], t=Math.max(0,Math.min(16,z-a.z))
-    // Two corners separated by a powered tangent. Keep the grade change
-    // on the north-south straight between the second and third turns.
-    const x=a.x+Math.sign(b.x-a.x)*2*Math.floor((t+2)/4)
+    // Adjacent opposite curves share a diagonal tangent. Leave rows 7–9
+    // straight for either grade direction and recharge between diagonals.
+    const offset=[0,0,1,2,2,3,4,4,4,4,5,6,6,7,8,8,8][t]
+    const x=a.x+Math.sign(b.x-a.x)*offset
     const y=(t<8?a.y:b.y)+4
     assert(Math.abs(b.y-a.y)<=1 && [0,8].includes(Math.abs(b.x-a.x)))
     sections.push({x,y,z})
@@ -79,6 +82,8 @@ function build(name,route){
     const last=route.sections[i-1]??{x,y}
     const next=route.sections[i+1]??{x,y}
     const lo=Math.min(x,last.x), hi=Math.max(x,last.x)
+    assert(hi-lo<=1, 'A diagonal cannot cross two columns in one row')
+    if(x!==last.x)assert(last.y===y && next.y===y, 'Grade falls on a corner')
     const span=(a,b,c,d,id)=>civil.push(`fill ${a} ${b} ${z} ${c} ${d} ${z} ${id}`)
     span(lo-5,y-1,hi+5,y+10,'air')
     const distance=Math.min(z%16,16-z%16)
@@ -109,7 +114,6 @@ function build(name,route){
       if(last.x!==x){
         const right=x>last.x
         add(last.x+2*side,right?'north_east':'north_west',false)
-        add(rail-Math.sign(x-last.x),'east_west',true)
         add(rail,right?'south_west':'south_east',false)
       } else add(rail,slope,true)
     }
@@ -129,6 +133,7 @@ function build(name,route){
     'function crossing:sample'
   ])
   save(name,[...civil,...track])
+  groves(name,route.sections,save)
   save('check_'+name,check)
 }
 build('original',base)

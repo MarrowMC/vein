@@ -53,7 +53,7 @@ def verify_ride():
     tracks = {"north": [], "south": []}
     for z, group in itertools.groupby(route["rails"], key=lambda rail: rail[2]):
         row = list(group)
-        assert len(row) in (2, 6), (z, row)
+        assert len(row) in (2, 4, 6), (z, row)
         half = len(row) // 2
         tracks["north"].extend(row[:half])
         tracks["south"].extend(row[half:])
@@ -62,10 +62,22 @@ def verify_ride():
     for name, track in tracks.items():
         index = -1
         previous = None
+        heading = None
+        total_turn = 0.0
+        peak_turn = 0.0
         for tick, sample in enumerate(trial[name]):
             pos = tuple(map(float, sample))
             if previous is not None and math.dist(previous, pos) > 1:
                 raise ValueError((name, tick, "discontinuous motion", previous, pos))
+            if previous is not None:
+                dx, dz = pos[0] - previous[0], pos[2] - previous[2]
+                if math.hypot(dx, dz) > 0.01:
+                    angle = math.degrees(math.atan2(dx, dz))
+                    if heading is not None:
+                        turn = abs(math.remainder(angle - heading, 360))
+                        total_turn += turn
+                        peak_turn = max(peak_turn, turn)
+                    heading = angle
             previous = pos
             cell = math.floor(pos[0]), math.floor(pos[2])
             if index < 0 or cell != (track[index][0], track[index][2]):
@@ -74,7 +86,9 @@ def verify_ride():
             if cell != (x, z) or abs(pos[1] - y) > (1.1 if shape.startswith("ascending") else 0.2):
                 raise ValueError((name, tick, pos, track[index]))
             if index == len(track) - 1:
-                result[name] = dict(rails=index + 1, ticks=tick)
+                result[name] = dict(rails=index + 1, ticks=tick,
+                                    total_turn_deg=round(total_turn, 2),
+                                    peak_turn_deg=round(peak_turn, 2))
                 break
         else:
             raise ValueError((name, "incomplete ride", index + 1, len(track)))
