@@ -1,0 +1,114 @@
+namespace vein.minecraft
+
+// Even a window starting halfway up a cube spans at most 128 cubes (8 MiB of u16 blocks).
+// The 32 MiB bound covers only the 4 resident cache slots, not concurrent in-flight or reader-held buffers.
+const WINDOW_SECTIONS: u64 = 254
+const WINDOWS_HELD: i64 = 4
+
+@derive(Copy, Eq)
+struct Window { cx: i64, cz: i64, min_y: i64, sections: u64 }
+
+/// Only the materials are shared. Each chunk still maps its own quarter through the world's palette.
+struct Blocks { window: Window, floor: i64, first: i64, data: Vec<u16> }
+
+priv fn Window.slot(w: Window) -> u64 {
+    (w.cx.rem_floor(WINDOWS_HELD) + 2 * w.cz.rem_floor(WINDOWS_HELD)).rem_floor(WINDOWS_HELD).to_u64()
+}
+
+fn cached(c: Columns, window: Window) -> Option<std.sync.Shared<Blocks>> {
+    if c.windows.view_linear()[window.slot()] is .Some(b) {
+        if (std.sync.Shared.with(b) { b => b.window == window }) { return .Some(std.sync.Shared.share(b)) }
+    }
+    .None
+}
+
+/// Look up a cached window or register as its publisher without evicting the resident slot early.
+fn reserve(mut c: Columns, window: Window) -> Result<std.sync.Shared<Blocks>, Option<std.sync.Shared<std.sync.WaitFlag>>> {
+    if cached(c, window) is .Some(hit) { return .Ok(move hit) }
+    .Err(begin(mut c, .Blocks(window)))
+}
+
+fn discard(move slot: Option<std.sync.Shared<Blocks>>) {
+    match move slot {
+        .Some(b) => std.sync.Shared.release(move b)
+        .None => {}
+    }
+}
+
+fn Live.blocks(l: Live, window: Window) -> std.sync.Shared<Blocks> needs { vein.Pipeline } {
+    if window.sections == 0 {
+        return std.sync.Shared.new(Blocks { window, floor: 0, first: 0, data: [] })
+    }
+    let slot = window.slot()
+    let hit = std.sync.Shared.with_mutex(l.columns) { mut c => cached(c, window) }
+    if move hit is .Some(b) { return move b }
+    // Never ask for a realm while owning a request. A realm change itself waits for all land readers.
+    let land = l.land(window.cx, window.cz)
+    let known = std.sync.Shared.with_mutex(l.columns) { mut c => reserve(mut c, window) }
+    let waiting = match move known {
+        .Ok(b) => {
+            std.sync.Shared.release(move land)
+            return move b
+        }
+        .Err(w) => move w
+    }
+    let publish = match move waiting {
+        .None => true
+        .Some(done) => {
+            park(move done)
+            let ready = std.sync.Shared.with_mutex(l.columns) { mut c => cached(c, window) }
+            if move ready is .Some(b) {
+                std.sync.Shared.release(move land)
+                return move b
+            }
+            false
+        }
+    }
+    let key = Request.Blocks(window)
+    let armed = publish
+    defer { if armed { cancel(l, key) } }
+    let (floor, first, data) = std.sync.Shared.with(land) { w =>
+        let near = l.features_near(w, window.cx, window.cz)
+        let column = l.column(w, window.cx, window.cz)
+        let b = std.sync.Shared.with(column) { c => window.make(w, c, near) }
+        std.sync.Shared.release(move column)
+        move b
+    }
+    std.sync.Shared.release(move land)
+    let result = std.sync.Shared.new(Blocks { window, floor, first, data: move data })
+    if !publish { return move result }
+    let mine = std.sync.Shared.share(result)
+    let (old, done) = std.sync.Shared.with_mutex(l.columns) { mut c =>
+        let prev = std.mem.replace(mut c.windows[slot], .Some(move mine))
+        let removed = finish(mut c, key)
+        (move prev, move removed)
+    }
+    armed = false
+    wake_if(move done)
+    discard(move old)
+    result
+}
+
+priv fn Window.make(window: Window, w: vein.Land, c: vein.Column, near: [vein.Feature]) -> (i64, i64, Vec<u16>) needs { vein.Pipeline } {
+    if window.sections == 0 { return (w.world.floor, 0, []) }
+    let first = std.num.max(window.min_y, w.world.floor).div_floor(32)
+    let through = window.min_y + (window.sections.to_i64() - 1) * 16
+    let top = std.num.min(vein.engine.top_of(c, near), w.world.ceiling - 1)
+    let last = std.num.min(through, top).div_floor(32)
+    let count = std.num.max(last - first + 1, 0).to_u64()
+    let data = Vec.with_capacity<u16>(count * vein.CUBE_VOLUME)
+    if count > 0 {
+        let cube = vein.Cube.new(window.cx, first, window.cz, 1)
+        for cy in first..=last {
+            let filled = vein.engine.cube(w, c, near, cy, mut cube) catch {
+                vein.Unloaded { .. } => {
+                    assert false
+                    false
+                }
+            }
+            assert filled
+            data.append_copy(cube.blocks)
+        }
+    }
+    (w.world.floor, first, move data)
+}
