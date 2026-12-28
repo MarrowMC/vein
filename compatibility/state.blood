@@ -4,7 +4,8 @@ namespace vein.compatibility
 priv fn state_name(c: std.json.Cursor) -> str fails { std.json.Bad } {
     let name = c.field("Name")?.as_str()?
     let traits: Vec<str> = []
-    if c.opt_field("Properties")? is .Some(all) {
+    if c.opt_field("Properties")? is .Some(props) {
+        let all = props
         while all.next_field()? is .Some(f) {
             let t = "${f.key_str()?}=${f.value.as_str()?}"
             // A mod's files give every leaf the state in which it withers, and the game then works out the real one.
