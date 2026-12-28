@@ -114,8 +114,9 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             std.sys.Stdio.write_out("ground at ${sight.ground}, ${sight.squares} squares, ${land.near.len()} realms\n")?
             for i in 0..o.frames {
                 let d = o.travel.min(eye.far * 0.5) * i.to_f32() / std.num.max(o.frames - 1, 1).to_f32()
-                let path = if o.frames == 1 { o.out.clone() } else { "${o.out}-$i.png" }
-                save(path, vein.render.draw_forward(sight, o.size, o.size * 9 / 16, eye.smooth, d), t0, t1)?
+                let frame = vein.render.draw_forward(sight, o.size, o.size * 9 / 16, eye.smooth, d)
+                if o.frames == 1 { save(o.out, frame, t0, t1)? }
+                else { save("${o.out}-$i.png", frame, t0, t1)? }
             }
         }
         "block" => {
