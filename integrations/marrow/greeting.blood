@@ -1,4 +1,4 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// What a server tells each player who joins, so that their game can make the same land.
 pub struct Greeting {

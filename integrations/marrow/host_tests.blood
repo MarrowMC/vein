@@ -1,19 +1,32 @@
-namespace vein.marrow
+namespace vein_marrow
 
-test "without the setup screen the key opens nothing and nothing is drawn" {
+test "preview screen opens and closes via local screen and stays quiet when closed" {
     let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
     let _ = marrow.sim_add_player(sim, 1, 0, marrow.Vec3d { x: 0.0, y: 90.0, z: 0.0 })
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         on_init()
-        for _ in 0..3 {
-            marrow.sim_tap_key(sim, KEY)
-            on_client_tick()
-            on_hud_2d()
-            marrow.sim_advance_frame(sim)
-        }
-        assert !marrow.Core.gui_screen_open()
+        on_client_tick()
+        on_hud_2d()
+        on_input()
+        assert !marrow.Ui.gui_screen_open()
+        assert !marrow.sim_event_cancelled(sim)
+        assert std.sync.Shared.with_mutex(sim) { mut s => s.glyphs.is_empty() }
+
+        // Tap V to open the local preview screen.
+        marrow.sim_tap_key(sim, KEY)
+        on_client_tick()
+        assert marrow.Ui.gui_screen_open()
+        assert marrow.Ui.gui_screen_id() == SCREEN_ID.to_u32()
+        on_hud_2d()
+        assert std.sync.Shared.with_mutex(sim) { mut s => !s.glyphs.is_empty() }
+
+        // Release V, then tap Escape to close.
+        marrow.sim_advance_frame(sim)
+        on_client_tick()
+        marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+        on_client_tick()
+        assert !marrow.Ui.gui_screen_open()
         on_shutdown()
     }
-    assert std.sync.Shared.with_mutex(sim) { mut s => s.glyphs.is_empty() }
-    marrow.sim_close(move sim)
 }

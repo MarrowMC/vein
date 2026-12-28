@@ -2,18 +2,27 @@ namespace vein.planet
 
 /// Continents, inland seas, shelves and island chains, from the position alone, so they never end and never repeat.
 pub layer Stage: vein.Planet needs { std.tasks.Tasks } {
-    fn declare(mut c: vein.Catalog) {
-        c.knob("planet.land_share", 0.45, 0.0, 1.0, "How much of the world is land.")
-        c.knob("planet.continent_size", 180000.0, 4000.0, 2000000.0, "Usual width of a continent in blocks.")
-        c.knob("planet.islands", 0.5, 0.0, 1.0, "How many islands rise from the open ocean.")
-        c.knob("planet.coast", 1.0, 0.0, 2.0, "How torn the coast is. 0 gives long smooth shores, 2 bays, capes and skerries everywhere.")
-        c.vary("planet.land_share", 1.25)
-        c.vary("planet.continent_size", 1.7)
-        c.vary("planet.islands", 1.7)
-        c.vary("planet.coast", 1.6)
-    }
+    fn declare(mut c: vein.Catalog) { declare_knobs(mut c) }
     fn far(w: vein.World, mut a: vein.Atlas) { lay_land(w, mut a) }
     fn atlas(w: vein.World, mut a: vein.Atlas) { lay_land(w, mut a) }
+}
+
+/// The same planet stage run inline on the calling thread without requiring a scheduler capability.
+pub layer Serial: vein.Planet {
+    fn declare(mut c: vein.Catalog) { declare_knobs(mut c) }
+    fn far(w: vein.World, mut a: vein.Atlas) { provide { std.tasks.Tasks.Deterministic } { lay_land(w, mut a) } }
+    fn atlas(w: vein.World, mut a: vein.Atlas) { provide { std.tasks.Tasks.Deterministic } { lay_land(w, mut a) } }
+}
+
+priv fn declare_knobs(mut c: vein.Catalog) {
+    c.knob("planet.land_share", 0.45, 0.0, 1.0, "How much of the world is land.")
+    c.knob("planet.continent_size", 180000.0, 4000.0, 2000000.0, "Usual width of a continent in blocks.")
+    c.knob("planet.islands", 0.5, 0.0, 1.0, "How many islands rise from the open ocean.")
+    c.knob("planet.coast", 1.0, 0.0, 2.0, "How torn the coast is. 0 gives long smooth shores, 2 bays, capes and skerries everywhere.")
+    c.vary("planet.land_share", 1.25)
+    c.vary("planet.continent_size", 1.7)
+    c.vary("planet.islands", 1.7)
+    c.vary("planet.coast", 1.6)
 }
 
 const COAST: f32 = 0.16

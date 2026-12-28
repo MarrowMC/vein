@@ -1,10 +1,10 @@
-namespace vein.marrow
+namespace vein_marrow
 
 const SLICES: u64 = 24
 const LINE: f32 = 11.0
 
 /// The room that the numbers or names of a view take beside the block, out of `wide`.
-fn Screen.beside(s: Screen, wide: f32) -> f32 needs { marrow.UiV2 } {
+fn Screen.beside(s: Screen, wide: f32) -> f32 needs { marrow.Ui } {
     if s.layer == "relief" { return 0.0 }
     let most: f32 = 44.0
     if s.shot is .Some(shot) { if shot.layer == s.layer { for k in shot.found { most = most.max(long(k.name)) } } }
@@ -12,7 +12,7 @@ fn Screen.beside(s: Screen, wide: f32) -> f32 needs { marrow.UiV2 } {
 }
 
 /// What the colours mean: a bar with numbers and their unit, or the names of what is in sight.
-fn Screen.scale(s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
+fn Screen.scale(s: Screen, r: marrow.Rect) needs { marrow.Ui } {
     let .Some(shot) = s.shot else { return }
     if s.layer != shot.layer || s.layer == "relief" { return }
     for v in s.layers {
@@ -23,7 +23,7 @@ fn Screen.scale(s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
     }
 }
 
-priv fn bar(v: vein.look.Layer, span: (f32, f32), r: marrow.Rect) needs { marrow.UiV2 } {
+priv fn bar(v: vein.look.Layer, span: (f32, f32), r: marrow.Rect) needs { marrow.Ui } {
     let height = v.name == "height"
     let (lo, hi) = span
     let x = r.x + r.w - 12.0
@@ -57,7 +57,7 @@ priv fn tick(v: f32) -> f32 {
 
 priv fn rows(shot: Shot, r: marrow.Rect) -> u64 { std.num.min((r.h / LINE).to_u64(), shot.found.len()) }
 
-priv fn names(shot: Shot, r: marrow.Rect) needs { marrow.UiV2 } {
+priv fn names(shot: Shot, r: marrow.Rect) needs { marrow.Ui } {
     for i in 0..rows(shot, r) {
         let y = r.y + i.to_f32() * LINE
         let x = r.x + r.w - 12.0

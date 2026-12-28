@@ -1,7 +1,7 @@
-namespace vein.marrow
+namespace vein_marrow
 
-/// A sheet with its corner at a square's, whose ground and water are what the functions say.
-priv fn sheet(at: vein.horizon.Square, ground: |i64, i64| -> f32, water: |i64, i64| -> f32) -> vein.horizon.Sheet {
+/// Builds a synthetic 1-layer sheet with `ground` and `water` heights.
+priv fn make_sheet(at: vein.horizon.Square, ground: |i64, i64| -> f32, water: |i64, i64| -> f32) -> vein.horizon.Sheet {
     let b = std.bytes.Bytes.new()
     b.push_u64_le((at.cx * at.wide()).to_u64())
     b.push_u64_le((at.cz * at.wide()).to_u64())
@@ -20,33 +20,105 @@ priv fn sheet(at: vein.horizon.Square, ground: |i64, i64| -> f32, water: |i64, i
     vein.horizon.Sheet { id: 7, at, data: std.bytes.Bytes.into_vec(move b) }
 }
 
-priv fn real(m: Mold, vertex: u64, part: u64) -> f32 { std.f32.from_bits(number(m.verts, vertex * VERTEX + part * 4, 4).to_u32()) }
+/// Builds a synthetic 2-layer sheet with an elevated span at `(i, k)` in `0..ACROSS` where `span_fn` returns `(low, high)`.
+priv fn make_span_sheet(at: vein.horizon.Square, span_fn: |i64, i64| -> Option<(f32, f32)>) -> vein.horizon.Sheet {
+    let s = make_sheet(at, { _i, _k => 64.0 }, { _i, _k => 0.0 })
+    let data = s.data
+    data[30] = 2
+    data[31] = 0
+    let b = std.bytes.Bytes.from_vec(move data)
+    for k in 0..vein.horizon.SIDE.to_i64() {
+        for i in 0..vein.horizon.SIDE.to_i64() {
+            if span_fn(i - 1, k - 1) is .Some((lo, hi)) {
+                b.push_u16_le((hi * 16.0).to_u16())
+                b.push_u16_le((lo * 16.0).to_u16())
+                b.push_u32_le(0x01204060)
+            } else {
+                b.push_u64_le(0)
+            }
+        }
+    }
+    vein.horizon.Sheet { id: 9, at, data: std.bytes.Bytes.into_vec(move b) }
+}
 
-test "a mesh lies on its sheet, faces up, and has walls outside" {
+priv fn vpos(buf: [u8], m: Mold, step: f32, v_idx: u64) -> [f32; 3] {
+    let .Some(v) = marrow.lod_vertex16_unpack(buf, v_idx * 16) else { return [0.0, 0.0, 0.0] }
+    [v.x.to_f32() * step, m.origin_y + v.y.to_f32() * m.scale_y, v.z.to_f32() * step]
+}
+
+@budget(max_heap_allocs: 0)
+priv fn cast_zero_alloc(mut m: Mold, s: vein.horizon.Sheet) { m.cast(s) }
+
+test "mold emits valid zero-alloc LodVertex16 quads facing up with outward skirts" {
     let m = Mold.new()
-    m.cast(sheet(vein.horizon.Square { step: 4, cx: -2, cz: 5 }, { i, k => (100 + i * 2 + k).to_f32() }, { i, k => 0.0 }))
-    assert m.verts.len() == QUADS * 4 * VERTEX && m.indices.len() == QUADS * 6
-    for q in 0..QUADS {
-        let p = [[real(m, m.indices[q * 6 + n].to_u64(), a) for a in 0..3] for n in 0..3]
-        let u = [p[1][a] - p[0][a] for a in 0..3]
-        let v = [p[2][a] - p[0][a] for a in 0..3]
+    let sq = vein.horizon.Square { step: 4, cx: -2, cz: 5 }
+    let s = make_sheet(sq, { i, k => (100 + i * 2 + k).to_f32() }, { _i, _k => 0.0 })
+    cast_zero_alloc(mut m, s)
+    assert m.opaque.len() == BASE_QUADS * marrow.LOD_QUAD_BYTES
+    assert m.water.is_empty()
+    let desc = m.desc(7, sq, marrow.LOD_PASS_OPAQUE, false, 0.0)
+    assert marrow.lod_upsert_args_ok(desc, m.opaque.len())
+    assert desc.lod_level == 2 && desc.origin_x == -256.0 && desc.origin_z == 640.0
+    for q in 0..BASE_QUADS {
+        let p0 = vpos(m.opaque, m, 4.0, q * 4)
+        let p1 = vpos(m.opaque, m, 4.0, q * 4 + 1)
+        let p2 = vpos(m.opaque, m, 4.0, q * 4 + 2)
+        let u = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]]
+        let v = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]]
         let up = u[2] * v[0] - u[0] * v[2]
         if q < ACROSS * ACROSS {
             assert up > 0.0
-            for a in p { assert a[1] == 100.0 + a[0] / 4.0 * 2.0 + a[2] / 4.0 }
+            assert (p0[1] - (100.0 + p0[0] / 4.0 * 2.0 + p0[2] / 4.0)).abs() <= m.scale_y
         } else {
-            // Away from the middle of the sheet, which is 64 blocks from every side.
-            let out = (u[1] * v[2] - u[2] * v[1]) * (p[0][0] + p[1][0] - 128.0) + (u[0] * v[1] - u[1] * v[0]) * (p[0][2] + p[1][2] - 128.0)
+            let out = (u[1] * v[2] - u[2] * v[1]) * (p0[0] + p1[0] - 128.0) + (u[0] * v[1] - u[1] * v[0]) * (p0[2] + p1[2] - 128.0)
             assert up == 0.0 && out > 0.0
         }
     }
 }
 
-test "no eye is under the wide land, which goes back to its place once finer land lies around" {
+test "mold splits water into translucent LOD_MAT_WATER quads darker with depth" {
+    let m = Mold.new()
+    let sq = vein.horizon.Square { step: 1, cx: 0, cz: 0 }
+    let s = make_sheet(sq, { i, _k => if i < 8 { 90.0 } else { 62.0 - i.to_f32() * 0.5 } }, { i, _k => if i < 8 { 0.0 } else { 60.0 } })
+    cast_zero_alloc(mut m, s)
+    // Columns i = 8..32 (24 of 32) have water above ground across all 32 rows.
+    assert m.water.len() == 24 * 32 * marrow.LOD_QUAD_BYTES
+    let wdesc = m.desc(7 | WATER_ID_BIT, sq, marrow.LOD_PASS_TRANSLUCENT, false, 0.0)
+    assert marrow.lod_upsert_args_ok(wdesc, m.water.len())
+    let .Some(shallow) = marrow.lod_vertex16_unpack(m.water, 2 * 64) else { assert false; return }
+    let .Some(deep) = marrow.lod_vertex16_unpack(m.water, 20 * 64) else { assert false; return }
+    assert shallow.mat_kind == marrow.LOD_MAT_WATER && (shallow.rgba >> 24) == WATER_ALPHA.to_u32()
+    assert shallow.rgba != deep.rgba
+}
+
+test "mold emits top, bottom and only exposed sides for layers = 2 elevated spans" {
+    let m = Mold.new()
+    let sq = vein.horizon.Square { step: 2, cx: 0, cz: 0 }
+    // Two adjacent equal-height spans at (4, 4) and (5, 4): 2 tops + 2 bottoms + 6 exposed outer sides = 10 quads.
+    let s = make_span_sheet(sq) { i, k =>
+        if (i == 4 || i == 5) && k == 4 { .Some((80.0, 96.0)) } else { .None }
+    }
+    m.cast(s)
+    let extra = m.opaque.len() / marrow.LOD_QUAD_BYTES - BASE_QUADS
+    assert extra == 10
+    assert marrow.lod_upsert_args_ok(m.desc(9, sq, marrow.LOD_PASS_OPAQUE, false, 0.0), m.opaque.len())
+    // Check top (+Y) and bottom (-Y) winding of the first span.
+    let t0 = vpos(m.opaque, m, 2.0, BASE_QUADS * 4)
+    let t1 = vpos(m.opaque, m, 2.0, BASE_QUADS * 4 + 1)
+    let t2 = vpos(m.opaque, m, 2.0, BASE_QUADS * 4 + 2)
+    assert (t1[2] - t0[2]) * (t2[0] - t0[0]) - (t1[0] - t0[0]) * (t2[2] - t0[2]) > 0.0
+    assert (t0[1] - 96.0).abs() <= m.scale_y
+    let b0 = vpos(m.opaque, m, 2.0, (BASE_QUADS + 1) * 4)
+    let b1 = vpos(m.opaque, m, 2.0, (BASE_QUADS + 1) * 4 + 1)
+    let b2 = vpos(m.opaque, m, 2.0, (BASE_QUADS + 1) * 4 + 2)
+    assert (b1[2] - b0[2]) * (b2[0] - b0[0]) - (b1[0] - b0[0]) * (b2[2] - b0[2]) < 0.0
+    assert (b0[1] - 80.0).abs() <= m.scale_y
+}
+
+test "sink keeps the eye above wide land and resets once finer land replaces it" {
     let s = Sink.new()
-    s.add(sheet(vein.horizon.Square { step: 128, cx: 0, cz: 0 }, { i, k => (190 + i).to_f32() }, { i, k => 0.0 }))
-    s.add(vein.horizon.Sheet { id: 8, ..sheet(vein.horizon.Square { step: 128, cx: 1, cz: 0 }, { i, k => 150.0 }, { i, k => 0.0 }) })
-    // The part of the sheet that holds x 1000 ends eight points along.
+    s.add(make_sheet(vein.horizon.Square { step: 128, cx: 0, cz: 0 }, { i, _k => (190 + i).to_f32() }, { _i, _k => 0.0 }))
+    s.add(vein.horizon.Sheet { id: 8, ..make_sheet(vein.horizon.Square { step: 128, cx: 1, cz: 0 }, { _i, _k => 150.0 }, { _i, _k => 0.0 }) })
     let deep = s.depth(1000, 108.0, 70)
     assert deep == 198.0 - 108.0 + UNDER
     assert s.depth(1000, 110.0, 70) == deep && s.depth(1000, 107.0, 70) == deep + 1.0
@@ -58,33 +130,34 @@ test "no eye is under the wide land, which goes back to its place once finer lan
     assert s.depth(1000, 108.0, 70) == 0.0
 }
 
-test "a mesh shows water where there is some, and darker where it is deep" {
-    let m = Mold.new()
-    m.cast(sheet(vein.horizon.Square { step: 1, cx: 0, cz: 0 }, { i, k => if i < 8 { 90.0 } else { 62.0 - i.to_f32() * 0.5 } }, { i, k => if i < 8 { 0.0 } else { 60.0 } }))
-    let place = [number(m.verts, x * 4 * VERTEX + 20, 4).to_u32() for x in [2u64, 10, 30]]
-    assert real(m, 10 * 4, 1) == 60.0 && real(m, 2 * 4, 1) == 90.0
-    assert place[0] == place_of(0x805030)
-    assert place[1] != place[2] && place[1] != place[0]
+test "settings accept BOM, CRLF, trimmed keys, and report malformed or unknown entries" {
+    let raw: Vec<u8> = [0xEFu8, 0xBB, 0xBF]
+    raw.push_bytes("# Vein\r\n  # comment\r\n  climate.warmth=22.5  \r\nplanet.islands = 0.25\r\nbad_line\r\n= 1\r\nclimate.wetness = nope\r\nno.such.knob = 3\r\nplanet.land_share = 99\r\n")
+    let warns: Vec<str> = []
+    let parsed = parse_settings(raw, -512, 512, mut warns)
+    assert parsed.lookup("climate.warmth") == .Some(22.5)
+    assert parsed.lookup("planet.islands") == .Some(0.25)
+    assert parsed.lookup("world.floor") == .Some(-512.0)
+    assert parsed.lookup("world.ceiling") == .Some(512.0)
+    assert warns.len() == 3
+
+    let w_warns: Vec<str> = []
+    let opened = provide { vein.standard.SerialStages } { world_with_warnings(7, parsed, mut w_warns) }
+    let .Some((w, eff)) = opened else { assert false; return }
+    assert w.knob("climate.warmth") == 22.5 && w.knob("planet.islands") == 0.25
+    assert eff.lookup("no.such.knob").is_none() && eff.lookup("planet.land_share").is_none()
+    assert w_warns.len() == 2
+
+    // Deterministic roundtrip via written().
+    let text = written(in_game(eff))
+    assert text == "# Vein\nclimate.warmth = 22.5\nplanet.islands = 0.25\n"
+    let rt_warns: Vec<str> = []
+    let rt = parse_settings(text, -512, 512, mut rt_warns)
+    assert rt_warns.is_empty() && rt.lookup("climate.warmth") == .Some(22.5)
 }
 
-test "the palette holds each colour where its place says" {
-    let p = palette()
-    for color in [0x000000u32, 0xffffff, 0x805030, 0x123456, 0x3f86c8] {
-        let place = place_of(color)
-        let x = (place & 0xffff).to_f32() / 65535.0 * 256.0
-        let z = (place >> 16).to_f32() / 65535.0 * 256.0
-        let at = (z.to_u64() * 256 + x.to_u64()) * 4
-        assert (x - x.floor() - 0.5).abs() < 0.01 && (z - z.floor() - 0.5).abs() < 0.01
-        for b in 0..3 {
-            let want = ((color >> (16 - b * 8).to_u32()) & 255).to_i64()
-            assert (p[at + b].to_i64() - want).abs() <= 5
-        }
-        assert p[at + 3] == 255
-    }
-}
-
-test "a greeting arrives as it was sent, and half of one does not" {
-    let g = Greeting { land: 5, seed: std.u64.MAX - 3, settings: settings("# Vein\nterrain.hills = 0.5\n", FLOOR, CEILING) }
+test "greeting roundtrips and rejects truncated payloads" {
+    let g = Greeting { land: 5, seed: std.u64.MAX - 3, settings: settings("# Vein\nclimate.warmth = 18.5\n", FLOOR, CEILING) }
     let sent = g.write()
     let .Some(got) = Greeting.read(sent) else { assert false; return }
     assert got.land == 5 && got.seed == g.seed && got.settings.len() == g.settings.len()
@@ -92,87 +165,124 @@ test "a greeting arrives as it was sent, and half of one does not" {
     for n in 0..sent.len() { assert Greeting.read(sent[0..n]).is_none() }
 }
 
-
-/// Lets the client get a greeting from the wire.
-priv fn receive(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, g: Greeting) {
-    marrow.sim_push_packet(sim, marrow.channel_hash(CHANNEL), 0, g.write())
-    provide { marrow.SimHostV2(sim) } { on_client_tick() }
-}
-
-test "a player who joins is told the world, and a client with other land shows none" {
+test "player join greeting, version mismatch, and far epoch reset on teleport" {
     let sim = marrow.sim_new()
-    provide { marrow.SimHostV2(sim) } {
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
         on_init()
         on_player_join()
     }
     let sent = std.sync.Shared.with_mutex(sim) { mut s => s.sent[0].payload.clone() }
     let .Some(g) = Greeting.read(sent) else { assert false; return }
     assert g.land == vein.horizon.LAND && g.settings.lookup("world.floor") == .Some(-2032.0)
-    receive(sim, Greeting { land: g.land + 1, ..g.clone() })
-    provide { marrow.SimHostV2(sim) } {
-        assert (with_far(far_of(marrow.Core.state_handle_get())) { mut f => f.home() } ?? .None).is_none()
-        on_world_render_instanced()
+
+    // Mismatched LAND version is rejected and logged.
+    let bad = Greeting { land: g.land + 1, ..g.clone() }
+    marrow.sim_push_packet(sim, marrow.channel_hash(CHANNEL), 0, bad.write())
+    provide { marrow.SimHost(sim) } {
+        on_client_tick()
+        on_frame_begin()
+        assert marrow.sim_lod_region_count(sim) == 0
+
+        // Epoch reset: covered -> settled on epoch 1, then teleport to epoch 2 with pending > 0 resets tracking.
+        let f = Far.new()
+        f.shown.change.epoch = 1
+        f.shown.change.covered = true
+        f.shown.change.settled = true
+        f.shown.change.pending = 0
+        f.tell()
+        assert f.told == .Settled
+        f.shown.change.epoch = 2
+        f.shown.change.covered = false
+        f.shown.change.settled = false
+        f.shown.change.pending = 4
+        f.tell()
+        assert f.told == .Nothing
+        f.shown.change.covered = true
+        f.shown.change.settled = true
+        f.shown.change.pending = 1
+        f.tell()
+        assert f.told == .Covered
+        f.shown.change.pending = 0
+        f.tell()
+        assert f.told == .Settled
+
         on_shutdown()
     }
-    assert std.sync.Shared.with_mutex(sim) { mut s => s.logs.len() } == 1
-    marrow.sim_close(move sim)
 }
 
-/// The thread Marrow lends. It is told to stop when the flag is up.
-priv layer Lent(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, over: std.sync.Shared<Atomic<bool>>): marrow.Background {
-    fn state() -> u64 { provide { marrow.SimHostV2(sim) } { marrow.Core.state_handle_get() } }
-    fn stopping() -> bool { std.sync.Shared.with(over) { o => o.load(.Acquire) } }
-}
-
-priv fn meshes(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 { std.sync.Shared.with_mutex(sim) { mut s => s.mesh_draws.len() } }
-
-/// Where the lowest mesh of the frame lies, as seen from the eye.
-priv fn lowest(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> f32 {
-    std.sync.Shared.with_mutex(sim) { mut s =>
-        let least = std.f32.MAX
-        for d in s.mesh_draws { for i in d.instances { least = least.min(i.rel_pos_sx[1]) } }
-        least
-    }
-}
-
-test "a client draws the land of the server's world, and none once it has left" {
+test "saved settings roundtrip and ChunkNoise writes sections, biomes and cancels vanilla" {
     let sim = marrow.sim_new()
-    let over = std.sync.Shared.new_atomic(false)
-    let world = settings("", -512, 512)
-    for (k, v) in [("world.realm", 4096.0f32), ("world.cell", 16.0), ("horizon.distance", 12000.0), ("terrain.peak_height", 400.0), ("terrain.ocean_depth", 300.0)] { world.insert(k.clone(), v) }
-    provide { marrow.SimHostV2(sim) } { on_init() }
-    receive(sim, Greeting { land: vein.horizon.LAND, seed: 11, settings: move world })
-    provide { std.tasks.PoolTasks } {
-        scope {
-            let job = fork { provide { Lent(sim, over) } { on_background() } }
-            let state = provide { marrow.SimHostV2(sim) } { marrow.Core.state_handle_get() }
-            // Under all land, so that only what shows first and is too high goes lower still.
-            std.sync.Shared.with_mutex(sim) { mut s => s.pos.y = -600.0 }
-            let sunk = false
-            while !(with_far(far_of(state)) { mut f => f.shown.change.settled } ?? true) {
-                marrow.sim_advance_frame(sim)
-                std.sync.Shared.with_mutex(sim) { mut s => s.mesh_draws.clear() }
-                provide { marrow.SimHostV2(sim) } { on_world_render_instanced() }
-                if lowest(sim) < 600.0 { sunk = true }
-            }
-            assert sunk && lowest(sim) == 600.0
-            assert meshes(sim) > 100
-            std.sync.Shared.with(over) { o => o.store(true, .Release) }
-            std.tasks.Task.join_ok(move job)
-        }
-    }
-    std.sync.Shared.with_mutex(sim) { mut s => s.mesh_draws.clear() }
-    provide { marrow.SimHostV2(sim) } {
-        on_world_render_instanced()
+    defer marrow.sim_close(move sim)
+    marrow.sim_register_block_state(sim, 1, "minecraft:stone", true, 0, 1.5, [])
+    marrow.sim_register_block_state(sim, 2, "minecraft:bedrock", true, 0, -1.0, [])
+    marrow.sim_register_block_state(sim, 3, "minecraft:water", true, 0, 0.0, [])
+    marrow.sim_register_block_state(sim, 4, "minecraft:deepslate", true, 0, 3.0, [])
+    marrow.sim_register_block_state(sim, 5, "minecraft:grass_block", true, 0, 0.6, [])
+    marrow.sim_register_block_state(sim, 6, "minecraft:dirt", true, 0, 0.5, [])
+    marrow.sim_set_dimension_worldgen_info(sim, OVERWORLD, marrow.DimensionWorldgenInfo {
+        seed: 11
+        min_y: -64
+        height: 384
+        sea_level: 0
+        default_fluid_state: 3
+        flags: 0
+        settings_id_hash: std.hash.xxh64(DIMENSION, 0)
+    })
+    let saved = "# Vein\r\nworld.realm = 4096\r\nworld.cell = 64\r\nclimate.warmth = 19.5\r\nunknown.key = 1\r\n"
+    provide { marrow.SimHost(sim) } {
+        assert marrow.Save.save_blob(SETTINGS_BLOB_KEY, saved)
+        on_world_load()
+        let ev = marrow.EventContext { dim: OVERWORLD, cx: 0, cz: 0, ..marrow.event_context_empty() }
+        marrow.sim_set_event_context(sim, ev)
+        marrow.sim_set_event_cancelled(sim, false)
+        on_chunk_noise()
+        assert marrow.sim_event_cancelled(sim)
+        // Bedrock floor at min_y = -64 was written into SimHost.
+        assert marrow.WorldRead.get_block(OVERWORLD, 0, -64, 0) == 2
+
+        // Non-overworld dimension is ignored.
+        let nev = marrow.EventContext { dim: -1, cx: 0, cz: 0, ..marrow.event_context_empty() }
+        marrow.sim_set_event_context(sim, nev)
+        marrow.sim_set_event_cancelled(sim, false)
+        on_chunk_noise()
+        assert !marrow.sim_event_cancelled(sim)
+
+        // on_world_save writes back clean, sorted, validated settings (without unknown.key).
+        on_world_save()
+        let out = Vec.filled<u8>(512, 0)
+        let n = marrow.Save.load_blob(SETTINGS_BLOB_KEY, mut out.view_of_mut())
+        assert n > 0
+        let txt = std.text.from_utf8_slice(out.view_of()[0..n.to_u64()]) catch { std.Malformed { .. } => "" }
+        assert txt.contains("climate.warmth = 19.5\n")
+        assert !txt.contains("unknown.key")
         on_shutdown()
-        assert marrow.Core.state_handle_get() == 0
     }
-    assert meshes(sim) == 0
-    assert std.sync.Shared.with_mutex(sim) { mut s =>
-        let left: u64 = 0
-        for h in s.mesh_hashes { if h != 0 { left += 1 } }
-        left
-    } == 0
-    std.sync.Shared.release_atomic(move over)
-    marrow.sim_close(move sim)
+}
+
+test "shown uploads, hides, removes, and clears persistent GPU LOD regions" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let shown = Shown.new()
+    let pose = marrow.CameraPose { dim: OVERWORLD, x: 0.0, y: 120.0, z: 0.0, ..marrow.camera_pose_empty() }
+    let sq = vein.horizon.Square { step: 4, cx: 2, cz: 2 }
+    let wet = make_sheet(sq, { _i, _k => 50.0 }, { _i, _k => 60.0 })
+    provide { marrow.SimHost(sim) } {
+        shown.change.add.push(move wet)
+        assert shown.send(64, pose)
+        // Both opaque and translucent water regions are resident.
+        assert marrow.sim_lod_region_count(sim) == 2
+        assert shown.len() == 1
+        shown.change.drop.push(7)
+        assert shown.send(64, pose)
+        assert marrow.sim_lod_region_count(sim) == 0
+        assert shown.len() == 0
+
+        let dry = make_sheet(sq, { _i, _k => 80.0 }, { _i, _k => 0.0 })
+        shown.change.add.push(move dry)
+        assert shown.send(64, pose)
+        assert marrow.sim_lod_region_count(sim) == 1
+        shown.clear()
+        assert marrow.sim_lod_region_count(sim) == 0
+    }
 }

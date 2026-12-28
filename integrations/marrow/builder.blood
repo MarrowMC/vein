@@ -1,4 +1,4 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// Closer blocks than this are so small that the wide land shows nothing of them.
 const ROUGH_FROM: i64 = 32
@@ -17,14 +17,14 @@ struct Builder {
 }
 
 /// Does the next piece. False when there is nothing left to do.
-fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.sync.Mutex<Screen>>, wish: Wish) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
+fn Builder.carry_on(mut b: Builder, mut l: vein.Land, mut s: Screen, wish: Wish) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
     let .Some(start) = b.start else {
         let (start, view) = opening(l, wish.step * 32 * SQUARES.to_i64()) catch { vein.Unloaded { at } => {
             vein.engine.open_far(mut l, at)
             return true
         } }
         b.start = .Some(start)
-        std.sync.Shared.with_mutex(desk) { mut s => s.opened(start, vein.setup.turn_to(view.peak.x - start.x, view.peak.z - start.z)) }
+        s.opened(start, vein.setup.turn_to(view.peak.x - start.x, view.peak.z - start.z))
         return true
     }
     let middle = wish.round ?? start
@@ -39,20 +39,20 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
         if wish.step >= ROUGH_FROM && wish.step < far && !vein.engine.reached(l, cut.cx, cut.cz, cut.across, cut.across, cut.step) {
             let wide = block_round(middle, far, SQUARES * wish.step.to_u64() / far.to_u64())
             while fetch(mut l, wide) {}
-            b.shape(l, wide, wish, mark, desk)
+            b.shape(l, wide, wish, mark, mut s)
         }
         return true
     }
     if !b.sharp {
         if fetch(mut l, cut) { return true }
         b.sharp = true
-        b.shape(l, cut, wish, mark, desk)
+        b.shape(l, cut, wish, mark, mut s)
         return true
     }
     if b.mark != .Some(mark) {
         b.mark = .Some(mark)
         let pin: Option<(f32, f32, f32)> = if b.model is .Some(m) { stand(m, cut, mark) } else { .None }
-        std.sync.Shared.with_mutex(desk) { mut s => s.stick(pin) }
+        s.stick(pin)
         return true
     }
     if b.thumbs == .Some(cut) {
@@ -62,7 +62,7 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
             // The block follows, since this may be far from the likely start.
             let found = Place { x: spot.x, z: spot.z }
             b.start = .Some(found)
-            std.sync.Shared.with_mutex(desk) { mut s => s.found_start(found) }
+            s.found_start(found)
         }
         vein.engine.trim(mut l, middle.x, middle.z, NEAR_HELD)
         return true
@@ -70,7 +70,7 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, desk: std.sync.Shared<std.
     let wide = vein.setup.Block { step: cut.step * 8, cx: cut.cx.div_floor(8), cz: cut.cz.div_floor(8), across: 2 }
     if fetch(mut l, wide) { return true }
     let sheet = thumbs(l, wide)
-    std.sync.Shared.with_mutex(desk) { mut s => s.views = move sheet }
+    s.views.set(sheet.wide, sheet.high, move sheet.px)
     b.thumbs = .Some(cut)
     true
 }
@@ -108,14 +108,12 @@ priv fn tidy(mut l: vein.Land, p: Place) {
 }
 
 /// Makes the model again and hands it to the screen. Heights are drawn as they are for the wanted step, whether the model is a quick one or not.
-priv fn Builder.shape(mut b: Builder, l: vein.Land, cut: vein.setup.Block, wish: Wish, mark: Place, desk: std.sync.Shared<std.sync.Mutex<Screen>>) needs { vein.Pipeline, std.tasks.Tasks } {
+priv fn Builder.shape(mut b: Builder, l: vein.Land, cut: vein.setup.Block, wish: Wish, mark: Place, mut s: Screen) needs { vein.Pipeline, std.tasks.Tasks } {
     let m = vein.setup.scene(l, cut, vein.look.layer(l.world, wish.layer), vein.setup.tallness(wish.step)) catch { vein.Unloaded { .. } => return }
     let shot = Shot { layer: wish.layer.clone(), step: wish.step, extent: m.extent, pin: stand(m, cut, mark), low: m.low, high: m.high, found: m.found.clone() }
     let block = solid_of(mut m, move shot)
-    std.sync.Shared.with_mutex(desk) { mut s =>
-        s.next = move block
-        s.busy = !b.sharp
-    }
+    s.next = move block
+    s.busy = !b.sharp
     b.model = .Some(move m)
     b.mark = .Some(mark)
 }
@@ -134,7 +132,7 @@ priv fn stand(m: vein.setup.Model, cut: vein.setup.Block, p: Place) -> Option<(f
 /// The land of a block in every view that has a button, side by side.
 priv fn thumbs(l: vein.Land, b: vein.setup.Block) -> Picture needs { vein.Pipeline } {
     let wide = THUMB * MAIN.len()
-    let p = Picture { key: VIEWS, wide, high: THUMB, px: std.Vec.filled<u8>(wide * THUMB * 4, 255) }
+    let p = Picture { wide, high: THUMB, px: std.Vec.filled<u8>(wide * THUMB * 4, 255) }
     let colors = vein.look.colors(l.world.catalog)
     let all = [vein.look.layer(l.world, name) for name in MAIN]
     for k in 0..b.across {

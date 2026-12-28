@@ -1,149 +1,188 @@
-namespace vein.marrow
+namespace vein_marrow
 
-/// Where distant land starts to fade into the sky, as a part of the way to its end.
+/// Where distant land starts to fade into the sky, as a fraction of the far distance.
 const HAZE: f32 = 0.06
-/// Marrow's number for the dimension.
-const OVERWORLD: i32 = 0
+/// Default per-tick CPU budget for incremental distant-terrain generation (4 ms).
+const DEFAULT_BUDGET_MS: u64 = 4
+const MAX_BUDGET_MS: u64 = 50
 
-/// What the client knows of the server's world, and the distant land it shows. The thread that makes the land and the one
-/// that draws share it.
-pub linear struct Far {
-    /// The world to show, once a server has said which.
+/// What the log has reported for the current eye epoch.
+@derive(Copy, Eq) priv enum Told { Nothing, Covered, Settled }
+
+priv struct ActiveHorizon {
+    turn: u64
+    horizon: vein.horizon.Horizon
+    runner: vein.horizon.Runner
+}
+
+/// Client-side distant-terrain controller backed by `vein.horizon.Runner` and `marrow.Gpu.lod_*`.
+pub struct Far {
     priv world: Option<Greeting>
-    /// Counts up with every change of world, so that work on the last one can tell it is over.
     priv turn: u64
-    /// When that was, in nanoseconds.
     priv since: u64
-    /// How much of its land the log has told of.
     priv told: Told
-    /// Where new land comes from while some is being made: one, or none.
-    priv boards: Vec<Board>
-    /// What is on the graphics card.
+    priv last_epoch: u64
+    priv active: Option<ActiveHorizon>
+    priv failed_turn: u64
+    priv fog_active: bool
+    /// Persistent LOD regions currently uploaded to the GPU.
     pub shown: Shown
 }
 
-/// What the log has said of a world's land.
-@derive(Copy, Eq) priv enum Told { Nothing, Covered, Settled }
-
-/// `far` is how many blocks away the land ends, and `cell` how far apart the points of a realm are.
-priv linear struct Board { turn: u64, far: f32, cell: i64, link: std.sync.Shared<std.sync.Mutex<vein.horizon.Board>> }
-
+/// Creates an idle `Far` controller.
 pub fn Far.new() -> Far {
-    Far { world: .None, turn: 0, since: 0, told: .Nothing, boards: Vec.new_linear<Board>(), shown: Shown.new() }
+    Far {
+        world: .None
+        turn: 0
+        since: 0
+        told: .Nothing
+        last_epoch: 0
+        active: .None
+        failed_turn: 0
+        fog_active: false
+        shown: Shown.new()
+    }
 }
 
-/// Goes to another world, or to none.
+/// Switches to a new server world greeting, or to none on disconnect/mismatch.
 pub fn Far.meet(mut f: Far, move g: Option<Greeting>) {
     f.world = move g
     f.turn += 1
     f.since = std.perf.now_ns()
     f.told = .Nothing
+    f.last_epoch = 0
+    f.active = .None
 }
 
-pub fn Far.release(move f: Far) {
-    let Far { boards, .. } = move f
-    boards.drain_with { move b => b.release() }
-}
-
-priv fn Board.release(move b: Board) {
-    let Board { link, .. } = move b
-    std.sync.Shared.release_mutex(move link)
-}
-
-/// Takes hold of the client's state, which whoever has it soon lets go of. Nothing when it is gone.
-pub fn with_far<R>(state: u64, f: |mut Far| -> R from { f }) -> Option<R> {
-    loop {
-        match std.hot.try_box_claim<Far>(state) {
-            .Claimed { value } => {
-                let far = move value
-                let r = f(mut far)
-                if std.hot.try_box_put(state, move far) is .Some(lost) { lost.release() }
-                return .Some(move r)
-            }
-            .Invalid => return .None
-            .Busy => continue()
-        }
-    }
-}
-
-/// The world the player is in, if its server has said which.
+/// The world the player is in, if its server has sent a matching greeting.
 fn Far.home(f: Far) -> Option<Greeting> { f.world.clone() }
 
-/// Makes land for the world that was met, until another is met or the client leaves, and works for the setup screen in
-/// between. False when there is no such land to make.
-fn work(state: u64, desk: std.sync.Shared<std.sync.Mutex<Screen>>) -> bool needs { marrow.Background, vein.Pipeline, std.tasks.Tasks } {
-    let turn = with_far(state) { mut f => f.turn } ?? 0
-    let .Some(g) = with_far(state) { mut f => f.home() } ?? .None else { return false }
-    let .Some(h) = open(g) else { return false }
-    let link = std.sync.Shared.new_mutex(std.sync.Mutex.into_inner(h.link()))
-    let _ = with_far(state) { mut f => f.boards.push_linear(Board { turn, far: h.range.far.to_f32(), cell: h.world.cell, link: std.sync.Shared.share(link) }) }
-    std.sync.Shared.with(link) { l =>
-        scope {
-            let job = fork { h.work(l) }
-            while !marrow.Background.stopping() && (with_far(state) { mut f => f.turn } ?? 0) == turn && (tend(desk) || rest()) {}
-            vein.horizon.stop(l)
-            std.tasks.Task.join_ok(move job)
-        }
+/// Ensures `f.active` matches `f.turn` when a greeting is present.
+priv fn Far.ensure_open(mut f: Far) needs { marrow.Core, vein.Pipeline } {
+    if f.active is .Some(a) {
+        if a.turn == f.turn { return }
     }
-    std.sync.Shared.release_mutex(move link)
-    let _ = with_far(state) { mut f => f.end(turn) }
-    true
-}
-
-/// The land of the server's world, seen as this client likes.
-priv fn open(g: Greeting) -> Option<vein.horizon.Horizon> needs { vein.Pipeline } {
-    let .Some(w) = world_with(g.seed, g.settings) else { return .None }
-    let paint = vein.minecraft.paint(w.catalog)
-    (try vein.horizon.Horizon.open(move w, move paint)).ok()
-}
-
-/// Lets some time go by. False once the work is called off.
-priv fn rest() -> bool needs { std.tasks.Tasks } {
-    std.tasks.sleep(std.time.millis(10)) catch { std.tasks.Cancelled => return false }
-    true
-}
-
-/// The work of a turn is over. If nobody has met another world since, the client has left this one.
-priv fn Far.end(mut f: Far, turn: u64) {
-    f.drop_boards()
-    if f.turn == turn { f.meet(.None) }
-}
-
-priv fn Far.drop_boards(mut f: Far) {
-    let old = std.mem.replace(mut f.boards, Vec.new_linear<Board>())
-    old.drain_with { move b => b.release() }
-}
-
-/// Draws the land as seen from where the camera is, once this frame.
-pub fn Far.show(mut f: Far) needs { marrow.Core, marrow.GpuV2, marrow.WorldRead } {
-    let pose = marrow.Core.camera_pose()
-    if f.boards.is_empty() || f.boards.view_linear()[0].turn != f.turn {
-        f.shown.clear()
+    f.active = .None
+    if f.failed_turn == f.turn { return }
+    let .Some(g) = f.world.clone() else { return }
+    let .Some((w, _eff)) = world_with_logged(g.seed, g.settings) else {
+        f.failed_turn = f.turn
         return
     }
-    f.shown.take(f.turn, f.boards.view_linear()[0].link, f.boards.view_linear()[0].cell, pose)
-    f.tell()
-    if pose.dim != OVERWORLD { return }
-    let far = f.boards.view_linear()[0].far
-    marrow.GpuV2.far_view(far * HAZE, far)
-    f.shown.draw(pose)
+    let paint = vein.minecraft.paint(w.catalog)
+    let opened = vein.horizon.Horizon.open(move w, move paint) catch {
+        vein.engine.BadSetting { key, why } => {
+            marrow.Core.log(.Warn, "vein: distant land disabled ($key: $why)")
+            f.failed_turn = f.turn
+            return
+        }
+    }
+    let runner = opened.runner()
+    f.active = .Some(ActiveHorizon { turn: f.turn, horizon: move opened, runner: move runner })
 }
 
-/// Logs once how long after the greeting the land covered the view, and once when it was as fine as it gets.
-priv fn Far.tell(mut f: Far) needs { marrow.Core } {
-    let ms = (std.perf.now_ns() - f.since) / 1000000
+/// Runs a bounded slice of distant-land generation on the calling thread.
+pub fn Far.step(mut f: Far, budget_ns: u64) -> bool needs { marrow.Core } {
+    if f.world.is_none() || budget_ns == 0 { return false }
+    provide { vein.standard.SerialStages, std.tasks.Tasks.Deterministic } {
+        f.ensure_open()
+        let .Some(act) = std.mem.take(mut f.active) else { return false }
+        let a = move act
+        let did = a.runner.step(a.horizon, budget_ns)
+        f.active = .Some(move a)
+        did
+    }
+}
+
+/// Pulls ready sheets, updates GPU LOD regions, and keeps far-plane and fog overrides in sync.
+pub fn Far.show(mut f: Far) needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
+    let pose = marrow.Gpu.camera_pose()
+    if f.world.is_none() {
+        f.clear()
+        return
+    }
+    if f.active.is_none() {
+        provide { vein.standard.SerialStages } { f.ensure_open() }
+    }
+    let .Some(act) = std.mem.take(mut f.active) else {
+        f.clear()
+        return
+    }
+    let a = move act
+    if a.turn != f.turn {
+        f.clear()
+        return
+    }
+    if pose.dim != OVERWORLD {
+        f.clear_atmosphere()
+        f.active = .Some(move a)
+        return
+    }
+    let cell = a.horizon.world.cell
+    let far = a.horizon.range.far.to_f32().min(marrow.FAR_PLANE_MAX_BLOCKS)
+    f.shown.take(f.turn, mut a.runner, cell, pose)
+    f.active = .Some(move a)
+    f.tell()
+    if far > 0.0 {
+        let _ = marrow.Gpu.set_far_plane(far)
+        let ov = marrow.FogOverride {
+            mask: marrow.FOG_FLAG_RD_RANGE
+            rd_start: far * HAZE
+            rd_end: far
+            ..marrow.fog_override_empty()
+        }
+        let _ = marrow.Gpu.set_fog_override(ov)
+        f.fog_active = true
+    }
+    f.shown.refresh(pose)
+}
+
+/// Resets covered/settled tracking when a new eye epoch leaves pending work (such as after a teleport),
+/// and logs once when the view is covered and once when it settles.
+fn Far.tell(mut f: Far) needs { marrow.Core } {
+    let epoch = f.shown.change.epoch
+    let pending = f.shown.change.pending
+    if epoch != f.last_epoch {
+        f.last_epoch = epoch
+        if !f.shown.change.covered {
+            f.told = .Nothing
+            f.since = std.perf.now_ns()
+        } else if (!f.shown.change.settled || pending > 0) && f.told == .Settled {
+            f.told = .Covered
+            f.since = std.perf.now_ns()
+        }
+    }
+    let ms = (std.perf.now_ns() - f.since) / 1_000_000
     if f.told == .Nothing && f.shown.change.covered {
         f.told = .Covered
-        marrow.Core.log(.Info, "distant land covers the view after $ms ms")
+        marrow.Core.log(.Info, "distant land covers the view after $ms ms (epoch $epoch)")
     }
-    if f.told == .Covered && f.shown.change.settled {
+    if f.told == .Covered && f.shown.change.settled && pending == 0 {
         f.told = .Settled
-        marrow.Core.log(.Info, "distant land is at full detail after $ms ms")
+        marrow.Core.log(.Info, "distant land is at full detail after $ms ms (epoch $epoch)")
     }
 }
 
-/// Lets go of all that is on the graphics card.
-pub fn Far.clear(mut f: Far) needs { marrow.GpuV2 } {
+priv fn Far.clear_atmosphere(mut f: Far) needs { marrow.Gpu } {
+    if f.fog_active {
+        let _ = marrow.Gpu.set_far_plane(0.0)
+        let _ = marrow.Gpu.set_fog_override(marrow.fog_override_empty())
+        f.fog_active = false
+    }
+}
+
+/// Removes all GPU LOD regions and clears far-plane and fog overrides.
+pub fn Far.clear(mut f: Far) needs { marrow.Gpu } {
     f.shown.clear()
-    f.shown.forget_palette()
+    f.clear_atmosphere()
+}
+
+/// Reads the configurable per-tick horizon step budget in nanoseconds from `marrow.Save`.
+fn horizon_budget_ns() -> u64 needs { marrow.Save } {
+    let raw = marrow.Save.cfg_get("horizon_budget_ms", "$DEFAULT_BUDGET_MS")
+    let ms = std.num.parse_u64(raw.trim()) catch {
+        std.Malformed { .. } => DEFAULT_BUDGET_MS
+        std.Overflow { .. } => MAX_BUDGET_MS
+    }
+    std.num.clamp(ms, 1u64, MAX_BUDGET_MS) * 1_000_000
 }

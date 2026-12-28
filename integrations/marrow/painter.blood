@@ -1,4 +1,4 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// Paints one picture piece by piece, so that a newer wish never waits long.
 struct Painter { ask: Ask, what: vein.look.Layer, colors: Vec<u32>, px: Vec<u8>, next: i64 = 0, rough: bool = false }
@@ -14,7 +14,7 @@ fn Painter.new(w: vein.World, ask: Ask) -> Painter {
 }
 
 /// Does the next piece: a row of squares, or land that is still missing under them. False when the picture is done.
-fn Painter.carry_on(mut p: Painter, mut l: vein.Land, desk: std.sync.Shared<std.sync.Mutex<Screen>>) -> bool needs { vein.Pipeline } {
+fn Painter.carry_on(mut p: Painter, mut l: vein.Land, mut s: Screen) -> bool needs { vein.Pipeline } {
     if p.next == p.ask.side { return false }
     let missing: Option<vein.Realm> = try {
         p.row(l)?
@@ -22,7 +22,7 @@ fn Painter.carry_on(mut p: Painter, mut l: vein.Land, desk: std.sync.Shared<std.
     } catch { vein.Unloaded { at } => .Some(at) }
     let .Some(at) = missing else {
         p.next += 1
-        if p.next == p.ask.side { hand_over(desk, p.ask, p.px, true) }
+        if p.next == p.ask.side { hand_over(mut s, p.ask, p.px, true) }
         return true
     }
     if p.ask.step > l.world.cell {
@@ -36,7 +36,7 @@ fn Painter.carry_on(mut p: Painter, mut l: vein.Land, desk: std.sync.Shared<std.
             return true
         } }
         p.rough = true
-        hand_over(desk, p.ask, px, false)
+        hand_over(mut s, p.ask, px, false)
         return true
     }
     vein.engine.trim(mut l, at.x * l.world.realm, at.z * l.world.realm, NEAR_HELD - 1)
@@ -79,13 +79,10 @@ priv fn Painter.from_afar(p: Painter, l: vein.Land) -> Vec<u8> needs { vein.Pipe
     px
 }
 
-priv fn hand_over(desk: std.sync.Shared<std.sync.Mutex<Screen>>, ask: Ask, px: Vec<u8>, done: bool) {
+priv fn hand_over(mut s: Screen, ask: Ask, px: Vec<u8>, done: bool) {
     let wide = (ask.side * 32).to_u64()
-    let p = Picture { key: MAP, wide, high: wide, px: px.clone() }
-    std.sync.Shared.with_mutex(desk) { mut s =>
-        s.map = move p
-        s.ask = .Some(ask.clone())
-        s.busy = !done
-        s.read = .None
-    }
+    s.map.set(wide, wide, px.clone())
+    s.ask = .Some(ask.clone())
+    s.busy = !done
+    s.read = .None
 }

@@ -8,3 +8,12 @@ pub layer Stage: vein.Terrain needs { std.tasks.Tasks } {
     fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) { detail(w, a, mut c) }
     fn density(w: vein.World, _: vein.Atlas, c: vein.Column, mut cube: vein.Cube) { carve_faces(w, c, mut cube) }
 }
+
+/// The same terrain stage run inline on the calling thread without requiring a scheduler capability.
+pub layer Serial: vein.Terrain {
+    fn declare(mut c: vein.Catalog) { add_knobs(mut c) }
+    fn far(w: vein.World, mut a: vein.Atlas) { provide { std.tasks.Tasks.Deterministic } { raise_land(w, mut a) } }
+    fn atlas(w: vein.World, mut a: vein.Atlas) { provide { std.tasks.Tasks.Deterministic } { raise_land(w, mut a) } }
+    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) { detail(w, a, mut c) }
+    fn density(w: vein.World, _: vein.Atlas, c: vein.Column, mut cube: vein.Cube) { carve_faces(w, c, mut cube) }
+}

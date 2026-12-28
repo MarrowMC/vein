@@ -34,6 +34,84 @@ priv fn least_atlases(w: vein.World) -> u64 {
     std.num.max(far + near, (far.to_f64() * kept * kept).to_u64() + near * 4)
 }
 
+/// Incremental, single-threaded distant-land worker for hosts that step on a tick or frame budget.
+pub struct Runner {
+    priv land: vein.Land
+    priv maker: Maker
+    priv board: Board
+}
+
+/// Creates a `Runner` for `h` without spawning a thread.
+pub fn Horizon.runner(h: Horizon) -> Runner {
+    let link = h.link()
+    Runner {
+        land: vein.Land.new(h.world.clone())
+        maker: Maker {
+            shelf: Shelf.new(), tree: Tree.new(h.range.top), eye: Eye { x: 0, z: 0 }, epoch: 0
+            moves: [], stale: true, full: false, idle: false, next: 1
+        }
+        board: Mutex.into_inner(move link)
+    }
+}
+
+priv fn empty_board(top: i64) -> Board {
+    let nobody = Eye { x: 0, z: 0 }
+    Board {
+        top, eye: nobody, seen: false, epoch: 0, scanned: nobody, scanned_epoch: 0
+        holes: true, pending: 0, calm: false, stop: false, held: 0
+        adds: std.VecDeque.new(), drops: std.VecDeque.new(), steps: std.VecDeque.new(), plants: 0
+        tally: Tally { peak: 0, made: 0, sheets: 0, sheets_ns: 0 }
+    }
+}
+
+/// Updates the eye and pulls ready sheet changes into `change` without waiting.
+pub fn Runner.look(mut r: Runner, e: Eye, mut change: Change) {
+    let top = r.board.top
+    let link = Mutex.new(std.mem.replace(mut r.board, empty_board(top)))
+    look(link, e, mut change)
+    r.board = Mutex.into_inner(move link)
+}
+
+/// Advances distant-land generation for up to `budget_ns`, simulating at most one missing atlas per call.
+pub fn Runner.step(mut r: Runner, h: Horizon, budget_ns: u64) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
+    if !r.board.seen || r.board.stop { return false }
+    let top = r.board.top
+    let link = Mutex.new(std.mem.replace(mut r.board, empty_board(top)))
+    let start = std.perf.now_ns()
+    let progressed = false
+    loop {
+        let did = r.maker.tick(h, link, r.land, 0)
+        if did { progressed = true }
+        if !did || std.perf.now_ns() - start < budget_ns {
+            let asks = r.maker.choose(h, link, mut r.land)
+            if asks.len() > 0 {
+                let one = asks[0]
+                let coming = r.maker.shelf.size(r.land, one)
+                let taken = load(r.land) + coming
+                link.with { mut b => b.tally.grow(taken + b.held * SHEET, coming) }
+                if simulate_one(r.land, one) is .Some(a) {
+                    r.maker.shelf.grain = std.num.max(r.maker.shelf.grain, weigh(a) / (a.side * a.side) + 1)
+                    if a.far { r.land.far.push(move a) } else { r.land.near.push(move a) }
+                }
+                r.maker.idle = false
+                progressed = true
+                break
+            }
+        }
+        if !did {
+            if !r.maker.stale && r.maker.idle {
+                let epoch = r.maker.epoch
+                link.with { mut b => settle_board(mut b, epoch) }
+            }
+            break
+        }
+        if std.perf.now_ns() - start >= budget_ns { break }
+        continue()
+    }
+    r.board = Mutex.into_inner(move link)
+    progressed
+}
+
 /// Makes the land that `look` hands over, from the first look until `stop`.
 pub fn Horizon.work(h: Horizon, link: Mutex<Board>) needs { vein.Pipeline, std.tasks.Tasks } {
     let land = vein.Land.new(h.world.clone())

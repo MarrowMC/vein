@@ -18,3 +18,22 @@ pub bundle Stages = {
     vein.civilizations.Stage,
     vein.structures.Stage,
 }
+
+/// The same stages run inline on the calling thread, usable from packages with empty capabilities.
+pub bundle SerialStages = {
+    vein.planet.Serial,
+    vein.tectonics.Serial,
+    vein.geology.Stage,
+    vein.terrain.Serial,
+    vein.climate.Serial,
+    vein.erosion.Serial,
+    vein.hydrology.Serial,
+    vein.soil.Stage,
+    vein.biomes.Stage,
+    vein.caves.Stage,
+    vein.minerals.Stage,
+    vein.vegetation.Stage,
+    vein.ecosystems.Stage,
+    vein.civilizations.Stage,
+    vein.structures.Stage,
+}

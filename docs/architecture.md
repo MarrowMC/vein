@@ -23,11 +23,14 @@ Checked with Blood 0.0.25 on Windows, natively built (originally 0.0.19 on 2026-
 ## Known limits
 
 - On Windows a build in a deep folder fails with `rejected emit: I/O errno 2`. Keep checkouts on short paths.
-- Marrow (commit `6e84d1fd`) defines `HOOK_CHUNK_GEN` but we found nothing in its host that fires it. Its chunk
-  buffer also stops at 384 blocks of height. So Vein cannot replace chunks live through Marrow today.
-  Since 2026-12-22 Marrow may be changed to allow live world generation. That work is on a local branch, not proven yet.
-- To reach Minecraft 26.1.2 now, Vein writes region files plus a datapack with a taller dimension type.
-  Still to verify against the 26.1.2 jar: the chunk format, the height limits and the world folder layout.
+- `integrations/marrow` targets Marrow `v0.3.20` and Minecraft `26.4.1` (`.ChunkNoise` with `WorldWrite.write_chunk_sections`,
+  `WorldWrite.write_chunk_biomes`, and `Core.cancel_event`, `marrow.Save` for per-world settings, and `Gpu.lod_*` for `horizon/`).
+  It runs through `vein.standard.SerialStages` so `package.blood` stays `caps: []` (avoiding `anomalyco/blood#9979`).
+  Because Marrow `v0.3.20` does not stage `../` sibling workspace packages or allow nested `package.blood` in `--sandbox`,
+  `integrations/marrow_stage/main.blood` stages the pure core packages and `integrations/marrow` into one `caps: []` folder.
+- Marrow `v0.3.20` does not yet expose Create New World seed/settings/create hooks, a 3D mesh-in-GUI-rect draw call (`Ui.mesh`),
+  or a per-region LOD origin offset for dynamic wide-land sinking. The in-game preview screen defaults to the 2D map view via
+  `Ui.open_local_screen` and `Ui.draw_gpu_tex`. Live Minecraft `26.4.1` verification is still pending.
 
 ## Decisions
 

@@ -1,4 +1,4 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// Keeps the eye above the wide land, which shows first. No river has cut it yet, so it may stand a hundred blocks above
 /// the ground the player is on. From below, only the walls at its edges would show, as towers.

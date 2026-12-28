@@ -23,4 +23,13 @@ blood run --release vein.preview.main
 
 `map` draws a picture of a world from above. `vein.preview.main` serves a live map and a 3D view at http://127.0.0.1:3400.
 
+To build the Marrow `v0.3.20` mod for Minecraft `26.4.1` (staged into one `caps: []` package because Marrow `v0.3.20` does not stage `../` sibling workspace packages):
+
+```sh
+blood run integrations/marrow_stage/main.blood -- out/marrow-mod
+marrow check --sandbox out/marrow-mod
+marrow test out/marrow-mod --sdk "$MARROW_SDK"
+marrow fuse out/marrow-mod --sdk "$MARROW_SDK" --compile --dev --sandbox --mc 26.4.1 -o out/vein.clot
+```
+
 MIT license.

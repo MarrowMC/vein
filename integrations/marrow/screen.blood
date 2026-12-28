@@ -1,4 +1,4 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// Pixels of a picture along one GUI pixel.
 const SHARP: i64 = 2
@@ -58,7 +58,7 @@ struct Screen {
     step: i64 = FIRST_STEP
     eye: vein.setup.Eye = vein.setup.Eye {}
     wide: i64 = 0
-    flat: bool = false
+    flat: bool = true
     layer: str = "relief"
     more: bool = false
     advanced: bool = false
@@ -80,10 +80,10 @@ struct Screen {
     next: Solid = Solid {}
     land: Solids = Solids {}
     shot: Option<Shot> = .None
-    views: Picture = Picture { key: VIEWS }
-    samples: Picture = Picture { key: SAMPLES }
+    views: Picture = Picture {}
+    samples: Picture = Picture {}
     sampled: u64 = 0
-    map: Picture = Picture { key: MAP }
+    map: Picture = Picture {}
     /// What the map shows.
     ask: Option<Ask> = .None
     busy: bool = false

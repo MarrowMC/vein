@@ -1,51 +1,17 @@
-namespace vein.marrow
+namespace vein_marrow
 
-/// What the mod keeps between Marrow's calls: the setup screen, and a handle on the distant land.
-priv linear struct Client { desk: std.sync.Shared<std.sync.Mutex<Screen>>, far: u64 }
-
-/// Makes a client's state. 0 when there is no memory for it.
-fn client_open() -> u64 {
-    let far = match std.hot.try_box_new_shared(Far.new()) {
-        .Ok(far) => far
-        .Err(f) => {
-            f.release()
-            return 0
-        }
-    }
-    match std.hot.try_box_new_shared(Client { desk: std.sync.Shared.new_mutex(Screen {}), far }) {
-        .Ok(state) => state
-        .Err(c) => {
-            c.release()
-            0
-        }
-    }
+/// Client-side state anchored in Marrow's client state slot (separate from `ServerState` in singleplayer).
+struct ClientState {
+    far: Far
+    screen: Screen
+    preview: PreviewWorker
 }
 
-/// Lets go of a client's state. The distant land has to be cleared from the graphics card before.
-fn client_close(state: u64) { if std.hot.try_box_into_inner<Client>(state) is .Some(c) { c.release() } }
-
-priv fn Client.release(move c: Client) {
-    let Client { desk, far } = move c
-    std.sync.Shared.release_mutex(move desk)
-    if std.hot.try_box_into_inner<Far>(far) is .Some(f) { f.release() }
+fn ClientState.new() -> ClientState {
+    ClientState { far: Far.new(), screen: Screen {}, preview: PreviewWorker {} }
 }
 
-/// The box lets in one thread at a time, just long enough to take a handle.
-fn desk_of(state: u64) -> std.sync.Shared<std.sync.Mutex<Screen>> {
-    loop {
-        let free = std.hot.try_with_box<Client, std.sync.Shared<std.sync.Mutex<Screen>>>(state) { c => std.sync.Shared.share(c.desk) }
-        match move free {
-            .Some(d) => return move d
-            .None => continue()
-        }
-    }
-}
-
-/// The handle on the distant land, for `with_far`.
-fn far_of(state: u64) -> u64 {
-    loop {
-        let free = std.hot.try_with_box<Client, u64>(state) { c => c.far }
-        if free is .Some(far) { return far }
-        continue()
-    }
+/// Drops client-side state on shutdown. Marrow releases owned GPU LOD regions and textures automatically.
+fn client_drop() needs { marrow.Core } {
+    marrow.state_drop_client<ClientState>()
 }
