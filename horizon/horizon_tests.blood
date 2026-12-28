@@ -291,3 +291,97 @@ test "a view too sharp for its memory settles with less detail, the same every t
         }
     }
 }
+test "a long teleport advances the epoch, clears readiness immediately, and settles again" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let w = small(Map.new())?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        let link = h.link()
+        let v = Viewer.new()
+        let first = Eye { x: 0, z: 0 }
+        let far = Eye { x: -64200, z: -43200 }
+        scope {
+            let job = fork { h.work(link) }
+            while !v.change.settled { v.follow(link, first) }
+            let e1 = v.change.epoch
+            assert e1 == 1 && v.change.covered && v.change.pending == 0
+
+            // First look after a long teleport is immediately unsettled and uncovered, even if busy.
+            v.follow(link, far)
+            assert !v.change.settled && !v.change.covered && v.change.pending >= 1
+
+            while !v.change.settled {
+                v.follow(link, far)
+                whole(v.shown.values_view(), h.range, far, v.change.covered)
+            }
+            assert v.change.epoch > e1 && v.change.covered && v.change.pending == 0
+            for q in v.shown.values_view() { assert q.step == 1 || h.range.rest(far, q) >= 1.0 }
+            stop(link)
+            std.tasks.Task.join_ok(move job)
+        }
+        let _ = Mutex.into_inner(move link)
+    }
+}
+
+test "stale completions and a busy board never report a new eye as settled" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let w = small(Map.new())?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        let link = h.link()
+        let change = Change.new(16)
+        let a = Eye { x: 0, z: 0 }
+        let b_eye = Eye { x: 90000, z: -90000 }
+
+        glance(link, a, mut change)
+        assert change.epoch == 1 && !change.settled && !change.covered && change.pending >= 1
+
+        // Simulate worker scanning and settling epoch 1.
+        link.with { mut b =>
+            b.scanned = a
+            b.scanned_epoch = 1
+            b.holes = false
+            b.pending = 0
+            settle_board(mut b, 1)
+        }
+        glance(link, a, mut change)
+        assert change.epoch == 1 && change.covered && change.settled && change.pending == 0
+
+        // Teleport while the board mutex is held: look must still clear covered and settled.
+        link.with { mut _b =>
+            glance(link, b_eye, mut change)
+        }
+        assert !change.covered && !change.settled && change.pending >= 1
+
+        // Once the board is free, epoch advances to 2 and a stale settle(1) is ignored.
+        glance(link, b_eye, mut change)
+        assert change.epoch == 2 && !change.covered && !change.settled && change.pending >= 1
+        link.with { mut b => settle_board(mut b, 1) }
+        glance(link, b_eye, mut change)
+        assert change.epoch == 2 && !change.settled && change.pending >= 1
+
+        // Even jumping back to `a` gets epoch 3 and ignores stale settle(1) / settle(2).
+        glance(link, a, mut change)
+        assert change.epoch == 3 && !change.settled && change.pending >= 1
+        link.with { mut b =>
+            settle_board(mut b, 1)
+            settle_board(mut b, 2)
+        }
+        glance(link, a, mut change)
+        assert !change.settled
+
+        // Scanning and settling epoch 3 reports settled with pending == 0.
+        link.with { mut b =>
+            b.scanned = a
+            b.scanned_epoch = 3
+            b.holes = false
+            b.pending = 2
+        }
+        glance(link, a, mut change)
+        assert change.covered && !change.settled && change.pending == 2
+        link.with { mut b => settle_board(mut b, 3) }
+        glance(link, a, mut change)
+        assert change.epoch == 3 && change.covered && change.settled && change.pending == 0
+        let _ = Mutex.into_inner(move link)
+    }
+}

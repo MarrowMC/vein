@@ -23,9 +23,15 @@ pub struct Board {
     priv eye: Eye
     /// Somebody has looked, so the eye is known.
     priv seen: bool
+    /// Counts up on the first look and whenever the eye changes.
+    priv epoch: u64
     /// Where the eye was when holes were last looked for, and whether there were any.
     priv scanned: Eye
+    /// The `epoch` that `scanned`, `holes` and `pending` describe, or 0 before the first scan.
+    priv scanned_epoch: u64
     priv holes: bool
+    /// Moves still left in the last scan.
+    priv pending: u64
     /// Nothing is left to do for the scanned eye.
     priv calm: bool
     priv stop: bool
@@ -62,16 +68,25 @@ pub fn Tally.grow(mut t: Tally, now: u64, added: u64) {
 pub struct Change {
     pub add: Vec<Sheet>
     pub drop: Vec<u64>
+    /// Generation of the eye that `covered`, `settled` and `pending` report, starting at 1.
+    pub epoch: u64
+    /// Known moves and queued steps still left for `epoch`, at least 1 until the new eye is scanned.
+    pub pending: u64
     /// Everything within the distance has a sheet, coarse or fine.
     pub covered: bool
     /// Every sheet is as fine as it will get from here.
     pub settled: bool
+    priv eye: Eye
+    priv seen: bool
     priv most: u64
 }
 
 /// A change that holds about `most` new sheets at once.
 pub fn Change.new(most: u64) -> Change {
-    Change { add: Vec.with_capacity(most + 4), drop: Vec.with_capacity(most * 4 + 16), covered: false, settled: false, most }
+    Change {
+        add: Vec.with_capacity(most + 4), drop: Vec.with_capacity(most * 4 + 16)
+        epoch: 0, pending: 0, covered: false, settled: false, eye: Eye { x: 0, z: 0 }, seen: false, most
+    }
 }
 
 /// Distant land of `w`, coloured with `paint`.
@@ -92,7 +107,8 @@ pub fn Horizon.open(move w: vein.World, move paint: Paint) -> Horizon fails { ve
 pub fn Horizon.link(h: Horizon) -> Mutex<Board> {
     let nobody = Eye { x: 0, z: 0 }
     Mutex.new(Board {
-        top: h.range.top, eye: nobody, seen: false, scanned: nobody, holes: true, calm: false, stop: false, held: 0
+        top: h.range.top, eye: nobody, seen: false, epoch: 0, scanned: nobody, scanned_epoch: 0
+        holes: true, pending: 0, calm: false, stop: false, held: 0
         adds: std.VecDeque.new(), drops: std.VecDeque.new(), steps: std.VecDeque.new(), plants: 0
         tally: Tally { peak: 0, made: 0, sheets: 0, sheets_ns: 0 }
     })
@@ -103,12 +119,22 @@ pub fn Horizon.link(h: Horizon) -> Mutex<Board> {
 pub fn look(link: Mutex<Board>, e: Eye, mut change: Change) {
     change.add.clear()
     change.drop.clear()
+    // Never leave the previous eye's readiness latched when the board is busy on a move or teleport.
+    if !change.seen || e != change.eye {
+        change.covered = false
+        change.settled = false
+        if change.pending == 0 { change.pending = 1 }
+    }
     let _ = link.try_with { mut b => b.hand(e, mut change) }
 }
 
 priv fn Board.hand(mut b: Board, e: Eye, mut change: Change) {
-    b.eye = e
-    b.seen = true
+    if !b.seen || e != b.eye {
+        b.epoch += 1
+        b.calm = false
+        b.eye = e
+        b.seen = true
+    }
     loop {
         let .Some(s) = b.steps.front() else { break }
         let step = Step { adds: s.adds, drops: s.drops }
@@ -119,9 +145,23 @@ priv fn Board.hand(mut b: Board, e: Eye, mut change: Change) {
         if step.drops == 0 { b.plants -= 1 }
         b.held -= step.drops
     }
-    let near = Square { step: 0, cx: 0, cz: 0 }.gap(e.x - b.scanned.x, e.z - b.scanned.z) <= (8 * b.top).to_f64()
+    let same = b.scanned_epoch == b.epoch
+    let near = b.scanned_epoch > 0 && Square { step: 0, cx: 0, cz: 0 }.gap(e.x - b.scanned.x, e.z - b.scanned.z) <= (8 * b.top).to_f64()
+    let left = b.pending + b.steps.len()
+    change.eye = e
+    change.seen = true
+    change.epoch = b.epoch
     change.covered = near && !b.holes && b.plants == 0
-    change.settled = b.calm && b.steps.is_empty() && e == b.scanned
+    change.settled = same && b.calm && b.steps.is_empty()
+    change.pending = if change.settled { 0 } else if same { left } else { std.num.max(left, 1) }
+}
+
+/// Marks `epoch` calm only if the eye has not moved on since it was scanned.
+priv fn settle_board(mut b: Board, epoch: u64) {
+    if b.epoch == epoch && b.scanned_epoch == epoch {
+        b.calm = true
+        b.pending = 0
+    }
 }
 
 /// What the work has cost so far.

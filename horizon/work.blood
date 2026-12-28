@@ -5,6 +5,7 @@ priv struct Maker {
     shelf: Shelf
     tree: Tree
     eye: Eye
+    epoch: u64
     moves: Vec<Move>
     /// The moves have to be found again.
     stale: bool
@@ -37,7 +38,7 @@ priv fn least_atlases(w: vein.World) -> u64 {
 pub fn Horizon.work(h: Horizon, link: Mutex<Board>) needs { vein.Pipeline, std.tasks.Tasks } {
     let land = vein.Land.new(h.world.clone())
     let m = Maker {
-        shelf: Shelf.new(), tree: Tree.new(h.range.top), eye: Eye { x: 0, z: 0 }
+        shelf: Shelf.new(), tree: Tree.new(h.range.top), eye: Eye { x: 0, z: 0 }, epoch: 0
         moves: [], stale: true, full: false, idle: false, next: 1
     }
     while !link.with({ mut b => b.seen || b.stop }) { if !nap() { return } }
@@ -52,7 +53,10 @@ pub fn Horizon.work(h: Horizon, link: Mutex<Board>) needs { vein.Pipeline, std.t
             }
             m.idle = false
         } else if !did && !m.stale {
-            if m.idle { link.with { mut b => b.calm = true } }
+            if m.idle {
+                let epoch = m.epoch
+                link.with { mut b => settle_board(mut b, epoch) }
+            }
             if !nap() { return }
         }
     }
@@ -113,9 +117,10 @@ priv fn Maker.choose(mut m: Maker, h: Horizon, link: Mutex<Board>, mut l: vein.L
 
 /// Makes the best few hundred sheets that can be made now. `coming` bytes are taken by atlases in the making.
 priv fn Maker.tick(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, coming: u64) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
-    let (e, held, waiting, taken_all) = link.with { mut b => (b.eye, b.held, b.adds.len(), b.steps.is_empty()) }
-    if e != m.eye || m.full && held + 4 <= h.most { m.stale = true }
+    let (e, epoch, held, waiting, taken_all) = link.with { mut b => (b.eye, b.epoch, b.held, b.adds.len(), b.steps.is_empty()) }
+    if epoch != m.epoch || e != m.eye || m.full && held + 4 <= h.most { m.stale = true }
     m.eye = e
+    m.epoch = epoch
     if waiting > BACKLOG { return false }
     let out = Outbox { adds: [], drops: [], steps: [] }
     if m.stale { m.scan(h, link, held, mut out) }
@@ -157,9 +162,13 @@ priv fn Maker.scan(mut m: Maker, h: Horizon, link: Mutex<Board>, held: u64, mut 
     m.stale = false
     m.idle = false
     let holes = m.moves.len() > 0 && m.moves[0].kind is .Plant
+    let pending = m.moves.len()
+    let epoch = m.epoch
     link.with { mut b =>
         b.scanned = m.eye
+        b.scanned_epoch = epoch
         b.holes = holes
+        b.pending = pending
         b.calm = false
     }
 }
