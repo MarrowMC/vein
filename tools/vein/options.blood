@@ -13,6 +13,8 @@ pub struct Options {
     pub step: i64
     pub tall: f32
     pub camera: vein.render.Camera
+    pub frames: u64 = 1
+    pub travel: f32 = 0.0
     pub settings: Map<str, f32>
     /// Minecraft mods to take biomes from, and the guides that say where those belong.
     pub mods: Vec<str>
@@ -67,6 +69,8 @@ priv fn Options.set(mut o: Options, text: str) fails { BadOption } {
             match name {
                 "tall" => o.tall = n
                 "up" => o.camera.up = n
+                "frames" => o.frames = n.max(1.0).min(600.0).to_u64()
+                "travel" => o.travel = n.max(0.0)
                 "look" => o.camera.look = n
                 "tilt" => o.camera.tilt = n
                 "fov" => o.camera.fov = n

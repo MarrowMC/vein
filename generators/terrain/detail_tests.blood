@@ -17,11 +17,16 @@ priv fn slope_atlas(w: vein.World) -> vein.Atlas {
 }
 
 priv fn bare() -> vein.World {
+    with_benches(0.0)
+}
+
+priv fn with_benches(strength: f32) -> vein.World {
     let c = vein.Catalog.new()
     add_knobs(mut c)
     let s: Map<str, f32> = Map.new()
     s.insert("world.realm", 4096.0)
     s.insert("world.variety", 0.0)
+    s.insert("terrain.benches", strength)
     vein.World.new("bare", 7, move c, s)
 }
 
@@ -50,6 +55,19 @@ priv fn cube_of(w: vein.World, c: vein.Column, cy: i64) -> vein.Cube {
     }
     carve_in_place(w, c, mut cube)
     cube
+}
+
+test "benches agree across the column boundary in either order" {
+    let w = with_benches(0.94)
+    let a = slope_atlas(w)
+    let right = column_at(w, a, 9, 0, 1)
+    let left = column_at(w, a, 8, 0, 1)
+    let again = column_at(w, a, 9, 0, 1)
+    for z in 0..32 {
+        let at = right.at(0, z)
+        assert (left.height[left.at(31, z) + 1] - right.height[at]).abs() < 0.001
+        assert right.height[at] == again.height[at]
+    }
 }
 
 test "columns and cubes are shaped without the heap" {
