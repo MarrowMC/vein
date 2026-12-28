@@ -1,4 +1,4 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// A setting everybody understands: its plain name, its knob, and whether more of it means less of the knob.
 struct Main { title: str, knob: str, other_way: bool = false }
@@ -24,7 +24,7 @@ const SAMPLE_HIGH: u64 = 92
 const PAUSE: u32 = 8
 
 /// The seed, the presets and the settings.
-fn Screen.panel(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.UiV2 } {
+fn Screen.panel(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.Ui, marrow.Gpu } {
     glass(r)
     let x = r.x + MARGIN
     let wide = r.w - MARGIN * 2.0
@@ -57,7 +57,7 @@ fn Screen.panel(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.UiV2 } 
 }
 
 /// The seed in a field to type in. Words are seeds too. The land follows as soon as the typing rests.
-priv fn Screen.seed_field(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
+priv fn Screen.seed_field(mut s: Screen, r: marrow.Rect) needs { marrow.Ui } {
     let e = field("vein.seed", s.words, "Type a number or a word", r, marrow.EDIT_FLAG_SELECT_ALL_ON_FOCUS)
     if e.changed {
         s.words = e.value.clone()
@@ -74,7 +74,7 @@ priv fn Screen.seed_field(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
 }
 
 /// The presets, each a picture of land made with it. Gives where the next thing goes.
-priv fn Screen.starts(mut s: Screen, r: marrow.Rect, low: bool) -> f32 needs { marrow.UiV2 } {
+priv fn Screen.starts(mut s: Screen, r: marrow.Rect, low: bool) -> f32 needs { marrow.Ui, marrow.Gpu } {
     let own = s.presets[s.preset]
     label("", "Land", r.x, r.y, FAINT)
     label_before("vein.preset", if s.changed.is_empty() { own.name.clone() } else { "${own.name}, changed" }, r.x + r.w, r.y, INK)
@@ -87,11 +87,11 @@ priv fn Screen.starts(mut s: Screen, r: marrow.Rect, low: bool) -> f32 needs { m
     for i in 0..s.presets.len() {
         let at = marrow.rect(r.x + (i % across).to_f32() * (w + 3.0), y + (i / across).to_f32() * each, w, h)
         let p = s.presets[i]
-        let m = marrow.UiV2.sense("vein.preset.${p.name}", marrow.UiRole.Button, p.name, at)
+        let m = marrow.Ui.sense("vein.preset.${p.name}", marrow.UiRole.Button, p.name, at)
         plate(at, i == s.preset, m)
         s.samples.draw(marrow.rect((i * SAMPLE_WIDE).to_f32(), 0.0, SAMPLE_WIDE.to_f32(), SAMPLE_HIGH.to_f32()), marrow.rect(at.x + 1.0, at.y + 1.0, w - 2.0, h - 2.0))
         if !low { label("", p.name, at.x + ((w - long(p.name)) * 0.5).floor(), at.y + h + 2.0, if i == s.preset { WARM } else { INK }) }
-        if m.hovered { marrow.UiV2.tooltip("vein.preset.tip", if low { p.name } else { p.help }) }
+        if m.hovered { marrow.Ui.tooltip("vein.preset.tip", if low { p.name } else { p.help }) }
         if m.clicked { picked = .Some(i) }
     }
     if picked is .Some(i) { s.pick(i) }
@@ -99,7 +99,7 @@ priv fn Screen.starts(mut s: Screen, r: marrow.Rect, low: bool) -> f32 needs { m
 }
 
 /// A name, its value, and a thin track under them.
-priv fn Screen.dial(mut s: Screen, m: Main, r: marrow.Rect) needs { marrow.UiV2 } {
+priv fn Screen.dial(mut s: Screen, m: Main, r: marrow.Rect) needs { marrow.Ui } {
     let next: Option<f32> = .None
     for g in s.groups {
         for d in g.dials {
@@ -114,15 +114,15 @@ priv fn Screen.dial(mut s: Screen, m: Main, r: marrow.Rect) needs { marrow.UiV2 
 }
 
 /// A setting that stands at `now`, from 0 to 1. Gives where it was dragged to.
-fn slider(d: vein.setup.Dial, title: str, value: str, now: f32, r: marrow.Rect) -> Option<f32> needs { marrow.UiV2 } {
-    let (to, mouse) = marrow.UiV2.drag_axis("vein.dial.${d.knob.name}", title, now, 0.0, 1.0, 0.0, false, r)
+fn slider(d: vein.setup.Dial, title: str, value: str, now: f32, r: marrow.Rect) -> Option<f32> needs { marrow.Ui } {
+    let (to, mouse) = marrow.Ui.drag_axis("vein.dial.${d.knob.name}", title, now, 0.0, 1.0, 0.0, false, r)
     label("", title, r.x, r.y, if mouse.hovered || mouse.held { WHITE } else { INK })
     label_before("", value, r.x + r.w, r.y, if mouse.held { WARM } else { FAINT })
     track(marrow.rect(r.x, r.y + 11.0, r.w, 2.0), now, mouse)
     if (to - now).abs() > 0.0005 { .Some(to) } else { .None }
 }
 
-priv fn track(r: marrow.Rect, at: f32, m: marrow.Interaction) needs { marrow.UiV2 } {
+priv fn track(r: marrow.Rect, at: f32, m: marrow.Interaction) needs { marrow.Ui } {
     flat(r, 0xFFFFFF2A)
     let x = (r.w * at).floor()
     flat(marrow.rect(r.x, r.y, x, r.h), if m.hovered || m.held { WARM } else { ACCENT })

@@ -2,22 +2,31 @@ namespace vein.tectonics
 
 /// Drifting plates: ranges where they collide, rifts where they part, volcanoes along both.
 pub layer Stage: vein.Tectonics needs { std.tasks.Tasks } {
-    fn declare(mut c: vein.Catalog) {
-        c.knob("tectonics.plate_size", 110000.0, 4000.0, 1000000.0, "Usual width of a plate in blocks. Ranges and rifts follow plate edges.")
-        c.knob("tectonics.belt_width", 20000.0, 500.0, 200000.0, "How far from a plate edge its mountains or rift reach, in blocks.")
-        c.knob("tectonics.force", 1.0, 0.0, 4.0, "How hard plates push together and pull apart.")
-        c.knob("tectonics.uplift", 520.0, 0.0, 10000.0, "How far a collision lifts the whole land around it, in blocks.")
-        c.knob("tectonics.volcanoes", 1.0, 0.0, 4.0, "How many volcanoes stand along plate edges and over hot spots.")
-        c.knob("tectonics.volcano_width", 11000.0, 500.0, 200000.0, "Usual width of a volcano at its foot, in blocks.")
-        c.vary("tectonics.plate_size", 1.5)
-        c.vary("tectonics.belt_width", 1.6)
-        c.vary("tectonics.force", 1.25)
-        c.vary("tectonics.uplift", 1.7)
-        c.vary("tectonics.volcanoes", 2.0)
-        c.vary("tectonics.volcano_width", 1.4)
-    }
+    fn declare(mut c: vein.Catalog) { declare_knobs(mut c) }
     fn far(w: vein.World, mut a: vein.Atlas) { drift(w, mut a) }
     fn atlas(w: vein.World, mut a: vein.Atlas) { drift(w, mut a) }
+}
+
+/// The same tectonics stage run inline on the calling thread without requiring a scheduler capability.
+pub layer Serial: vein.Tectonics {
+    fn declare(mut c: vein.Catalog) { declare_knobs(mut c) }
+    fn far(w: vein.World, mut a: vein.Atlas) { provide { std.tasks.Tasks.Deterministic } { drift(w, mut a) } }
+    fn atlas(w: vein.World, mut a: vein.Atlas) { provide { std.tasks.Tasks.Deterministic } { drift(w, mut a) } }
+}
+
+priv fn declare_knobs(mut c: vein.Catalog) {
+    c.knob("tectonics.plate_size", 110000.0, 4000.0, 1000000.0, "Usual width of a plate in blocks. Ranges and rifts follow plate edges.")
+    c.knob("tectonics.belt_width", 20000.0, 500.0, 200000.0, "How far from a plate edge its mountains or rift reach, in blocks.")
+    c.knob("tectonics.force", 1.0, 0.0, 4.0, "How hard plates push together and pull apart.")
+    c.knob("tectonics.uplift", 520.0, 0.0, 10000.0, "How far a collision lifts the whole land around it, in blocks.")
+    c.knob("tectonics.volcanoes", 1.0, 0.0, 4.0, "How many volcanoes stand along plate edges and over hot spots.")
+    c.knob("tectonics.volcano_width", 11000.0, 500.0, 200000.0, "Usual width of a volcano at its foot, in blocks.")
+    c.vary("tectonics.plate_size", 1.5)
+    c.vary("tectonics.belt_width", 1.6)
+    c.vary("tectonics.force", 1.25)
+    c.vary("tectonics.uplift", 1.7)
+    c.vary("tectonics.volcanoes", 2.0)
+    c.vary("tectonics.volcano_width", 1.4)
 }
 
 /// Rows one task works through, reusing its buffers.

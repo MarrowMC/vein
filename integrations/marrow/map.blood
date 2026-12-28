@@ -1,9 +1,9 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// The flat map, which can be dragged and zoomed, and what lies under the pointer.
-fn Screen.map(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2, marrow.Input } {
+fn Screen.map(mut s: Screen, r: marrow.Rect) needs { marrow.Ui, marrow.Gpu, marrow.Input } {
     s.wide = r.w.max(r.h).to_i64() * SHARP
-    let mouse = marrow.UiV2.sense("vein.land", marrow.UiRole.Panel, "Map", r)
+    let mouse = marrow.Ui.sense("vein.land", marrow.UiRole.Panel, "Map", r)
     let (mx, my) = marrow.Input.mouse_pos()
     let scale = s.step.to_f64() * SHARP.to_f64()
     if mouse.held {
@@ -27,13 +27,13 @@ fn Screen.map(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2, marrow.Input }
             s.moved = true
         }
     }
-    marrow.UiV2.push_clip(r)
+    marrow.Ui.push_clip(r)
     s.squares(r)
     if s.mark() is .Some(p) {
         let (px, py) = s.spot(r, p.x.to_f64(), p.z.to_f64())
         pin(px, py, s.mark_name())
     }
-    marrow.UiV2.pop_clip()
+    marrow.Ui.pop_clip()
     outline(r, EDGE)
 }
 
@@ -44,7 +44,7 @@ priv fn Screen.spot(s: Screen, r: marrow.Rect, x: f64, z: f64) -> (f32, f32) {
 }
 
 /// The newest picture, moved and stretched to where its land is now, so the map follows the mouse at once.
-priv fn Screen.squares(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2 } {
+priv fn Screen.squares(mut s: Screen, r: marrow.Rect) needs { marrow.Ui, marrow.Gpu } {
     let (left, top, wide) = match s.ask {
         .Some(a) => (a.cx * 32 * a.step, a.cz * 32 * a.step, a.side * 32 * a.step)
         .None => return

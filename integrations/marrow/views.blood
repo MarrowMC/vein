@@ -1,23 +1,23 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// Pixels along the small picture of a view.
 const THUMB: u64 = 64
 
 /// The views as small pictures of the land that is shown, and a button for the rest.
-fn Screen.buttons(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.UiV2 } {
+fn Screen.buttons(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.Ui, marrow.Gpu } {
     let wide = ((r.w - 28.0) / 6.0).min(if low { 34.0 } else { 44.0 }).floor()
     let picked: Option<str> = .None
     for i in 0..MAIN.len() {
         let at = marrow.rect(r.x + i.to_f32() * wide, r.y, wide - 3.0, r.h)
         let title = s.title(MAIN[i])
-        let m = marrow.UiV2.sense("vein.view.${MAIN[i]}", marrow.UiRole.Button, title, at)
+        let m = marrow.Ui.sense("vein.view.${MAIN[i]}", marrow.UiRole.Button, title, at)
         let on = s.layer == MAIN[i]
         plate(at, on, m)
         let inner = marrow.rect(at.x + 1.0, at.y + 1.0, at.w - 2.0, if low { at.h - 2.0 } else { at.h - 13.0 })
         let tall = (inner.h / inner.w * THUMB.to_f32()).min(THUMB.to_f32())
         s.views.draw(marrow.rect((i * THUMB).to_f32(), (THUMB.to_f32() - tall) * 0.5, THUMB.to_f32(), tall), inner)
         if !low { label("", title, at.x + ((at.w - long(title)) * 0.5).max(1.0), at.y + at.h - 10.0, if on { WARM } else if m.hovered { WHITE } else { FAINT }) }
-        if low && m.hovered { marrow.UiV2.tooltip("vein.view.tip", title) }
+        if low && m.hovered { marrow.Ui.tooltip("vein.view.tip", title) }
         if m.clicked { picked = .Some(MAIN[i].clone()) }
     }
     let at = marrow.rect(r.x + 6.0 * wide, r.y, 28.0, r.h)
@@ -38,7 +38,7 @@ priv fn Screen.title(s: Screen, name: str) -> str {
 }
 
 /// The list behind "More", which stands on its button. Views that nothing fills are left out.
-priv fn Screen.others(s: Screen, above: marrow.Rect) -> Option<str> needs { marrow.UiV2 } {
+priv fn Screen.others(s: Screen, above: marrow.Rect) -> Option<str> needs { marrow.Ui } {
     let list: Vec<(str, str)> = [(v.name.clone(), v.title.clone()) for v in s.layers if !has_button(v.name) && !s.unfilled.contains(v.name) && !(v.near && s.step > s.cell)]
     if list.is_empty() { return .None }
     let high = list.len().to_f32() * 13.0 + 6.0
@@ -49,7 +49,7 @@ priv fn Screen.others(s: Screen, above: marrow.Rect) -> Option<str> needs { marr
     for i in 0..list.len() {
         let (name, title) = list[i].clone()
         let row = marrow.rect(r.x + 3.0, r.y + 3.0 + i.to_f32() * 13.0, r.w - 6.0, 13.0)
-        let m = marrow.UiV2.sense("vein.view.$name", marrow.UiRole.Button, title, row)
+        let m = marrow.Ui.sense("vein.view.$name", marrow.UiRole.Button, title, row)
         if m.hovered { flat(row, 0xFFFFFF20) }
         label("", title, row.x + 4.0, row.y + 3.0, if s.layer == name { WARM } else { INK })
         if m.clicked { picked = .Some(name) }

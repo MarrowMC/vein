@@ -2,9 +2,11 @@ Mod {
     id: "vein"
     name: "Vein"
     version: "0.1.0"
+    sdk: "^0.3.20"
     side: .Both
-    mc: ["26.1.2"]
-    caps: [.Gen, .Hud, .Input, .Net, .Render, .WorldRead, .WorldWrite]
-    hooks: [.Background, .ChunkGen, .ClientTick, .Hud2d, .Init, .Input, .PlayerJoin, .Shutdown, .WorldRenderInstanced]
+    mc: ["26.4.1"]
+    caps: [.Gen, .Hud, .Input, .Net, .Render, .Save, .WorldRead, .WorldWrite]
+    hooks: [.Init, .Shutdown, .WorldLoad, .WorldSave, .ChunkNoise, .PlayerJoin, .ClientTick, .FrameBegin, .Hud2d, .Input]
+    client_config: ["horizon_budget_ms"]
     deps: []
 }

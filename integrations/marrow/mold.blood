@@ -1,63 +1,303 @@
-namespace vein.marrow
+namespace vein_marrow
 
-/// Turns sheets into meshes. Use one again for each sheet, so that nothing is allocated.
+/// Turns horizon sheets into persistent 16-byte `LOD_FMT_QUAD_V16` vertex streams.
+/// Reuse one `Mold` across sheets so `layers == 1` sheets perform zero heap allocations.
 pub struct Mold {
-    /// Vertices as Marrow takes them: place (3 x f32), normal and tangent (4 x i16), texture place (2 x u16), joints and
-    /// weights (4 x u8 each).
-    pub verts: Vec<u8>
-    pub indices: Vec<u32>
-    /// `Sheet.top` at each point of the sheet.
-    priv top: Vec<f32>
+    /// Packed `LodVertex16` quads for `LOD_PASS_OPAQUE` (ground, foliage, skirts, and elevated spans).
+    pub opaque: Vec<u8>
+    /// Packed `LodVertex16` quads for `LOD_PASS_TRANSLUCENT` (water surfaces).
+    pub water: Vec<u8>
+    /// World-space Y origin of the most recently cast sheet (before any wide-land sink offset).
+    pub origin_y: f32
+    /// Vertical scale in blocks per `u16` local Y unit.
+    pub scale_y: f32
+    /// Highest local Y in blocks above `origin_y`.
+    pub max_local_y: f32
+    /// Ground-plus-plant height at each point of the sheet.
+    priv land: Vec<f32>
 }
 
 /// Squares along one side of a sheet.
 const ACROSS: u64 = vein.horizon.SIDE - 2 * vein.horizon.PAD - 1
-const VERTEX: u64 = 32
-const QUADS: u64 = ACROSS * ACROSS + 4 * ACROSS
-/// The game's water over sand, and over the dark.
+/// Opaque quads in a single-layer sheet (surface plus four edge skirts).
+const BASE_QUADS: u64 = ACROSS * ACROSS + 4 * ACROSS
+/// Water colour over shallows and over deep water (`0xRRGGBB`).
 const SHOAL: u32 = 0x59709a
 const DEEP: u32 = 0x1f3a70
+/// Alpha for translucent LOD water surfaces.
+const WATER_ALPHA: u8 = 200
 /// Depth in blocks at which water is as dark as it gets.
 const DARK_DEPTH: f32 = 15.0
+/// Finest vertical quantization unit in blocks.
+const MIN_SCALE_Y: f32 = 0.0625
 
-/// A corner of a square: its point on the sheet, and how far below the surface it lies.
-@derive(Copy) priv struct Corner { i: u64, k: u64, down: f32 }
-
+/// Creates a reusable `Mold` pre-sized for single-layer sheets.
 pub fn Mold.new() -> Mold {
-    let verts = std.Vec.filled<u8>(QUADS * 4 * VERTEX, 0)
-    for v in 0..QUADS * 4 {
-        // Straight up, also on the walls, which then match the land they hang from.
-        verts[v * VERTEX + 14] = 0xff
-        verts[v * VERTEX + 15] = 0x7f
-        verts[v * VERTEX + 28] = 255
+    Mold {
+        opaque: Vec.with_capacity(BASE_QUADS * marrow.LOD_QUAD_BYTES)
+        water: Vec.with_capacity(ACROSS * ACROSS * marrow.LOD_QUAD_BYTES)
+        origin_y: 0.0
+        scale_y: MIN_SCALE_Y
+        max_local_y: 0.0
+        land: std.Vec.filled<f32>(vein.horizon.SIDE * vein.horizon.SIDE, 0.0)
     }
-    let indices: Vec<u32> = Vec.with_capacity(QUADS * 6)
-    for q in 0..QUADS { for c in [0u32, 1, 2, 0, 2, 3] { indices.push(q.to_u32() * 4 + c) } }
-    Mold { verts: move verts, indices: move indices, top: std.Vec.filled<f32>(vein.horizon.SIDE * vein.horizon.SIDE, 0.0) }
 }
 
-/// Makes `verts` the surface of `s`, seen from the sheet's corner at height 0. Walls hang from its edges to well under
-/// the ground, because the sheet beside it may be coarser, or without this one's woods, and leave a gap.
+/// Fills `opaque` and `water` with `LOD_FMT_QUAD_V16` quads for `s` (CCW winding: 0,1,2 and 2,3,0).
 pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
     let side = vein.horizon.SIDE
-    for k in 0..side { for i in 0..side { m.top[k * side + i] = s.top(i, k) } }
+    let pad = vein.horizon.PAD
     let step = s.at.step.to_f32()
     let hang = step * 8.0 + 16.0 + most_rise(s)
-    let q: u64 = 0
-    for k in 0..ACROSS {
-        for i in 0..ACROSS {
-            let paint = place_of(m.color(s, i, k))
-            m.quad(q, step, paint, [Corner { i, k, down: 0.0 }, Corner { i, k: k + 1, down: 0.0 }, Corner { i: i + 1, k: k + 1, down: 0.0 }, Corner { i: i + 1, k, down: 0.0 }])
-            q += 1
+    let lo_y = std.f32.MAX
+    let hi_y = 0.0 - std.f32.MAX
+    for k in 0..side {
+        for i in 0..side {
+            let h = s.height(i, k) + s.rise(i, k)
+            m.land[k * side + i] = h
+            let w = s.water(i, k)
+            lo_y = lo_y.min(h)
+            hi_y = hi_y.max(h)
+            if w > h { hi_y = hi_y.max(w) }
         }
     }
-    for n in 0..ACROSS {
-        m.wall(q, step, hang, place_of(m.color(s, n, 0)), n, 0, n + 1, 0)
-        m.wall(q + 1, step, hang, place_of(m.color(s, n, ACROSS - 1)), n + 1, ACROSS, n, ACROSS)
-        m.wall(q + 2, step, hang, place_of(m.color(s, 0, n)), 0, n + 1, 0, n)
-        m.wall(q + 3, step, hang, place_of(m.color(s, ACROSS - 1, n)), ACROSS, n, ACROSS, n + 1)
-        q += 4
+    lo_y -= hang
+    let has_spans = s.layers() >= 2
+    if has_spans {
+        for k in 0..ACROSS {
+            for i in 0..ACROSS {
+                if s.span(i + pad, k + pad) is .Some(sp) {
+                    if sp.high > sp.low {
+                        lo_y = lo_y.min(sp.low)
+                        hi_y = hi_y.max(sp.high)
+                    }
+                }
+            }
+        }
     }
+    let span_y = (hi_y - lo_y).max(1.0)
+    m.origin_y = lo_y
+    m.scale_y = (span_y / 65535.0).max(MIN_SCALE_Y)
+    m.max_local_y = span_y
+    m.opaque.clear()
+    m.water.clear()
+
+    let up = marrow.lod_oct_encode(0.0, 1.0, 0.0)
+    for k in 0..ACROSS {
+        for i in 0..ACROSS {
+            let x = i + pad
+            let z = k + pad
+            let y00 = m.land[z * side + x]
+            let y01 = m.land[(z + 1) * side + x]
+            let y11 = m.land[(z + 1) * side + x + 1]
+            let y10 = m.land[z * side + x + 1]
+            let run = 2.0 * step
+            let nx = (m.land[z * side + x - 1] - m.land[z * side + x + 1]) / run
+            let nz = (m.land[(z - 1) * side + x] - m.land[(z + 1) * side + x]) / run
+            let norm = marrow.lod_oct_encode(nx, 1.0, nz)
+            let rise = s.rise(x, z)
+            let mat = if rise > 0.0 { marrow.LOD_MAT_FOLIAGE } else { marrow.LOD_MAT_SOLID }
+            let rgba = pack_rgb(s.color(x, z), 255)
+            let x0 = i.to_u16()
+            let x1 = (i + 1).to_u16()
+            let z0 = k.to_u16()
+            let z1 = (k + 1).to_u16()
+            push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
+                x0, y00, z0, x0, y01, z1, x1, y11, z1, x1, y10, z0)
+
+            let wl = s.water(x, z)
+            let depth = wl - s.height(x, z)
+            if depth > 0.0 && rise == 0.0 {
+                let wrgb = vein.look.blend(SHOAL, DEEP, (depth / DARK_DEPTH).min(1.0).sqrt())
+                let wrgba = pack_rgb(wrgb, WATER_ALPHA)
+                push_quad(mut m.water, m.origin_y, m.scale_y, up, wrgba, marrow.LOD_MAT_WATER,
+                    x0, wl, z0, x0, wl, z1, x1, wl, z1, x1, wl, z0)
+            }
+        }
+    }
+
+    // Outer skirts hide T-junctions against coarser neighbouring sheets.
+    let n_neg_z = marrow.lod_oct_encode(0.0, 0.0, -1.0)
+    let n_pos_z = marrow.lod_oct_encode(0.0, 0.0, 1.0)
+    let n_neg_x = marrow.lod_oct_encode(-1.0, 0.0, 0.0)
+    let n_pos_x = marrow.lod_oct_encode(1.0, 0.0, 0.0)
+    for n in 0..ACROSS {
+        m.skirt(n, 0, n + 1, 0, hang, n_neg_z, pack_rgb(s.color(n + pad, pad), 255))
+        m.skirt(n + 1, ACROSS, n, ACROSS, hang, n_pos_z, pack_rgb(s.color(n + pad, ACROSS - 1 + pad), 255))
+        m.skirt(0, n + 1, 0, n, hang, n_neg_x, pack_rgb(s.color(pad, n + pad), 255))
+        m.skirt(ACROSS, n, ACROSS, n + 1, hang, n_pos_x, pack_rgb(s.color(ACROSS - 1 + pad, n + pad), 255))
+    }
+
+    if has_spans {
+        m.cast_spans(s, up, n_neg_z, n_pos_z, n_neg_x, n_pos_x)
+    }
+}
+
+/// Emits top, bottom, and exposed vertical side quads for elevated `.Structure` spans (`layers >= 2`).
+priv fn Mold.cast_spans(
+    mut m: Mold,
+    s: vein.horizon.Sheet,
+    n_up: (i8, i8),
+    n_neg_z: (i8, i8),
+    n_pos_z: (i8, i8),
+    n_neg_x: (i8, i8),
+    n_pos_x: (i8, i8),
+) {
+    let pad = vein.horizon.PAD
+    let n_down = marrow.lod_oct_encode(0.0, -1.0, 0.0)
+    let mat = marrow.LOD_MAT_SOLID
+    for k in 0..ACROSS {
+        for i in 0..ACROSS {
+            let x = i + pad
+            let z = k + pad
+            let .Some(sp) = s.span(x, z) else { continue }
+            if sp.high <= sp.low { continue }
+            let rgba = pack_rgb(sp.color, 255)
+            let x0 = i.to_u16()
+            let x1 = (i + 1).to_u16()
+            let z0 = k.to_u16()
+            let z1 = (k + 1).to_u16()
+            // Top (+Y, CCW from above) and bottom (-Y, CCW from below).
+            push_quad(mut m.opaque, m.origin_y, m.scale_y, n_up, rgba, mat,
+                x0, sp.high, z0, x0, sp.high, z1, x1, sp.high, z1, x1, sp.high, z0)
+            push_quad(mut m.opaque, m.origin_y, m.scale_y, n_down, rgba, mat,
+                x0, sp.low, z0, x1, sp.low, z0, x1, sp.low, z1, x0, sp.low, z1)
+            // Vertical sides only where the adjacent cell does not fully cover [sp.low, sp.high].
+            let nb_nz: Option<vein.horizon.Span> = if k > 0 { s.span(x, z - 1) } else { .None }
+            let nb_pz: Option<vein.horizon.Span> = if k + 1 < ACROSS { s.span(x, z + 1) } else { .None }
+            let nb_nx: Option<vein.horizon.Span> = if i > 0 { s.span(x - 1, z) } else { .None }
+            let nb_px: Option<vein.horizon.Span> = if i + 1 < ACROSS { s.span(x + 1, z) } else { .None }
+            m.span_side(sp, nb_nz, x0, z0, x1, z0, n_neg_z, rgba, mat)
+            m.span_side(sp, nb_pz, x1, z1, x0, z1, n_pos_z, rgba, mat)
+            m.span_side(sp, nb_nx, x0, z1, x0, z0, n_neg_x, rgba, mat)
+            m.span_side(sp, nb_px, x1, z0, x1, z1, n_pos_x, rgba, mat)
+        }
+    }
+}
+
+priv fn Mold.span_side(
+    mut m: Mold,
+    sp: vein.horizon.Span,
+    nb: Option<vein.horizon.Span>,
+    x0: u16,
+    z0: u16,
+    x1: u16,
+    z1: u16,
+    norm: (i8, i8),
+    rgba: u32,
+    mat: u8,
+) {
+    let .Some(other) = nb else {
+        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
+            x0, sp.high, z0, x1, sp.high, z1, x1, sp.low, z1, x0, sp.low, z0)
+        return
+    }
+    if other.high <= other.low || other.high <= sp.low || other.low >= sp.high {
+        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
+            x0, sp.high, z0, x1, sp.high, z1, x1, sp.low, z1, x0, sp.low, z0)
+        return
+    }
+    if sp.high > other.high {
+        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
+            x0, sp.high, z0, x1, sp.high, z1, x1, other.high, z1, x0, other.high, z0)
+    }
+    if sp.low < other.low {
+        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
+            x0, other.low, z0, x1, other.low, z1, x1, sp.low, z1, x0, sp.low, z0)
+    }
+}
+
+priv fn Mold.skirt(mut m: Mold, i0: u64, k0: u64, i1: u64, k1: u64, hang: f32, norm: (i8, i8), rgba: u32) {
+    let side = vein.horizon.SIDE
+    let pad = vein.horizon.PAD
+    let y0 = m.land[(k0 + pad) * side + i0 + pad]
+    let y1 = m.land[(k1 + pad) * side + i1 + pad]
+    let x0 = i0.to_u16()
+    let z0 = k0.to_u16()
+    let x1 = i1.to_u16()
+    let z1 = k1.to_u16()
+    push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, marrow.LOD_MAT_SOLID,
+        x0, y0, z0, x1, y1, z1, x1, y1 - hang, z1, x0, y0 - hang, z0)
+}
+
+/// Builds the `LodRegionDesc` for the most recently cast sheet and render pass.
+pub fn Mold.desc(m: Mold, id: u64, at: vein.horizon.Square, pass: u8, hidden: bool, sink_y: f32) -> marrow.LodRegionDesc {
+    let wide = at.wide().to_f32()
+    let flags = marrow.LOD_FLAG_AUTO_SEAM_MASK | (if hidden { marrow.LOD_FLAG_HIDDEN } else { 0u8 })
+    marrow.LodRegionDesc {
+        id
+        dim: OVERWORLD
+        pass
+        format: marrow.LOD_FMT_QUAD_V16
+        lod_level: lod_level_of(at.step)
+        flags
+        origin_x: (at.cx * at.wide()).to_f64()
+        origin_y: (m.origin_y - sink_y).to_f64()
+        origin_z: (at.cz * at.wide()).to_f64()
+        scale_xz: at.step.to_f32()
+        scale_y: m.scale_y
+        aabb_min: [0.0, 0.0, 0.0]
+        aabb_max: [wide, m.max_local_y, wide]
+        min_dist: 0.0
+        max_dist: 0.0
+    }
+}
+
+@inline
+priv fn lod_level_of(step: i64) -> u8 {
+    let s = if step > 1 { step } else { 1 }
+    let lvl: u32 = 0
+    while s > 1 && lvl < 255 {
+        s = s >> 1
+        lvl += 1
+    }
+    lvl.to_u8()
+}
+
+@inline
+priv fn pack_rgb(rgb: u32, alpha: u8) -> u32 {
+    marrow.lod_pack_rgba8(((rgb >> 16) & 255).to_u8(), ((rgb >> 8) & 255).to_u8(), (rgb & 255).to_u8(), alpha)
+}
+
+@inline
+priv fn pack_y(y: f32, origin_y: f32, scale_y: f32) -> u16 {
+    ((y - origin_y) / scale_y + 0.5).max(0.0).min(65535.0).to_u16()
+}
+
+@inline
+priv fn push_quad(
+    mut out: Vec<u8>,
+    origin_y: f32,
+    scale_y: f32,
+    norm: (i8, i8),
+    rgba: u32,
+    mat_kind: u8,
+    x0: u16, y0: f32, z0: u16,
+    x1: u16, y1: f32, z1: u16,
+    x2: u16, y2: f32, z2: u16,
+    x3: u16, y3: f32, z3: u16,
+) {
+    let buf = [0u8; 64]
+    let pts: [(u16, f32, u16); 4] = [(x0, y0, z0), (x1, y1, z1), (x2, y2, z2), (x3, y3, z3)]
+    for n in 0..4 {
+        let (px, py, pz) = pts[n]
+        let v = marrow.LodVertex16 {
+            x: px
+            y: pack_y(py, origin_y, scale_y)
+            z: pz
+            oct_nx: norm.0
+            oct_ny: norm.1
+            rgba
+            block_light: 0
+            sky_light: 15
+            ao: 255
+            emissive: 0
+            mat_kind
+            flags: 0
+        }
+        let _ = marrow.lod_vertex16_pack_into(v, mut buf, n * 16)
+    }
+    out.push_bytes(buf)
 }
 
 /// How far the highest plant at the sheet's edges rises.
@@ -67,39 +307,4 @@ priv fn most_rise(s: vein.horizon.Sheet) -> f32 {
     let hi = lo + ACROSS
     for n in lo..=hi { most = most.max(s.rise(n, lo)).max(s.rise(n, hi)).max(s.rise(lo, n)).max(s.rise(hi, n)) }
     most
-}
-
-priv fn Mold.wall(mut m: Mold, q: u64, step: f32, hang: f32, paint: u32, i0: u64, k0: u64, i1: u64, k1: u64) {
-    m.quad(q, step, paint, [Corner { i: i0, k: k0, down: 0.0 }, Corner { i: i1, k: k1, down: 0.0 }, Corner { i: i1, k: k1, down: hang }, Corner { i: i0, k: k0, down: hang }])
-}
-
-priv fn Mold.quad(mut m: Mold, q: u64, step: f32, paint: u32, corners: [Corner; 4]) {
-    for n in 0..4 {
-        let c = corners[n]
-        let at = (q * 4 + n) * VERTEX
-        let y = m.top[(c.k + vein.horizon.PAD) * vein.horizon.SIDE + c.i + vein.horizon.PAD] - c.down
-        put(mut m.verts, at, (c.i.to_f32() * step).to_bits())
-        put(mut m.verts, at + 4, y.to_bits())
-        put(mut m.verts, at + 8, (c.k.to_f32() * step).to_bits())
-        put(mut m.verts, at + 20, paint)
-    }
-}
-
-/// Colour of a square of the sheet. The game lights the top of a block fully and its sides less, and a slope shows as
-/// much of its sides as it is steep.
-priv fn Mold.color(m: Mold, s: vein.horizon.Sheet, i: u64, k: u64) -> u32 {
-    let side = vein.horizon.SIDE
-    let x = i + vein.horizon.PAD
-    let z = k + vein.horizon.PAD
-    let at = z * side + x
-    let depth = s.water(x, z) - s.height(x, z)
-    if depth > 0.0 && s.rise(x, z) == 0.0 { return vein.look.blend(SHOAL, DEEP, (depth / DARK_DEPTH).min(1.0).sqrt()) }
-    let run = 2.0 * s.at.step.to_f32()
-    let dx = (m.top[at + 1] - m.top[at - 1]).abs() / run
-    let dz = (m.top[at + side] - m.top[at - side]).abs() / run
-    vein.look.shade(s.color(x, z), (1.0 + dx * 0.6 + dz * 0.8) / (1.0 + dx + dz))
-}
-
-priv fn put(mut to: Vec<u8>, at: u64, word: u32) {
-    for b in 0..4 { to[at + b] = ((word >> (b * 8).to_u32()) & 255).to_u8() }
 }

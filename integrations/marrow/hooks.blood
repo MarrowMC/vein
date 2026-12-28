@@ -1,97 +1,96 @@
-namespace vein.marrow
+namespace vein_marrow
 
-/// The key that opens the setup screen in a world and closes it again.
+/// The key that toggles the in-game preview screen.
 const KEY: u32 = marrow.KEY_V
 const SCREEN_ID: u16 = 0x7665
-/// Client ticks the game may take to open the screen, or a world of its own to tell its seed.
+/// Client ticks the game may take to open the local screen or deliver a greeting.
 const PATIENCE: u32 = 20
-
 const CHANNEL: str = "vein:greeting"
 
-/// Marrow calls this once, when the mod loads.
-pub fn on_init() needs { marrow.Core } { marrow.Core.state_handle_set(client_open()) }
-
-/// Marrow calls this once, before the mod goes.
-pub fn on_shutdown() needs { marrow.Core, marrow.GpuV2 } {
-    let state = marrow.Core.state_handle_get()
-    if state == 0 { return }
-    marrow.Core.state_handle_set(0)
-    let _ = with_far(far_of(state)) { mut f => f.clear() }
-    client_close(state)
+/// Initializes Vein when the mod loads (client and server state slots are claimed lazily per domain).
+pub fn on_init() needs { marrow.Core } {
+    marrow.Core.log(.Info, "vein: initialized for 26.4.1")
 }
 
-/// The server tells who joins which world this is.
-pub fn on_player_join() needs { marrow.Core, marrow.Net } {
-    let g = Greeting { land: vein.horizon.LAND, seed: marrow.Core.rng_seed(), settings: settings(kept_here(), FLOOR, CEILING) }
+/// Releases client and server state before the mod unloads.
+pub fn on_shutdown() needs { marrow.Core } {
+    client_drop()
+    server_drop()
+}
+
+/// Tells each joining player the server's seed and effective Vein settings so distant land matches.
+pub fn on_player_join() needs { marrow.Core, marrow.Data, marrow.Net, marrow.Save } {
+    let (seed, cfg) = server_greeting_info()
+    let g = Greeting { land: vein.horizon.LAND, seed, settings: move cfg }
     if !marrow.Net.send_player(marrow.Core.event_context().player_id, marrow.channel_hash(CHANNEL), g.write()) {
-        marrow.Core.log(.Warn, "a player was not told which world this is, and will see no distant land")
+        marrow.Core.log(.Warn, "vein: a player was not told which world this is, and will see no distant land")
     }
 }
 
-/// Learns which world this is, and opens and closes the screen.
-pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
-    let state = marrow.Core.state_handle_get()
-    if state == 0 { return }
-    let far = far_of(state)
-    listen(far)
-    let desk = desk_of(state)
-    let lost = std.sync.Shared.with_mutex(desk) { mut s =>
-        s.tick()
-        s.open && !s.making && s.own.is_none()
+/// Receives server greetings, toggles the preview screen, and runs budgeted horizon/preview work.
+pub fn on_client_tick() needs { marrow.Core, marrow.Gpu, marrow.Input, marrow.Net, marrow.Save, marrow.Ui } {
+    let .Some(lease) = marrow.state_claim_client<ClientState>() { ClientState.new() } else { return }
+    let l = move lease
+    listen(mut l.value.far)
+    l.value.screen.tick()
+    if l.value.screen.open && !l.value.screen.making && l.value.screen.own.is_none() {
+        if l.value.far.home() is .Some(g) { l.value.screen.belongs(g) }
     }
-    if lost {
-        let home = with_far(far) { mut f => f.home() } ?? .None
-        if home is .Some(g) { std.sync.Shared.with_mutex(desk) { mut s => s.belongs(g) } }
+    let budget = horizon_budget_ns()
+    if l.value.screen.open {
+        let _ = l.value.preview.step(mut l.value.screen, budget)
+    } else {
+        let _ = l.value.far.step(budget)
     }
-    std.sync.Shared.release_mutex(move desk)
+    marrow.state_release<ClientState>(move l)
 }
 
-/// Takes the greetings of a server. Asked every tick, since a game that is its own server calls no hook for it.
-priv fn listen(far: u64) needs { marrow.Core, marrow.Net } {
+/// Drains server greetings on `vein:greeting`.
+priv fn listen(mut far: Far) needs { marrow.Core, marrow.Net } {
     let bytes = [0u8; 4096]
     while marrow.Net.recv(marrow.channel_hash(CHANNEL), mut bytes) is .Some((_, long)) {
         let g: Option<Greeting> = if long.to_u64() <= bytes.len() { Greeting.read(bytes[0..long.to_u64()]) } else { .None }
         let same = if g is .Some(w) { w.land == vein.horizon.LAND } else { false }
-        if !same { marrow.Core.log(.Warn, "no distant land: this server runs another version of Vein, so yours would show land that is not there") }
-        let _ = with_far(far) { mut f => f.meet(if same { g.clone() } else { .None }) }
+        if !same {
+            marrow.Core.log(.Warn, "vein: no distant land: this server runs another version of Vein")
+        }
+        far.meet(if same { move g } else { .None })
     }
 }
 
-/// Draws the distant land.
-pub fn on_world_render_instanced() needs { marrow.Core, marrow.GpuV2, marrow.WorldRead } {
-    let state = marrow.Core.state_handle_get()
-    if state != 0 { let _ = with_far(far_of(state)) { mut f => f.show() } }
+/// Syncs ready distant-terrain sheets to `Gpu.lod_*`, refreshes visibility, and updates far plane and fog.
+pub fn on_frame_begin() needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
+    if marrow.state_try_claim_client<ClientState>() is .Ready { lease } {
+        let l = move lease
+        l.value.far.show()
+        marrow.state_release<ClientState>(move l)
+    }
 }
 
-/// Draws the screen while it is open.
-pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.GpuV2, marrow.Input } {
-    let state = marrow.Core.state_handle_get()
-    if state == 0 { return }
-    let desk = desk_of(state)
-    std.sync.Shared.with_mutex(desk) { mut s => if s.open { s.draw() } else { s.invite() } }
-    std.sync.Shared.release_mutex(move desk)
+/// Draws the in-game preview screen while it is open.
+pub fn on_hud_2d() needs { marrow.Core, marrow.Gpu, marrow.Input, marrow.Ui } {
+    if marrow.state_try_claim_client<ClientState>() is .Ready { lease } {
+        let l = move lease
+        if l.value.screen.open { l.value.screen.draw() }
+        marrow.state_release<ClientState>(move l)
+    }
 }
 
-priv fn Screen.tick(mut s: Screen) needs { marrow.Core, marrow.Input, marrow.WorldRead, marrow.WorldWrite } {
-    s.page = page_seed().is_some()
-    if s.page || s.making { return s.tick_page() }
+priv fn Screen.tick(mut s: Screen) needs { marrow.Gpu, marrow.Input, marrow.Ui } {
     let down = marrow.Input.key_down(KEY)
     let pressed = !s.key && !s.typing && (down || marrow.Input.key_just_pressed(KEY))
     s.key = down
     if s.open {
         s.ticks += 1
-        // Escape closes the game's side of the screen by itself.
-        let gone = s.ticks > PATIENCE && !marrow.Core.gui_screen_open()
-        let leave = pressed || s.leaving
-        if leave && !gone { let _ = marrow.WorldWrite.close_screen() }
+        let gone = s.ticks > PATIENCE && !marrow.Ui.gui_screen_open()
+        let leave = pressed || s.leaving || marrow.Input.key_just_pressed(marrow.KEY_ESCAPE)
+        if leave && !gone { let _ = marrow.Ui.close_local_screen() }
         if leave || gone { s.hide() }
         return
     }
-    if !SCREEN || !pressed || marrow.Core.gui_screen_open() { return }
-    // `player_pos` stays at 0, 0 in a client tick of the real game.
-    let at = marrow.Core.camera_pose()
-    let who = marrow.Core.event_context().player_id
-    if marrow.WorldWrite.open_screen(if who == 0 { 1 } else { who }, SCREEN_ID, marrow.WorldRead.player_dim(), 0, 0, 0) {
+    if !SCREEN || !pressed || marrow.Ui.gui_screen_open() { return }
+    let at = marrow.Gpu.camera_pose()
+    if marrow.Ui.open_local_screen(SCREEN_ID) {
         s.show(Place { x: at.x.floor().to_i64(), z: at.z.floor().to_i64() })
     }
 }

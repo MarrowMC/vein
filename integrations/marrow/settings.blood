@@ -1,30 +1,89 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// The one dimension that Vein makes.
 const DIMENSION: str = "minecraft:overworld"
-/// Lowest and highest block of the dimension that goes with this mod.
+/// Marrow's numeric ID for the overworld.
+const OVERWORLD: i32 = 0
+/// Lowest and highest block of the dimension type bundled with this mod.
 const FLOOR: i64 = -2032
 const CEILING: i64 = 2032
 /// Tells the settings that Vein keeps with a world from those of other mods.
 const OWN: str = "Vein"
+/// `marrow.Save` blob key for persisted per-world Vein settings ("veinset1").
+const SETTINGS_BLOB_KEY: u64 = 0x7665_696E_7365_7431
+/// Maximum persisted settings blob size in bytes.
+const SETTINGS_MAX_BYTES: u64 = 65536
 
-/// Settings as they are kept with a world: a line for each, which a profile may hold too.
-fn written(settings: Map<str, f32>) -> str {
+/// Settings as they are kept with a world, sorted by key for deterministic saves.
+fn written(map: Map<str, f32>) -> str {
+    let keys = map.keys_view().to_vec()
+    keys.sort()
     let out = "# $OWN\n"
-    settings.for_each { key, v => out.push("$key = $v\n") }
+    for key in keys {
+        if map.lookup(key) is .Some(v) {
+            out.push("$key = $v\n")
+        }
+    }
     out
 }
 
-/// The settings in what was kept with a world, for a dimension from `floor` to `ceiling`. Text of another mod, or none,
-/// leaves everything to the world's own character.
-fn settings(kept: [u8], floor: i64, ceiling: i64) -> Map<str, f32> {
+/// Strips an optional leading UTF-8 BOM (`0xEF 0xBB 0xBF`).
+priv fn strip_bom(raw: [u8]) -> [u8] from { raw } {
+    if raw.len() >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF {
+        raw[3..]
+    } else {
+        raw
+    }
+}
+
+/// Parses persisted world settings (accepting optional UTF-8 BOM, CRLF or LF, and whitespace around `=`),
+/// appending human-readable diagnostics for anything rejected or ignored.
+fn parse_settings(kept: [u8], floor: i64, ceiling: i64, mut warnings: Vec<str>) -> Map<str, f32> {
     let out: Map<str, f32> = Map.new()
-    let text = std.text.from_utf8_slice(kept) catch { std.Malformed => "" }
-    if text.starts_with("# $OWN\n") {
-        for line in text.lines() {
-            let at = line.find(" = ") catch { NotFound => continue }
-            let v = std.num.parse_f64(line[at + 3..]) catch { std.Malformed => continue }
-            out.insert(line[..at].clone(), v.to_f32())
+    let body = strip_bom(kept)
+    if !body.is_empty() {
+        let decoded: Option<str> = try { .Some(std.text.from_utf8_slice(body)?) } catch { std.Malformed { .. } => .None }
+        if decoded is .Some(text) {
+            let lines = text.lines()
+            let saw_header = false
+            let line_no: u64 = 0
+            for raw_line in lines {
+                line_no += 1
+                let line = raw_line.trim()
+                if !saw_header {
+                    if line.is_empty() { continue }
+                    if line == "# $OWN" {
+                        saw_header = true
+                        continue
+                    }
+                    warnings.push("ignored saved world settings: expected '# $OWN' header on line $line_no")
+                    break
+                }
+                if line.is_empty() || line.starts_with("#") { continue }
+                let at = line.find("=") catch { NotFound => {
+                    warnings.push("ignored malformed setting on line $line_no: missing '='")
+                    continue
+                } }
+                let key = line[..at].trim()
+                let val_str = line[at + 1..].trim()
+                if key.is_empty() {
+                    warnings.push("ignored malformed setting on line $line_no: empty key")
+                    continue
+                }
+                let parsed: Option<f64> = try { .Some(std.num.parse_f64(val_str)?) } catch { std.Malformed { .. } => .None }
+                let .Some(v64) = parsed else {
+                    warnings.push("ignored setting '$key' on line $line_no: '$val_str' is not a number")
+                    continue
+                }
+                let v = v64.to_f32()
+                if !std.f32.is_finite(v) {
+                    warnings.push("ignored setting '$key' on line $line_no: value is not finite")
+                    continue
+                }
+                out.insert(key.clone(), v)
+            }
+        } else {
+            warnings.push("ignored saved world settings: not valid UTF-8")
         }
     }
     out.insert("world.floor", floor.to_f32())
@@ -32,26 +91,41 @@ fn settings(kept: [u8], floor: i64, ceiling: i64) -> Map<str, f32> {
     out
 }
 
+/// The settings in what was kept with a world, for a dimension from `floor` to `ceiling`.
+fn settings(kept: [u8], floor: i64, ceiling: i64) -> Map<str, f32> {
+    let ignored: Vec<str> = []
+    parse_settings(kept, floor, ceiling, mut ignored)
+}
+
 /// The lowest and the highest block of a world are the game's to choose.
 fn decided(knob: str) -> bool { knob == "world.floor" || knob == "world.ceiling" }
 
 /// Settings without the ones that the game decides.
-fn in_game(settings: Map<str, f32>) -> Map<str, f32> {
+fn in_game(map: Map<str, f32>) -> Map<str, f32> {
     let out: Map<str, f32> = Map.new()
-    settings.for_each { key, v => if !decided(key) { out.insert(key.clone(), v) } }
+    map.for_each { key, v => if !decided(key) { out.insert(key.clone(), v) } }
     out
 }
 
-/// The game's world with these settings. One that this Vein lacks is left out.
-fn world_with(seed: u64, settings: Map<str, f32>) -> Option<vein.World> needs { vein.Pipeline } {
-    let known = settings.clone()
+/// Opens the world with `map`, dropping unknown or out-of-range keys and recording each one in `warnings`.
+fn world_with_warnings(seed: u64, map: Map<str, f32>, mut warnings: Vec<str>) -> Option<(vein.World, Map<str, f32>)> needs { vein.Pipeline } {
+    let known = map.clone()
     loop {
         let w = vein.engine.open(DIMENSION, seed, known.clone()) catch {
-            vein.engine.BadSetting { key, .. } => {
+            vein.engine.BadSetting { key, why } => {
+                warnings.push("ignored setting '$key': $why")
                 if decided(key) || known.remove(key).is_none() { return .None }
                 continue()
             }
         }
-        return .Some(move w)
+        return .Some((move w, move known))
     }
+}
+
+/// Opens the world with `map`, logging any rejected settings through `marrow.Core`.
+fn world_with_logged(seed: u64, map: Map<str, f32>) -> Option<(vein.World, Map<str, f32>)> needs { vein.Pipeline, marrow.Core } {
+    let warnings: Vec<str> = []
+    let got = world_with_warnings(seed, map, mut warnings)
+    for msg in warnings { marrow.Core.log(.Warn, "vein: $msg") }
+    got
 }

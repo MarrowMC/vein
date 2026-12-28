@@ -1,33 +1,33 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// The world the pictures of the presets are taken from.
 const SAMPLE_SEED: u64 = 12345
 
 /// Takes the picture of the next preset that has none. False when all have one.
-fn sample(desk: std.sync.Shared<std.sync.Mutex<Screen>>) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
-    let next: Option<(u64, u64, Map<str, f32>)> = std.sync.Shared.with_mutex(desk) { mut s =>
-        if s.sampled == s.presets.len() { .None } else { .Some((s.sampled, s.presets.len(), in_game(s.presets[s.sampled].settings))) }
-    }
-    let .Some((n, all, settings)) = next else { return false }
-    let px = try { sampled(settings)? } catch {
+fn sample(mut s: Screen) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
+    if s.sampled >= s.presets.len() { return false }
+    let n = s.sampled
+    let all = s.presets.len()
+    let cfg = in_game(s.presets[n].settings)
+    let px = try { sampled(cfg)? } catch {
         vein.engine.BadSetting { .. } => []
         vein.Unloaded { .. } => []
     }
-    std.sync.Shared.with_mutex(desk) { mut s =>
-        s.sampled += 1
-        if px.is_empty() { return }
-        if s.samples.px.is_empty() { s.samples = Picture { key: SAMPLES, wide: SAMPLE_WIDE * all, high: SAMPLE_HIGH, px: std.Vec.filled<u8>(SAMPLE_WIDE * all * SAMPLE_HIGH * 4, 0) } }
-        for y in 0..SAMPLE_HIGH {
-            for i in 0..SAMPLE_WIDE * 4 { s.samples.px[(y * all + n) * SAMPLE_WIDE * 4 + i] = px[y * SAMPLE_WIDE * 4 + i] }
-        }
-        s.samples.sent = false
+    s.sampled += 1
+    if px.is_empty() { return true }
+    if s.samples.px.is_empty() {
+        s.samples.set(SAMPLE_WIDE * all, SAMPLE_HIGH, std.Vec.filled<u8>(SAMPLE_WIDE * all * SAMPLE_HIGH * 4, 0))
     }
+    for y in 0..SAMPLE_HIGH {
+        for i in 0..SAMPLE_WIDE * 4 { s.samples.px[(y * all + n) * SAMPLE_WIDE * 4 + i] = px[y * SAMPLE_WIDE * 4 + i] }
+    }
+    s.samples.sent = false
     true
 }
 
 /// A block of the wide land round the start, 16 km across.
-priv fn sampled(settings: Map<str, f32>) -> Vec<u8> needs { vein.Pipeline, std.tasks.Tasks } fails { vein.engine.BadSetting, vein.Unloaded } {
-    let w = vein.engine.open("minecraft:overworld", SAMPLE_SEED, settings.clone())?
+priv fn sampled(cfg: Map<str, f32>) -> Vec<u8> needs { vein.Pipeline, std.tasks.Tasks } fails { vein.engine.BadSetting, vein.Unloaded } {
+    let w = vein.engine.open(DIMENSION, SAMPLE_SEED, cfg.clone())?
     let l = vein.Land.new(move w)
     let size = l.world.cell * 256
     let (start, view) = loop {

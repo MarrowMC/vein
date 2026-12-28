@@ -1,64 +1,276 @@
-namespace vein.marrow
+namespace vein_marrow
 
-/// Marrow calls this when a dimension opens, for each piece of each chunk, and when the dimension closes.
-pub fn on_chunk_gen() needs { marrow.ChunkGen, std.tasks.Tasks } {
-    let call = marrow.ChunkGen.call()
-    provide { vein.standard.Stages } {
-        match call.phase {
-            .Claim => if call.dim == marrow.chunk_dim_hash(DIMENSION) { claim(call) }
-            .Fill => fill(call)
-            .Release => close(call.state)
-            .None => {}
-        }
-    }
+/// Server-side world generation state anchored in Marrow's server state slot.
+struct ServerState {
+    /// `std.hot` shared box handle holding `vein.minecraft.Live`, or 0 before the first chunk.
+    live: u64 = 0
+    has_world: bool = false
+    seed: u64 = 0
+    min_y: i64 = FLOOR
+    height: i64 = 4064
+    /// Global block-state IDs indexed by `vein.minecraft.Palette` block numbers (0 is air).
+    block_palette: Vec<u32> = []
+    /// `xxh64("ns:path", 0)` biome hashes indexed by `vein.minecraft.Palette` biome numbers.
+    biome_palette: Vec<u64> = []
+    /// Raw saved settings bytes read from `marrow.Save` (or initial `world_settings` config).
+    raw_settings: Vec<u8> = []
+    settings_loaded: bool = false
+    /// Effective validated settings (including `world.floor` and `world.ceiling`) of the open world.
+    effective: Map<str, f32> = Map.new()
 }
 
-priv fn claim(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
-    // Without a world, Marrow leaves the dimension to the game.
-    let .Some(w) = world_of(call) else { return }
-    let p = vein.minecraft.Palette.new(w.catalog, { n => marrow.ChunkGen.add_block(n) }, { n => marrow.ChunkGen.add_biome(n) })
+priv fn ServerState.close_live(mut s: ServerState) {
+    if s.live != 0 {
+        let h = s.live
+        s.live = 0
+        if std.hot.try_box_into_inner<vein.minecraft.Live>(h) is .Some(l) { l.release() }
+    }
+    s.has_world = false
+    s.block_palette.clear()
+    s.biome_palette.clear()
+}
+
+/// Releases server-side world state on shutdown.
+fn server_drop() needs { marrow.Core } {
+    if marrow.state_try_claim_server<ServerState>() is .Ready { lease } {
+        let l = move lease
+        l.value.close_live()
+        marrow.state_release<ServerState>(move l)
+    }
+    marrow.state_drop_server<ServerState>()
+}
+
+/// Loads persisted Vein settings from `marrow.Save`, falling back to `world_settings` config on a fresh world.
+priv fn ServerState.load_settings(mut s: ServerState) needs { marrow.Core, marrow.Save } {
+    let probe = [0u8; 1]
+    let total = marrow.Save.load_blob(SETTINGS_BLOB_KEY, mut probe[0..0])
+    if total == -1 {
+        let cfg = marrow.Save.cfg_get("world_settings", "")
+        s.raw_settings = if cfg.is_empty() { [] } else { std.bytes.of_str(cfg) }
+        s.settings_loaded = true
+        return
+    }
+    if total < 0 {
+        marrow.Core.log(.Warn, "vein: could not read saved world settings yet (code $total)")
+        s.settings_loaded = false
+        return
+    }
+    let len = total.to_u64()
+    if len > SETTINGS_MAX_BYTES {
+        marrow.Core.log(.Warn, "vein: saved world settings blob is too large ($len bytes, max $SETTINGS_MAX_BYTES)")
+        s.raw_settings = []
+        s.settings_loaded = true
+        return
+    }
+    if len == 0 {
+        s.raw_settings = []
+        s.settings_loaded = true
+        return
+    }
+    let buf = Vec.filled<u8>(len, 0)
+    let got = marrow.Save.load_blob(SETTINGS_BLOB_KEY, mut buf.view_of_mut())
+    if got < 0 || got.to_u64() != len {
+        marrow.Core.log(.Warn, "vein: failed to read saved world settings (code $got)")
+        s.settings_loaded = false
+        return
+    }
+    s.raw_settings = move buf
+    s.settings_loaded = true
+}
+
+/// Resolves a Minecraft block-state string to its live global state ID with clean fallbacks.
+priv fn resolve_block_state(name: str, fallback_stone: u32) -> u32 needs { marrow.Core, marrow.WorldRead } {
+    if name == "minecraft:air" { return 0 }
+    if marrow.WorldRead.block_state_id(name) is .Some(id) { return id }
+    if (try name.find("[")) is .Ok(at) {
+        let base = name[..at].clone()
+        if marrow.WorldRead.block_state_id(base) is .Some(id) {
+            marrow.Core.log(.Warn, "vein: missing block state '$name', using default '$base'")
+            return id
+        }
+    }
+    marrow.Core.log(.Warn, "vein: missing block state '$name', using fallback stone")
+    fallback_stone
+}
+
+priv fn ServerState.ensure_world(mut s: ServerState, seed: u64, min_y: i64, height: i64) -> bool
+    needs { marrow.Core, marrow.Save, marrow.WorldRead, vein.Pipeline } {
+    if !s.settings_loaded { s.load_settings() }
+    if s.has_world && s.live != 0 && s.seed == seed && s.min_y == min_y && s.height == height {
+        return true
+    }
+    s.close_live()
+    let warnings: Vec<str> = []
+    let parsed = parse_settings(s.raw_settings, min_y, min_y + height, mut warnings)
+    for msg in warnings { marrow.Core.log(.Warn, "vein: $msg") }
+    let .Some((w, eff)) = world_with_logged(seed, parsed) else {
+        marrow.Core.log(.Error, "vein: could not open overworld (seed=$seed, min_y=$min_y, height=$height)")
+        return false
+    }
+    let stone = marrow.WorldRead.block_state_id("minecraft:stone") ?? 0
+    let bnames: Vec<str> = ["minecraft:air"]
+    let bstates: Vec<u32> = [0]
+    let binames: Vec<str> = []
+    let bihashes: Vec<u64> = []
+    let pal = vein.minecraft.Palette.new(
+        w.catalog,
+        { name =>
+            let found: Option<u16> = .None
+            for i in 0..bnames.len() { if bnames[i] == name { found = .Some(i.to_u16()); break } }
+            if found is .Some(idx) { idx } else {
+                let idx = bstates.len().to_u16()
+                bnames.push(name.clone())
+                bstates.push(resolve_block_state(name, stone))
+                idx
+            }
+        },
+        { name =>
+            let found: Option<u16> = .None
+            for i in 0..binames.len() { if binames[i] == name { found = .Some(i.to_u16()); break } }
+            if found is .Some(idx) { idx } else {
+                let idx = bihashes.len().to_u16()
+                binames.push(name.clone())
+                bihashes.push(std.hash.xxh64(name, 0))
+                idx
+            }
+        },
+    )
     let land = vein.Land.new(move w)
-    if call.wants_spawn {
-        if (try vein.engine.spawn(mut land)) is .Ok(s) { marrow.ChunkGen.spawn_at(s.x.to_i32(), s.z.to_i32()) }
-    }
-    match std.hot.try_box_new_shared(vein.minecraft.Live.open(move land, move p)) {
-        .Ok(state) => marrow.ChunkGen.claim(state)
-        .Err(l) => l.release()
-    }
-}
-
-/// The world with the settings kept in it, as high and as deep as the game has it.
-fn world_of(call: marrow.ChunkCall) -> Option<vein.World> needs { marrow.ChunkGen, vein.Pipeline } {
-    let bottom = call.world_min_y.to_i64()
-    world_with(call.seed, settings(kept_for_dimension(), bottom, bottom + call.world_height.to_i64()))
-}
-
-priv fn fill(call: marrow.ChunkCall) needs { marrow.ChunkGen, vein.Pipeline } {
-    let l = handle(call.state)
-    let x = call.chunk_x.to_i64()
-    let z = call.chunk_z.to_i64()
-    l.fill(x, z, call.min_y.to_i64(), call.sections.to_u64()) { s, blocks =>
-        let _ = if blocks.len() == 1 { marrow.ChunkGen.fill_blocks(s.to_u32(), blocks[0]) }
-            else { marrow.ChunkGen.set_blocks(s.to_u32(), blocks) }
-    }
-    let flat = l.biomes(x, z)
-    let cells = [0u16; 64]
-    for i in 0..64 { cells[i] = flat[i % 16] }
-    for s in 0..call.sections { let _ = marrow.ChunkGen.set_biomes(s, cells) }
-    l.release()
-}
-
-/// The box lets in one thread at a time, just long enough to take a handle on the world.
-priv fn handle(state: u64) -> vein.minecraft.Live {
-    loop {
-        let free = std.hot.try_with_box<vein.minecraft.Live, vein.minecraft.Live>(state) { l => l.share() }
-        match move free {
-            .Some(l) => return move l
-            .None => continue()
+    match std.hot.try_box_new_shared(vein.minecraft.Live.open(move land, move pal)) {
+        .Ok(h) => {
+            s.live = h
+            s.has_world = true
+            s.seed = seed
+            s.min_y = min_y
+            s.height = height
+            s.block_palette = move bstates
+            s.biome_palette = move bihashes
+            let overrides = in_game(eff).len()
+            s.effective = move eff
+            marrow.Core.log(.Info, "vein: opened overworld (min_y=$min_y, height=$height, overrides=$overrides)")
+            true
+        }
+        .Err(l) => {
+            l.release()
+            marrow.Core.log(.Error, "vein: out of state-box slots for overworld")
+            false
         }
     }
 }
 
-priv fn close(state: u64) {
-    if std.hot.try_box_into_inner<vein.minecraft.Live>(state) is .Some(l) { l.release() }
+priv fn take_live(handle: u64) -> Option<vein.minecraft.Live> {
+    std.hot.try_with_box<vein.minecraft.Live, vein.minecraft.Live>(handle) { l => l.share() }
+}
+
+/// Reads persisted settings when a world loads and resets any prior cached world.
+pub fn on_world_load() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { return }
+    let l = move lease
+    l.value.close_live()
+    l.value.load_settings()
+    marrow.state_release<ServerState>(move l)
+}
+
+/// Persists the active world's effective settings when the world saves.
+pub fn on_world_save() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { return }
+    let l = move lease
+    if l.value.has_world {
+        let text = written(in_game(l.value.effective))
+        if !marrow.Save.save_blob(SETTINGS_BLOB_KEY, text) {
+            marrow.Core.log(.Warn, "vein: failed to save world settings")
+        }
+    }
+    marrow.state_release<ServerState>(move l)
+}
+
+/// Returns the `(seed, settings)` pair to send in a player-join greeting.
+fn server_greeting_info() -> (u64, Map<str, f32>) needs { marrow.Core, marrow.Save, marrow.Data } {
+    let (seed, min_y, height) = overworld_bounds()
+    let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else {
+        return (seed, settings([], min_y, min_y + height))
+    }
+    let l = move lease
+    if !l.value.settings_loaded { l.value.load_settings() }
+    let out = if l.value.has_world {
+        (l.value.seed, l.value.effective.clone())
+    } else {
+        let warnings: Vec<str> = []
+        let parsed = parse_settings(l.value.raw_settings, min_y, min_y + height, mut warnings)
+        (seed, move parsed)
+    }
+    marrow.state_release<ServerState>(move l)
+    out
+}
+
+priv fn overworld_bounds() -> (u64, i64, i64) needs { marrow.Core, marrow.Data } {
+    if marrow.Data.dimension_worldgen_info(OVERWORLD) is .Some(info) {
+        let h = if info.height > 0 { info.height.to_i64() } else { CEILING - FLOOR }
+        return (info.seed, info.min_y.to_i64(), h)
+    }
+    (marrow.Core.rng_seed(), FLOOR, CEILING - FLOOR)
+}
+
+/// Replaces vanilla's fused `buildTerrain` pass for `minecraft:overworld` during `.ChunkNoise`.
+pub fn on_chunk_noise() needs { marrow.Core, marrow.Data, marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+    let ev = marrow.Core.event_context()
+    if ev.dim != OVERWORLD { return }
+    let (seed, min_y, height) = overworld_bounds()
+    let sections = (std.num.max(height, 0) / 16).to_u64()
+    if sections == 0 { return }
+    let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { return }
+    let l = move lease
+    provide { vein.standard.SerialStages } {
+        if l.value.ensure_world(seed, min_y, height) {
+            if take_live(l.value.live) is .Some(live) {
+                fill_chunk(live, ev.cx, ev.cz, min_y, sections, l.value.block_palette, l.value.biome_palette)
+                live.release()
+                marrow.Core.cancel_event()
+            }
+        }
+    }
+    marrow.state_release<ServerState>(move l)
+}
+
+priv fn fill_chunk(
+    live: vein.minecraft.Live,
+    cx: i32,
+    cz: i32,
+    min_y: i64,
+    sections: u64,
+    block_palette: [u32],
+    biome_palette: [u64],
+) needs { marrow.WorldWrite, vein.Pipeline } {
+    let base_sy = min_y.div_floor(16)
+    let zeros = [0u16; 4096]
+    live.fill(cx.to_i64(), cz.to_i64(), min_y, sections) { s, blocks =>
+        let sec_y = (base_sy + s.to_i64()).to_i32()
+        if blocks.len() == 1 {
+            let one = [block_palette[blocks[0].to_u64()]]
+            let _ = marrow.WorldWrite.write_chunk_sections(OVERWORLD, cx, cz, sec_y, 0, one, zeros)
+        } else {
+            let _ = marrow.WorldWrite.write_chunk_sections(OVERWORLD, cx, cz, sec_y, 0, block_palette, blocks)
+        }
+    }
+    let flat = live.biomes(cx.to_i64(), cz.to_i64())
+    let bpal: Vec<u64> = Vec.with_capacity(16)
+    let bmap = [0u8; 16]
+    for i in 0..16 {
+        let bi = flat[i].to_u64()
+        let h = if bi < biome_palette.len() { biome_palette[bi] } else { 0 }
+        let found: Option<u8> = .None
+        for p in 0..bpal.len() { if bpal[p] == h { found = .Some(p.to_u8()); break } }
+        if found is .Some(idx) {
+            bmap[i] = idx
+        } else {
+            bmap[i] = bpal.len().to_u8()
+            bpal.push(h)
+        }
+    }
+    let bidx = [0u8; 64]
+    for i in 0..64 { bidx[i] = bmap[i % 16] }
+    for s in 0..sections {
+        let sec_y = (base_sy + s.to_i64()).to_i32()
+        let _ = marrow.WorldWrite.write_chunk_biomes(OVERWORLD, cx, cz, sec_y, bpal, bidx)
+    }
 }

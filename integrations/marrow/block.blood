@@ -1,7 +1,7 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// The block of land, seen from where the player turned it, with a mark on the start or the player.
-fn Screen.block(mut s: Screen, whole: marrow.Rect) needs { marrow.UiV2, marrow.GpuV2, marrow.Input } {
+fn Screen.block(mut s: Screen, whole: marrow.Rect) needs { marrow.Ui, marrow.Gpu, marrow.Input } {
     let r = marrow.rect(whole.x, whole.y, whole.w - s.beside(whole.w), whole.h)
     s.wide = r.w.to_i64() * SHARP
     s.turn_land(r)
@@ -18,7 +18,7 @@ fn Screen.block(mut s: Screen, whole: marrow.Rect) needs { marrow.UiV2, marrow.G
 }
 
 /// Sends a piece of the next block to the graphics card, one a frame, and shows the block once all of it is there.
-priv fn Screen.send(mut s: Screen) needs { marrow.GpuV2 } {
+priv fn Screen.send(mut s: Screen) needs { marrow.Gpu } {
     if s.next.shot.is_none() || !s.land.take(mut s.next) { return }
     s.shot = std.mem.take(mut s.next.shot)
     s.next = Solid {}
@@ -37,8 +37,8 @@ fn Screen.stick(mut s: Screen, pin: Option<(f32, f32, f32)>) {
 fn Screen.mark_name(s: Screen) -> str { if s.at_home() { "You" } else { "Start" } }
 
 /// Dragging turns the block and scrolling goes nearer or farther.
-priv fn Screen.turn_land(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2, marrow.Input } {
-    let mouse = marrow.UiV2.sense("vein.land", marrow.UiRole.Panel, "Land", r)
+priv fn Screen.turn_land(mut s: Screen, r: marrow.Rect) needs { marrow.Ui, marrow.Input } {
+    let mouse = marrow.Ui.sense("vein.land", marrow.UiRole.Panel, "Land", r)
     let (mx, my) = marrow.Input.mouse_pos()
     if mouse.held {
         if s.grab is .Some((gx, gy)) {
@@ -54,7 +54,7 @@ priv fn Screen.turn_land(mut s: Screen, r: marrow.Rect) needs { marrow.UiV2, mar
 }
 
 /// A flag on a pole that stands on (`x`, `y`).
-fn pin(x: f32, y: f32, text: str) needs { marrow.UiV2 } {
+fn pin(x: f32, y: f32, text: str) needs { marrow.Ui } {
     let (x, y) = (x.floor(), y.floor())
     let wide = long(text) + 8.0
     flat(marrow.rect(x, y - 16.0, 1.0, 16.0), WHITE)

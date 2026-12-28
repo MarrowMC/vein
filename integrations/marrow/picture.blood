@@ -1,20 +1,46 @@
-namespace vein.marrow
+namespace vein_marrow
 
-/// Names of the pictures among Marrow's: "vein" and a word in ASCII.
-const MAP: u64 = 0x7665_696E_6D61_7073
-const VIEWS: u64 = 0x7665_696E_7669_6577
-const SAMPLES: u64 = 0x7665_696E_7361_6D70
-
-/// A picture made by the background thread, as red, green, blue and alpha. A frame uploads it when it first draws it.
-struct Picture { key: u64, wide: u64 = 0, high: u64 = 0, px: Vec<u8> = [], sent: bool = false }
-
-/// Draws the part `from`, in pixels, over `to`, once there is a picture.
-fn Picture.draw(mut p: Picture, from: marrow.Rect, to: marrow.Rect) needs { marrow.UiV2 } {
-    if p.px.is_empty() { return }
-    if p.sent && marrow.UiV2.sprite(p.key, from, to, WHITE) { return }
-    p.sent = marrow.UiV2.sprite_upload(p.key, p.wide.to_u32(), p.high.to_u32(), p.px)
-    if p.sent { let _ = marrow.UiV2.sprite(p.key, from, to, WHITE) }
+/// A dynamic RGBA8 picture uploaded via `Gpu.texture_upload_rgba8` and drawn via `Ui.draw_gpu_tex`.
+struct Picture {
+    tex_id: u32 = 0
+    wide: u64 = 0
+    high: u64 = 0
+    px: Vec<u8> = []
+    sent: bool = false
 }
 
-/// Draws all of it.
-fn Picture.draw_all(mut p: Picture, to: marrow.Rect) needs { marrow.UiV2 } { p.draw(marrow.rect(0.0, 0.0, p.wide.to_f32(), p.high.to_f32()), to) }
+/// Replaces the pixel buffer, keeping any existing `tex_id` so the next draw destroys it cleanly.
+fn Picture.set(mut p: Picture, wide: u64, high: u64, move px: Vec<u8>) {
+    p.wide = wide
+    p.high = high
+    p.px = move px
+    p.sent = false
+}
+
+/// Draws the pixel sub-rectangle `from` into logical GUI rectangle `to`.
+fn Picture.draw(mut p: Picture, from: marrow.Rect, to: marrow.Rect) needs { marrow.Ui, marrow.Gpu } {
+    if p.px.is_empty() || p.wide == 0 || p.high == 0 { return }
+    if !p.sent || p.tex_id == 0 {
+        if p.tex_id != 0 {
+            let _ = marrow.Gpu.tex_destroy(p.tex_id)
+            p.tex_id = 0
+        }
+        p.tex_id = marrow.Gpu.texture_upload_rgba8(p.wide.to_u32(), p.high.to_u32(), p.px, 0)
+        p.sent = p.tex_id != 0
+        if !p.sent { return }
+    }
+    let w = p.wide.to_f32()
+    let h = p.high.to_f32()
+    let u0 = (from.x / w).max(0.0).min(1.0)
+    let v0 = (from.y / h).max(0.0).min(1.0)
+    let u1 = ((from.x + from.w) / w).max(0.0).min(1.0)
+    let v1 = ((from.y + from.h) / h).max(0.0).min(1.0)
+    if !marrow.Ui.draw_gpu_tex(p.tex_id, to, u0, v0, u1, v1, WHITE, 0) {
+        p.sent = false
+    }
+}
+
+/// Draws the whole picture into `to`.
+fn Picture.draw_all(mut p: Picture, to: marrow.Rect) needs { marrow.Ui, marrow.Gpu } {
+    p.draw(marrow.rect(0.0, 0.0, p.wide.to_f32(), p.high.to_f32()), to)
+}

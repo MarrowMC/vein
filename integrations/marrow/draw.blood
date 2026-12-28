@@ -1,20 +1,20 @@
-namespace vein.marrow
+namespace vein_marrow
 
 /// Below this height, in GUI pixels, everything moves closer together.
 const LOW: f32 = 300.0
 
 /// Draws everything, reads the mouse, and changes what the screen asks for.
-fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.UiV2, marrow.GpuV2, marrow.Input } {
-    let (vw, vh) = marrow.UiV2.viewport()
+fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input } {
+    let (vw, vh) = marrow.Ui.viewport()
     let low = vh < LOW
     let side = (vw * 0.26).max(132.0).min(168.0).floor()
     let left = side + MARGIN * 2.0
     let foot: f32 = if low { 24.0 } else { 38.0 }
-    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
-    marrow.UiV2.capture_mouse()
+    marrow.Ui.push_layer(marrow.UiLayer.Popover)
+    marrow.Ui.capture_mouse()
     falling(marrow.rect(0.0, 0.0, vw, vh), NIGHT, DUSK)
     let stage = marrow.rect(left, MARGIN, vw - left - MARGIN, vh - foot - MARGIN * 2.0)
-    if s.flat { s.map(stage) } else { s.block(stage) }
+    if s.flat || !HAS_UI_MESH { s.map(stage) } else { s.block(stage) }
     s.heading(stage)
     s.scale(marrow.rect(stage.x + stage.w - 74.0, stage.y + stage.h * 0.22, 74.0, (stage.h * 0.56).floor()))
     let done: f32 = if low { 72.0 } else { 88.0 }
@@ -27,11 +27,11 @@ fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.UiV2, marrow.GpuV2, ma
         s.leaving = true
     }
     s.panel(marrow.rect(MARGIN, MARGIN, side, vh - MARGIN * 2.0), low)
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
 }
 
 /// The name of the land and what is known of it.
-priv fn Screen.heading(mut s: Screen, stage: marrow.Rect) needs { marrow.UiV2 } {
+priv fn Screen.heading(mut s: Screen, stage: marrow.Rect) needs { marrow.Ui } {
     if s.flat { glass(marrow.rect(stage.x, stage.y, 214.0, 25.0)) }
     let away: Option<Place> = if s.flat { s.hover } else if s.moved { .Some(Place { x: s.x.to_i64(), z: s.z.to_i64() }) } else { .None }
     let home = if away is .Some(p) { "${p.x}, ${p.z}" } else if s.at_home() { "Around you" } else { "The start" }
@@ -51,9 +51,9 @@ priv fn Screen.heading(mut s: Screen, stage: marrow.Rect) needs { marrow.UiV2 } 
     label("vein.note", note, stage.x + 4.0, stage.y + 15.0, if s.problem != "" { ALARM } else { FAINT })
     let r = marrow.rect(stage.x + stage.w - 62.0, stage.y, 30.0, 14.0)
     if s.flat { glass(marrow.rect(r.x - 3.0, r.y, 65.0, 17.0)) }
-    if button("vein.block", "3D", !s.flat, r) { s.flat = false }
+    if HAS_UI_MESH && button("vein.block", "3D", !s.flat, r) { s.flat = false }
     if s.moved && button("vein.home", "Back", false, marrow.rect(r.x - 35.0, r.y, r.w, r.h)) { s.back() }
-    if button("vein.map", "Map", s.flat, marrow.rect(r.x + 32.0, r.y, r.w, r.h)) { s.flat = true }
+    if button("vein.map", "Map", s.flat || !HAS_UI_MESH, marrow.rect(r.x + 32.0, r.y, r.w, r.h)) { s.flat = true }
 }
 
 /// A distance in words.

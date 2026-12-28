@@ -1,135 +1,206 @@
-namespace vein.marrow
+namespace vein_marrow
 
-/// The sheets that are on the graphics card.
+/// Bit set on translucent water LOD region IDs so opaque and water share one sheet ID namespace.
+const WATER_ID_BIT: u64 = 1u64 << 63
+
+/// The distant-terrain sheets currently resident in Marrow's persistent `Gpu.lod_*` renderer.
 pub struct Shown {
     priv tiles: Vec<Tile>
-    /// What the horizon said last.
+    /// What the horizon reported on the latest `look`.
     pub change: vein.horizon.Change
+    /// Sheets deferred because `Gpu.lod_upsert` returned `LOD_BUSY`.
+    priv retry_add: Vec<vein.horizon.Sheet>
+    priv retry_drop: Vec<u64>
     priv mold: Mold
     priv sink: Sink
-    /// The palette's texture, 0 until there is one.
-    priv palette: u32
-    /// The tile whose chunks are looked at next.
+    /// The tile whose vanilla chunk coverage is checked next.
     priv next: u64
-    /// The turn of the world these are of.
+    /// The world turn these regions belong to.
     priv of: u64
+    priv warned_budget: bool
 }
 
 @derive(Copy) priv struct Tile {
     id: u64
     at: vein.horizon.Square
-    mesh: u32
-    /// Its points come from the wide land, not from a realm.
-    wide: bool
-    /// The game shows all of this land itself.
+    has_water: bool
+    /// True while vanilla chunks cover the entire square (region hidden via `lod_set_visible`).
     covered: bool
 }
 
-/// Sheets sent to the graphics card at once.
+/// Sheets pulled from the horizon per `look`.
 const SENDS: u64 = 4
-/// Sheets go on being sent in a frame until this many nanoseconds have passed.
-const SEND_TIME: u64 = 2000000
-/// Tiles whose chunks are looked at in a frame.
+/// Upload budget per frame in nanoseconds.
+const SEND_TIME: u64 = 2_000_000
+/// Tiles whose vanilla chunk coverage is re-checked per frame.
 const CHECKS: u64 = 64
-/// The game's own chunks never reach further than this many blocks.
+/// Vanilla chunks never reach farther than this many blocks.
 const CHUNKS_REACH: f64 = 1024.0
-/// The eye counts as this high, because the game draws what lies nearer.
+/// Minimum effective eye height above the ground for LOD selection.
 const LEAST_GAP: f32 = 128.0
 
-/// Nothing yet.
+/// Creates an empty `Shown` tracker.
 pub fn Shown.new() -> Shown {
-    Shown { tiles: [], change: vein.horizon.Change.new(SENDS), mold: Mold.new(), sink: Sink.new(), palette: 0, next: 0, of: 0 }
+    Shown {
+        tiles: []
+        change: vein.horizon.Change.new(SENDS)
+        retry_add: []
+        retry_drop: []
+        mold: Mold.new()
+        sink: Sink.new()
+        next: 0
+        of: 0
+        warned_budget: false
+    }
 }
 
-/// Tells the horizon where the eye is, and puts what it hands over on the graphics card. Land of an earlier turn goes.
-/// Points farther apart than `cell` come from the wide land.
-pub fn Shown.take(mut s: Shown, turn: u64, link: std.sync.Shared<std.sync.Mutex<vein.horizon.Board>>, cell: i64, pose: marrow.CameraPose) needs { marrow.GpuV2, marrow.WorldRead } {
+/// Updates the horizon eye and uploads ready sheets via `Gpu.lod_upsert`.
+pub fn Shown.take(mut s: Shown, turn: u64, mut runner: vein.horizon.Runner, cell: i64, pose: marrow.CameraPose)
+    needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
     if s.of != turn {
         s.clear()
         s.change = vein.horizon.Change.new(SENDS)
+        s.warned_budget = false
     }
     s.of = turn
-    // Whole chunks, so that the horizon need not think again for every small step.
-    let e = vein.horizon.Eye { x: pose.x.floor().to_i64() & -16, z: pose.z.floor().to_i64() & -16, up: LEAST_GAP }
     let from = std.perf.now_ns()
+    if !s.flush_retries(cell, pose) { return }
+    // Snap to whole chunks so the horizon does not rescan on tiny camera motion.
+    let e = vein.horizon.Eye { x: pose.x.floor().to_i64() & -16, z: pose.z.floor().to_i64() & -16, up: LEAST_GAP }
     loop {
-        std.sync.Shared.with(link) { l => vein.horizon.look(l, e, mut s.change) }
+        runner.look(e, mut s.change)
         if s.change.add.is_empty() && s.change.drop.is_empty() { return }
-        s.send(cell, pose)
+        if !s.send(cell, pose) { return }
         if std.perf.now_ns() - from > SEND_TIME { return }
         continue()
     }
 }
 
-/// Does what the horizon said last.
-priv fn Shown.send(mut s: Shown, cell: i64, pose: marrow.CameraPose) needs { marrow.GpuV2, marrow.WorldRead } {
-    if s.palette == 0 { s.palette = marrow.GpuV2.texture_upload_rgba8(PALETTE_SIDE, PALETTE_SIDE, palette(), 0) }
-    for sheet in s.change.add {
-        s.mold.cast(sheet)
-        let mesh = marrow.GpuV2.mesh_upload_v32(marrow.channel_hash("vein:far") ^ sheet.id, s.mold.verts, s.mold.indices, 0)
-        let _ = marrow.GpuV2.mesh_set_texture(mesh, s.palette)
-        let wide = sheet.at.step > cell
-        if wide { s.sink.add(sheet) }
-        s.tiles.push(Tile { id: sheet.id, at: sheet.at, mesh, wide, covered: covered(sheet.at, pose) })
+priv fn Shown.flush_retries(mut s: Shown, cell: i64, pose: marrow.CameraPose) -> bool
+    needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
+    if s.retry_add.is_empty() && s.retry_drop.is_empty() { return true }
+    let adds = std.mem.take(mut s.retry_add)
+    let drops = std.mem.take(mut s.retry_drop)
+    let idx: u64 = 0
+    while idx < adds.len() {
+        if !s.upload_one(adds[idx], cell, pose) {
+            for r in idx..adds.len() { s.retry_add.push(adds[r].clone()) }
+            s.retry_drop = move drops
+            return false
+        }
+        idx += 1
     }
-    for id in s.change.drop {
-        s.sink.drop(id)
-        for n in 0..s.tiles.len() {
-            if s.tiles[n].id == id {
-                let _ = marrow.GpuV2.mesh_unregister(s.tiles[n].mesh)
-                s.tiles[n] = s.tiles[s.tiles.len() - 1]
-                s.tiles.truncate(s.tiles.len() - 1)
-                break
-            }
+    for id in drops { s.remove_one(id) }
+    true
+}
+
+fn Shown.send(mut s: Shown, cell: i64, pose: marrow.CameraPose) -> bool
+    needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
+    let adds = std.mem.take(mut s.change.add)
+    let drops = std.mem.take(mut s.change.drop)
+    let idx: u64 = 0
+    while idx < adds.len() {
+        if !s.upload_one(adds[idx], cell, pose) {
+            for r in idx..adds.len() { s.retry_add.push(adds[r].clone()) }
+            s.retry_drop = move drops
+            return false
+        }
+        idx += 1
+    }
+    for id in drops { s.remove_one(id) }
+    true
+}
+
+/// Uploads one sheet's opaque (and optional water) LOD region. Returns `false` only on `LOD_BUSY`.
+priv fn Shown.upload_one(mut s: Shown, sheet: vein.horizon.Sheet, cell: i64, pose: marrow.CameraPose) -> bool
+    needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
+    let wide = sheet.at.step > cell
+    if wide { s.sink.add(sheet) }
+    let sink_y = if wide { s.sink.depth(pose.x.floor().to_i64(), pose.y.to_f32(), pose.z.floor().to_i64()) } else { 0.0 }
+    let hide = is_covered(sheet.at, pose)
+    s.mold.cast(sheet)
+    let oid = sheet.id & (~WATER_ID_BIT)
+    let odesc = s.mold.desc(oid, sheet.at, marrow.LOD_PASS_OPAQUE, hide, sink_y)
+    let orc = marrow.Gpu.lod_upsert(odesc, s.mold.opaque)
+    if orc == marrow.LOD_BUSY {
+        if wide { s.sink.drop(sheet.id) }
+        return false
+    }
+    if orc != marrow.LOD_OK {
+        if wide { s.sink.drop(sheet.id) }
+        if !s.warned_budget {
+            s.warned_budget = true
+            marrow.Core.log(.Warn, "vein: Gpu.lod_upsert rejected sheet ${sheet.id} (status $orc)")
+        }
+        return true
+    }
+    let has_water = false
+    if !s.mold.water.is_empty() {
+        let wid = oid | WATER_ID_BIT
+        let wdesc = s.mold.desc(wid, sheet.at, marrow.LOD_PASS_TRANSLUCENT, hide, sink_y)
+        let wrc = marrow.Gpu.lod_upsert(wdesc, s.mold.water)
+        if wrc == marrow.LOD_BUSY {
+            let _ = marrow.Gpu.lod_remove(oid)
+            if wide { s.sink.drop(sheet.id) }
+            return false
+        }
+        has_water = wrc == marrow.LOD_OK
+    }
+    s.tiles.push(Tile { id: sheet.id, at: sheet.at, has_water, covered: hide })
+    true
+}
+
+priv fn Shown.remove_one(mut s: Shown, id: u64) needs { marrow.Gpu } {
+    s.sink.drop(id)
+    let oid = id & (~WATER_ID_BIT)
+    for n in 0..s.tiles.len() {
+        if s.tiles[n].id == id {
+            let _ = marrow.Gpu.lod_remove(oid)
+            if s.tiles[n].has_water { let _ = marrow.Gpu.lod_remove(oid | WATER_ID_BIT) }
+            s.tiles[n] = s.tiles[s.tiles.len() - 1]
+            s.tiles.truncate(s.tiles.len() - 1)
+            return
         }
     }
 }
 
-/// Draws all that the game does not show itself.
-pub fn Shown.draw(mut s: Shown, pose: marrow.CameraPose) needs { marrow.GpuV2, marrow.WorldRead } {
+/// Refreshes visibility of a bounded slice of resident LOD regions against loaded vanilla chunks.
+pub fn Shown.refresh(mut s: Shown, pose: marrow.CameraPose) needs { marrow.Gpu, marrow.WorldRead } {
+    if s.tiles.is_empty() { return }
     for _ in 0..std.num.min(CHECKS, s.tiles.len()) {
         s.next = (s.next + 1) % s.tiles.len()
-        s.tiles[s.next].covered = covered(s.tiles[s.next].at, pose)
-    }
-    let deep = s.sink.depth(pose.x.floor().to_i64(), pose.y.to_f32(), pose.z.floor().to_i64())
-    let one = marrow.MeshInstance {
-        rel_pos_sx: [0.0, 0.0, 0.0, 1.0], quat: [0.0, 0.0, 0.0, 1.0], scale_yz: [1.0, 1.0]
-        uv_rect: [0, 0, 65535, 65535], rgba_le: 0xffffffff, light_mat: [0, 240, 0, 255], meta: [0, 0, FLAGS, 0]
-    }
-    for t in s.tiles {
-        if t.covered { continue }
-        one.rel_pos_sx[0] = ((t.at.cx * t.at.wide()).to_f64() - pose.x).to_f32()
-        one.rel_pos_sx[1] = (0.0 - pose.y).to_f32() - if t.wide { deep } else { 0.0 }
-        one.rel_pos_sx[2] = ((t.at.cz * t.at.wide()).to_f64() - pose.z).to_f32()
-        marrow.GpuV2.mesh_draw_instanced(t.mesh, [one])
+        let t = s.tiles[s.next]
+        let now = is_covered(t.at, pose)
+        if now != t.covered {
+            s.tiles[s.next].covered = now
+            let oid = t.id & (~WATER_ID_BIT)
+            let _ = marrow.Gpu.lod_set_visible(oid, !now, 1.0)
+            if t.has_water { let _ = marrow.Gpu.lod_set_visible(oid | WATER_ID_BIT, !now, 1.0) }
+        }
     }
 }
 
-/// Without the game's shading, because the colours have the sun on them, and as land beyond the game's own view.
-const FLAGS: u16 = 16 | marrow.MESH_FLAG_FAR
+/// Number of sheets currently tracked as resident.
+pub fn Shown.len(s: Shown) -> u64 { s.tiles.len() }
 
-/// Whether the client has all chunks of a square. It has them for a square around the player, so the corners tell.
-priv fn covered(q: vein.horizon.Square, pose: marrow.CameraPose) -> bool needs { marrow.WorldRead } {
+/// Whether the client has all four corner chunks of `q` loaded.
+priv fn is_covered(q: vein.horizon.Square, pose: marrow.CameraPose) -> bool needs { marrow.WorldRead } {
     if q.gap(pose.x.to_i64(), pose.z.to_i64()) > CHUNKS_REACH { return false }
     let x = q.cx * q.wide()
     let z = q.cz * q.wide()
     let last = q.wide() - 1
-    loaded(x, z) && loaded(x + last, z) && loaded(x, z + last) && loaded(x + last, z + last)
+    chunk_loaded(x, z) && chunk_loaded(x + last, z) && chunk_loaded(x, z + last) && chunk_loaded(x + last, z + last)
 }
 
-priv fn loaded(x: i64, z: i64) -> bool needs { marrow.WorldRead } {
+priv fn chunk_loaded(x: i64, z: i64) -> bool needs { marrow.WorldRead } {
     marrow.WorldRead.is_loaded(OVERWORLD, (x >> 4).to_i32(), (z >> 4).to_i32())
 }
 
-/// Lets go of the land.
-pub fn Shown.clear(mut s: Shown) needs { marrow.GpuV2 } {
-    for t in s.tiles { let _ = marrow.GpuV2.mesh_unregister(t.mesh) }
+/// Removes all resident LOD regions owned by Vein and clears retry queues.
+pub fn Shown.clear(mut s: Shown) needs { marrow.Gpu } {
+    if !s.tiles.is_empty() { let _ = marrow.Gpu.lod_clear() }
     s.tiles.clear()
+    s.retry_add.clear()
+    s.retry_drop.clear()
     s.sink.clear()
-}
-
-/// Lets go of the colours, which outlast any one world.
-pub fn Shown.forget_palette(mut s: Shown) needs { marrow.GpuV2 } {
-    if s.palette != 0 { let _ = marrow.GpuV2.texture_delete(s.palette) }
-    s.palette = 0
 }

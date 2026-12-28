@@ -2,43 +2,59 @@ namespace vein.climate
 
 /// Broad warm and cold lands, with wind that carries rain inland and drops it against mountains.
 pub layer Stage: vein.Climate needs { std.tasks.Tasks } {
-    fn declare(mut c: vein.Catalog) {
-        c.knob("climate.warmth", 14.0, -20.0, 40.0, "Mean temperature at sea level in °C.")
-        c.knob("climate.contrast", 24.0, 0.0, 60.0, "How far the warmest and coldest lands lie from that mean, in °C.")
-        c.knob("climate.zone_size", 150000.0, 4000.0, 2000000.0, "Usual distance from a warm land to a cold one, in blocks.")
-        c.knob("climate.lapse", 1.4, 0.0, 10.0, "Cooling in °C for every 100 blocks of height.")
-        c.knob("climate.wetness", 1.0, 0.0, 4.0, "How much rain falls everywhere.")
+    fn declare(mut c: vein.Catalog) { declare_knobs(mut c) }
+    fn far(w: vein.World, mut a: vein.Atlas) { lay_far(w, mut a) }
+    fn atlas(w: vein.World, mut a: vein.Atlas) { lay_atlas(w, mut a) }
+    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) { lay_column(w, a, mut c) }
+}
+
+/// The same climate stage run inline on the calling thread without requiring a scheduler capability.
+pub layer Serial: vein.Climate {
+    fn declare(mut c: vein.Catalog) { declare_knobs(mut c) }
+    fn far(w: vein.World, mut a: vein.Atlas) { provide { std.tasks.Tasks.Deterministic } { lay_far(w, mut a) } }
+    fn atlas(w: vein.World, mut a: vein.Atlas) { lay_atlas(w, mut a) }
+    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) { lay_column(w, a, mut c) }
+}
+
+priv fn declare_knobs(mut c: vein.Catalog) {
+    c.knob("climate.warmth", 14.0, -20.0, 40.0, "Mean temperature at sea level in °C.")
+    c.knob("climate.contrast", 24.0, 0.0, 60.0, "How far the warmest and coldest lands lie from that mean, in °C.")
+    c.knob("climate.zone_size", 150000.0, 4000.0, 2000000.0, "Usual distance from a warm land to a cold one, in blocks.")
+    c.knob("climate.lapse", 1.4, 0.0, 10.0, "Cooling in °C for every 100 blocks of height.")
+    c.knob("climate.wetness", 1.0, 0.0, 4.0, "How much rain falls everywhere.")
+}
+
+priv fn lay_far(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
+    let zone = w.knob("climate.zone_size")
+    let warmth = w.knob("climate.warmth")
+    let contrast = w.knob("climate.contrast")
+    let heat = vein.Noise { stream: w.stream("climate.warmth"), period: zone * 2.0, octaves: 4, gain: 0.4 }
+    let turn = vein.Noise { stream: w.stream("climate.wind"), period: zone * 2.0, octaves: 2 }
+    let temperature = std.mem.take(mut a.temperature)
+    std.tasks.par_for_chunks_mut(mut temperature, a.side) { k, mut row =>
+        heat.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
+        for i in 0..a.side { row[i] = warmth + (row[i] * 2.0).max(-1.0).min(1.0) * contrast }
     }
-    fn far(w: vein.World, mut a: vein.Atlas) {
-        let zone = w.knob("climate.zone_size")
-        let warmth = w.knob("climate.warmth")
-        let contrast = w.knob("climate.contrast")
-        let heat = vein.Noise { stream: w.stream("climate.warmth"), period: zone * 2.0, octaves: 4, gain: 0.4 }
-        let turn = vein.Noise { stream: w.stream("climate.wind"), period: zone * 2.0, octaves: 2 }
-        let temperature = std.mem.take(mut a.temperature)
-        std.tasks.par_for_chunks_mut(mut temperature, a.side) { k, mut row =>
-            heat.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
-            for i in 0..a.side { row[i] = warmth + (row[i] * 2.0).max(-1.0).min(1.0) * contrast }
-        }
-        a.temperature = move temperature
-        turn.fill2(mut a.wind_x, a.side, a.x0, a.z0, a.cell)
-        for i in 0..a.wind_x.len() {
-            let angle = a.wind_x[i] * 5.0
-            a.wind_x[i] = angle.cos() * 8.0
-            a.wind_z[i] = angle.sin() * 8.0
-        }
-        carry_rain(w, mut a)
+    a.temperature = move temperature
+    turn.fill2(mut a.wind_x, a.side, a.x0, a.z0, a.cell)
+    for i in 0..a.wind_x.len() {
+        let angle = a.wind_x[i] * 5.0
+        a.wind_x[i] = angle.cos() * 8.0
+        a.wind_z[i] = angle.sin() * 8.0
     }
-    fn atlas(w: vein.World, mut a: vein.Atlas) {
-        let lapse = w.knob("climate.lapse") / 100.0
-        for i in 0..a.height.len() {
-            a.temperature[i] -= a.height[i].max(0.0) * lapse
-            a.rain[i] = a.rain[i].max(5.0)
-        }
+    carry_rain(w, mut a)
+}
+
+priv fn lay_atlas(w: vein.World, mut a: vein.Atlas) {
+    let lapse = w.knob("climate.lapse") / 100.0
+    for i in 0..a.height.len() {
+        a.temperature[i] -= a.height[i].max(0.0) * lapse
+        a.rain[i] = a.rain[i].max(5.0)
     }
-    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
-        if !a.far { return }
-        let lapse = w.knob("climate.lapse") / 100.0
-        for i in 0..c.height.len() { c.temperature[i] -= c.height[i].max(0.0) * lapse }
-    }
+}
+
+priv fn lay_column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
+    if !a.far { return }
+    let lapse = w.knob("climate.lapse") / 100.0
+    for i in 0..c.height.len() { c.temperature[i] -= c.height[i].max(0.0) * lapse }
 }
