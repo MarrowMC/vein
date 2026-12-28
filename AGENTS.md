@@ -28,7 +28,7 @@ Read `docs/architecture.md` first. Load the `blood` skill before writing Blood.
 Before you finish, all of these pass, and the two pictures are the same file:
 
     blood check && blood lint && blood test --all-reaching
-    blood build vein.tool.main -o out/vein
+    blood build --release vein.tool.main -o out/vein
     out/vein map size=256 out=out/many.png
     BLOOD_THREADS=1 out/vein map size=256 out=out/one.png
     out/vein speed

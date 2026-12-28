@@ -49,6 +49,9 @@ priv fn lattice(d: vein.Deposit, f: Formation, stream: vein.Stream, amount: f32,
 
 priv fn seek(w: vein.World, a: vein.Atlas, c: vein.Column, d: vein.Deposit, f: Formation, l: Lattice, below: f32, mut cube: vein.Cube) {
     let ore: Option<u16> = .None
+    let one_host = d.hosts.len() == 1
+    let host0_set = false
+    let host0: Option<u16> = .None
     let slack = f.wave * 2.0
     let last = vein.CUBE_SIDE.to_i64() - 1
     if d.height.lo > (cube.y + last + l.reach).to_f32() || d.height.hi < (cube.y - l.reach).to_f32() { return }
@@ -65,18 +68,27 @@ priv fn seek(w: vein.World, a: vein.Atlas, c: vein.Column, d: vein.Deposit, f: F
                     let x = i * l.wide + part(at, 0, l.wide) - l.wide / 2
                     let y = j * l.wide + part(at, 21, l.wide) - l.wide / 2
                     let z = k * l.wide + part(at, 42, l.wide) - l.wide / 2
+                    let far = std.num.max(std.num.max(away(x, cube.x), away(y, cube.y)), away(z, cube.z))
+                    if far > l.reach || !d.height.holds(y.to_f32()) { continue }
                     let key = vein.mix(at)
                     let half = vein.between(key, l.half.lo, l.half.hi)
-                    let far = std.num.max(std.num.max(away(x, cube.x), away(y, cube.y)), away(z, cube.z))
                     if far.to_f32() > half + slack { continue }
                     let cover = vein.between(vein.mix(key ^ 2), f.depth.lo, f.depth.hi)
-                    if cover > below || !d.height.holds(y.to_f32()) { continue }
+                    if cover > below { continue }
                     if vein.unit(vein.mix(key ^ 3)) >= f.suits(a, x, z) { continue }
                     let b = Body.new(f, half, cover, l.stream, x, y, z, vein.mix(key ^ 1))
                     if !b.meets(cube) { continue }
                     if ore.is_none() { ore = w.catalog.find_material(d.block) }
                     let .Some(put) = ore else { return }
-                    for h in d.hosts { if w.catalog.find_material(h) is .Some(host) { b.draw(host, put, c, mut cube) } }
+                    if one_host {
+                        if !host0_set {
+                            host0 = w.catalog.find_material(d.hosts[0])
+                            host0_set = true
+                        }
+                        if host0 is .Some(host) { b.draw(host, put, c, mut cube) }
+                    } else {
+                        for h in d.hosts { if w.catalog.find_material(h) is .Some(host) { b.draw(host, put, c, mut cube) } }
+                    }
                 }
             }
         }
