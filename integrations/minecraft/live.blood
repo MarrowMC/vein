@@ -11,7 +11,11 @@ pub linear struct Live {
 priv linear struct Keeper { land: Vec<std.sync.Shared<vein.Land>> }
 
 /// The columns made last. Each serves four chunks, their whole height, and the columns beside it.
-priv linear struct Columns { held: Vec<Option<std.sync.Shared<vein.Column>>> }
+linear struct Columns {
+    held: Vec<Option<std.sync.Shared<vein.Column>>>
+    windows: Vec<Option<std.sync.Shared<Blocks>>>
+    pending: Vec<Pending>
+}
 
 /// Columns are kept for a square of land this many columns wide, 1024 blocks.
 const COLUMNS_WIDE: i64 = 32
@@ -21,11 +25,13 @@ const REALMS_HELD: u64 = 8
 pub fn Live.open(move l: vein.Land, move p: Palette) -> Live {
     let held = Vec.new_linear<Option<std.sync.Shared<vein.Column>>>()
     for _ in 0..COLUMNS_WIDE * COLUMNS_WIDE { held.push_linear(.None) }
+    let windows = Vec.new_linear<Option<std.sync.Shared<Blocks>>>()
+    for _ in 0..WINDOWS_HELD { windows.push_linear(.None) }
     let land = Vec.new_linear<std.sync.Shared<vein.Land>>()
     land.push_linear(std.sync.Shared.new(move l))
     Live {
         keeper: std.sync.Shared.new_mutex(Keeper { land: move land })
-        columns: std.sync.Shared.new_mutex(Columns { held: move held })
+        columns: std.sync.Shared.new_mutex(Columns { held: move held, windows: move windows, pending: Vec.new_linear<Pending>() })
         palette: std.sync.Shared.new(move p)
     }
 }
@@ -39,6 +45,7 @@ pub fn Live.share(l: Live) -> Live {
     }
 }
 
+/// Releases this handle and, with the last one, the shared land, columns and blocks.
 pub fn Live.release(move l: Live) {
     let Live { keeper, columns, palette } = move l
     std.sync.Shared.release(move palette)
@@ -47,8 +54,10 @@ pub fn Live.release(move l: Live) {
         land.drain_with { move s => std.sync.Shared.release(move s) }
     }
     std.sync.Shared.release_mutex_with(move columns) { move c =>
-        let Columns { held } = move c
+        let Columns { held, windows, pending } = move c
         held.drain_with { move s => forget(move s) }
+        windows.drain_with { move s => discard(move s) }
+        pending.drain_with { move p => wake(move p) }
     }
 }
 
@@ -100,21 +109,59 @@ priv fn Keeper.grow(mut k: Keeper, cx: i64, cz: i64) needs { vein.Pipeline } {
     std.sync.WaitFlag.close(move pause)
 }
 
-fn Live.column(l: Live, land: vein.Land, cx: i64, cz: i64) -> std.sync.Shared<vein.Column> needs { vein.Pipeline } {
-    let slot = (cz.rem_floor(COLUMNS_WIDE) * COLUMNS_WIDE + cx.rem_floor(COLUMNS_WIDE)).to_u64()
-    let known = std.sync.Shared.with_mutex(l.columns) { mut c => held_at(c.held.view_linear()[slot], cx, cz) }
-    match move known {
-        .Some(c) => return move c
-        .None => {}
+priv fn column_slot(cx: i64, cz: i64) -> u64 {
+    (cz.rem_floor(COLUMNS_WIDE) * COLUMNS_WIDE + cx.rem_floor(COLUMNS_WIDE)).to_u64()
+}
+
+fn Live.known_column(l: Live, cx: i64, cz: i64) -> Option<std.sync.Shared<vein.Column>> {
+    let slot = column_slot(cx, cz)
+    std.sync.Shared.with_mutex(l.columns) { mut c => held_at(c.held.view_linear()[slot], cx, cz) }
+}
+
+priv fn claim(l: Live, cx: i64, cz: i64) -> Result<std.sync.Shared<vein.Column>, Option<std.sync.Shared<std.sync.WaitFlag>>> {
+    let key = Request.Column { cx, cz }
+    let slot = column_slot(cx, cz)
+    std.sync.Shared.with_mutex(l.columns) { mut c =>
+        match held_at(c.held.view_linear()[slot], cx, cz) {
+            .Some(hit) => .Ok(move hit)
+            .None => .Err(begin(mut c, key))
+        }
     }
+}
+
+fn Live.column(l: Live, land: vein.Land, cx: i64, cz: i64) -> std.sync.Shared<vein.Column> needs { vein.Pipeline } {
+    let waiting = match claim(l, cx, cz) { .Ok(hit) => return move hit, .Err(waiting) => move waiting }
+    let publish = match move waiting {
+        .None => true
+        .Some(done) => {
+            park(move done)
+            if l.known_column(cx, cz) is .Some(hit) { return move hit }
+            false
+        }
+    }
+    make_column(l, land, cx, cz, publish)
+}
+
+priv fn make_column(l: Live, land: vein.Land, cx: i64, cz: i64, publish: bool) -> std.sync.Shared<vein.Column> needs { vein.Pipeline } {
+    let key = Request.Column { cx, cz }
+    let armed = publish
+    defer { if armed { cancel(l, key) } }
     let made = std.sync.Shared.new(vein.engine.column(land, cx, cz, 1) catch {
         vein.Unloaded { .. } => {
             assert false
             vein.Column.new(cx, cz, 1)
         }
     })
+    if !publish { return move made }
     let mine = std.sync.Shared.share(made)
-    let old = std.sync.Shared.with_mutex(l.columns) { mut c => std.mem.replace(mut c.held[slot], .Some(move mine)) }
+    let slot = column_slot(cx, cz)
+    let (old, done) = std.sync.Shared.with_mutex(l.columns) { mut c =>
+        let prev = std.mem.replace(mut c.held[slot], .Some(move mine))
+        let removed = finish(mut c, key)
+        (move prev, move removed)
+    }
+    armed = false
+    wake_if(move done)
     forget(move old)
     made
 }
