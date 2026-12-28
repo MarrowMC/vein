@@ -11,6 +11,8 @@ pub struct Brush { priv paint: Paint, priv crowns: Vec<Crown> }
 const PAINTED: u64 = 36
 /// How much of the ground's colour woods hide where they are thickest.
 const SHADE: f32 = 0.85
+/// Most blocks a single point's plant rise may stand above its four neighbours' mean, per block of step.
+const MAX_SPIRE_SLOPE: f32 = 1.0
 
 /// Gets ready to paint land of `w`.
 pub fn Brush.new(w: vein.World, move paint: Paint) -> Brush {
@@ -81,7 +83,14 @@ pub struct Cover { pub color: Vec<u32>, pub rise: Vec<u8> }
 pub fn Brush.cover(b: Brush, w: vein.World, c: vein.Column) -> Cover {
     let out = Cover { color: b.paint.ground(w, c), rise: std.Vec.filled<u8>(PAINTED * PAINTED, 0) }
     if c.extra.find("vegetation.canopy") is .Some(woods) { b.roof(w, c, woods.view_of(), mut out) }
-    for f in c.features { if f.kind is .Plant { b.crown(c, f, mut out) } }
+    let planted = false
+    for f in c.features {
+        if f.kind is .Plant {
+            b.crown(c, f, mut out)
+            planted = true
+        }
+    }
+    if planted { soften_crowns(mut out.rise, c.step) }
     out
 }
 
@@ -118,23 +127,65 @@ priv fn Brush.roof(b: Brush, w: vein.World, c: vein.Column, woods: [f32], mut ou
 
 /// A tree that stands beside the square is not known here, so one near the edge moves in until all of it fits.
 priv fn Brush.crown(b: Brush, c: vein.Column, f: vein.Feature, mut out: Cover) {
+    // Measure from the tree's own base so slopes and edge clamping never stretch a crown into a spire.
+    let tall = std.num.max(f.high + 1 - f.y, 0).to_f32()
+    if tall <= 0.0 { return }
     let wide = f.reach.to_f32() + 0.5
+    let step = c.step.to_f32()
+    let off = step * 0.25
+    let span = wide + off
     let crown = b.crowns[f.item.to_u64()]
     let mid_x = inside(f.x - c.cx * 32 * c.step, f.reach, c.step)
     let mid_z = inside(f.z - c.cz * 32 * c.step, f.reach, c.step)
     for k in 0..PAINTED {
         let dz = ((k.to_i64() - 2) * c.step - mid_z).to_f32()
-        if dz.abs() > wide { continue }
+        if dz.abs() > span { continue }
         for i in 0..PAINTED {
             let dx = ((i.to_i64() - 2) * c.step - mid_x).to_f32()
-            let ring = ring_of((dx * dx + dz * dz).sqrt() / wide)
-            if ring > 7 { continue }
-            let ground = c.height[c.at(0, 0) + k * vein.COLUMN_SIDE + i - 2 * vein.COLUMN_SIDE - 2]
-            let rise = ((f.high + 1).to_f32() - ground) * crown.rings[ring]
+            if dx.abs() > span { continue }
+            // Average 2x2 sub-samples across the cell so a narrow crown does not spike one vertex.
+            let sum: f32 = 0.0
+            let hits: f32 = 0.0
+            for s in 0..4 {
+                let sx = dx + if s % 2 == 0 { -off } else { off }
+                let sz = dz + if s < 2 { -off } else { off }
+                let ring = ring_of((sx * sx + sz * sz).sqrt() / wide)
+                if ring <= 7 {
+                    sum += crown.rings[ring]
+                    hits += 1.0
+                }
+            }
+            if hits == 0.0 { continue }
+            let rise = tall * (sum * 0.25)
             let n = k * PAINTED + i
             if rise <= out.rise[n].to_f32() { continue }
             out.rise[n] = rise.min(255.0).to_u8()
-            out.color[n] = crown.leaf
+            out.color[n] = vein.look.blend(out.color[n], crown.leaf, hits * 0.25 * SHADE)
+        }
+    }
+}
+
+/// Rounds single-vertex tree peaks into broad canopy while leaving shared square edges untouched.
+@budget(max_heap_allocs: 0)
+priv fn soften_crowns(mut rise: Vec<u8>, step: i64) {
+    let raw = [0.0f32; 1296]
+    for n in 0..PAINTED * PAINTED { raw[n] = rise[n].to_f32() }
+    let blur = raw
+    // Shared sheet edges sit at index 2 and 34; keep them untouched so neighbours stay flush.
+    for k in 3..PAINTED - 2 {
+        for i in 3..PAINTED - 2 {
+            let n = k * PAINTED + i
+            let card = raw[n - 1] + raw[n + 1] + raw[n - PAINTED] + raw[n + PAINTED]
+            let diag = raw[n - PAINTED - 1] + raw[n - PAINTED + 1] + raw[n + PAINTED - 1] + raw[n + PAINTED + 1]
+            blur[n] = (raw[n] * 4.0 + card * 2.0 + diag) * 0.0625
+        }
+    }
+    let cap = step.to_f32() * MAX_SPIRE_SLOPE
+    for k in 3..PAINTED - 2 {
+        for i in 3..PAINTED - 2 {
+            let n = k * PAINTED + i
+            let mean = (blur[n - 1] + blur[n + 1] + blur[n - PAINTED] + blur[n + PAINTED]) * 0.25
+            rise[n] = blur[n].min(mean + cap).min(255.0).to_u8()
         }
     }
 }
