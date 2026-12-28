@@ -290,7 +290,11 @@ test "saved settings roundtrip and ChunkNoise writes sections, biomes and cancel
         let ev = marrow.EventContext { dim: OVERWORLD, cx: 0, cz: 0, ..marrow.event_context_empty() }
         marrow.sim_set_event_context(sim, ev)
         marrow.sim_set_event_cancelled(sim, false)
-        on_chunk_noise()
+        provide { marrow.TerrainWorker = marrow.SimTerrainWorker } {
+            on_chunk_noise_worker(marrow.terrain_worker_context_serial(marrow.CHUNK_STAGE_NOISE, ev, 12, 0))
+            assert !marrow.sim_event_cancelled(sim)
+            on_chunk_noise_worker(marrow.terrain_worker_context_serial(marrow.CHUNK_STAGE_NOISE, ev, 11, 1))
+        }
         assert marrow.sim_event_cancelled(sim)
         // Bedrock floor at min_y = -64 was written into SimHost.
         assert marrow.WorldRead.get_block(OVERWORLD, 0, -64, 0) == 2
@@ -299,7 +303,9 @@ test "saved settings roundtrip and ChunkNoise writes sections, biomes and cancel
         let nev = marrow.EventContext { dim: -1, cx: 0, cz: 0, ..marrow.event_context_empty() }
         marrow.sim_set_event_context(sim, nev)
         marrow.sim_set_event_cancelled(sim, false)
-        on_chunk_noise()
+        provide { marrow.TerrainWorker = marrow.SimTerrainWorker } {
+            on_chunk_noise_worker(marrow.terrain_worker_context_serial(marrow.CHUNK_STAGE_NOISE, nev, 11, 1))
+        }
         assert !marrow.sim_event_cancelled(sim)
 
         // on_world_save writes back clean, sorted, validated settings (without unknown.key).
@@ -310,6 +316,7 @@ test "saved settings roundtrip and ChunkNoise writes sections, biomes and cancel
         let txt = std.text.from_utf8_slice(out.view_of()[0..n.to_u64()]) catch { std.Malformed { .. } => "" }
         assert txt.contains("climate.warmth = 19.5\n")
         assert !txt.contains("unknown.key")
+        assert marrow.terrain_plan_clear<Generation>(OVERWORLD)
         on_shutdown()
     }
 }

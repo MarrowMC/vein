@@ -70,3 +70,136 @@ test "a chunk stands on bedrock and matches the cubes of the engine" {
         }
     }
 }
+
+/// Compare the section stream and all sixteen biome samples with an independently built engine stack.
+priv fn compare_quarter(l: Live, stack: vein.engine.Stack, x: i64, z: i64, low: i64, count: u64) needs { vein.Pipeline } {
+    let got = std.Vec.filled<u16>(count * 4096, 0)
+    let next: u64 = 0
+    l.fill(x, z, low, count) { s, ids =>
+        assert s >= next && s < count
+        next = s + 1
+        assert (ids.len() == 1 && ids[0] != 0) || (ids.len() == 4096 && !all_one(ids))
+        for i in 0..4096 { got[s * 4096 + i] = ids[if ids.len() == 1 { 0 } else { i }] }
+    }
+    let biomes = l.biomes(x, z)
+    let left = (x - 2 * stack.column.cx).to_u64() * 16
+    let back = (z - 2 * stack.column.cz).to_u64() * 16
+    std.sync.Shared.with(l.palette) { p =>
+        for i in 0..16 {
+            let at = stack.column.at(left + (i % 4) * 4 + 2, back + (i / 4) * 4 + 2)
+            assert biomes[i] == p.biomes[stack.column.biome[at]]
+        }
+        for dy in 0..count * 16 {
+            let y = low + dy.to_i64()
+            let cy = y.div_floor(32) - stack.cubes[0].cy
+            for dz in 0..16 {
+                for dx in 0..16 {
+                    let expected = if cy < 0 || cy.to_u64() >= stack.cubes.len() { 0u16 } else {
+                        let cube = stack.cubes[cy.to_u64()]
+                        let material = cube.blocks[cube.at(left + dx, (y - cube.y).to_u64(), back + dz)]
+                        if y == -64 { p.bedrock } else if y < 0 { p.deep[material] } else { p.high[material] }
+                    }
+                    assert got[(dy * 16 + dz) * 16 + dx] == expected
+                }
+            }
+        }
+    }
+}
+
+priv fn all_one(ids: [u16]) -> bool {
+    for b in ids { if b != ids[0] { return false } }
+    true
+}
+
+@budget(max_heap_allocs: 0)
+priv fn warm_quarter(l: Live) needs { vein.Pipeline } {
+    let emitted: u64 = 0
+    l.fill(-3, -1, -64, 24) { _, ids => emitted += ids.len() }
+    assert emitted > 0
+    let _ = l.biomes(-3, -1)
+}
+
+test "four negative chunks share only matching windows and survive eviction" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let config: Map<str, f32> = Map.new()
+        config.insert("world.floor", -64.0)
+        config.insert("world.ceiling", 320.0)
+        let land = vein.Land.new(vein.engine.open("test", SEED, config)?)
+        vein.engine.reach(mut land, -2, -1, 1, 1, 1)
+        let direct = vein.engine.stacks(land, -2, -1, 1, 1, 1, -64, 319)?
+        let p = palette(land.world)
+        let live = Live.open(move land, move p)
+        let other = live.share()
+        let cold = live.biomes(-3, -1)
+        let four = std.tasks.par_map_dynamic([0i64, 1, 2, 3], 1) { i =>
+            compare_quarter(live, direct[0], -4 + i % 2, -2 + i / 2, -64, 24)
+            i
+        }
+        assert four.len() == 4
+        assert (std.sync.Shared.with_mutex(other.columns) { mut c => c.pending.view_linear().is_empty() })
+        warm_quarter(other)
+        assert other.biomes(-3, -1) == cold
+        for i in 0i64..4 { compare_quarter(other, direct[0], -4 + i % 2, -2 + i / 2, -64, 24) }
+        compare_quarter(other, direct[0], -3, -1, -48, 24)
+        // Leave the owner paused. A sibling must finish locally without evicting the other slice.
+        let previous = Window { cx: -2, cz: -1, min_y: -48, sections: 24 }
+        let paused = Request.Blocks(Window { sections: 2, ..previous })
+        std.sync.Shared.with_mutex(live.columns) { mut c =>
+            if begin(mut c, paused) is .Some(unexpected) {
+                std.sync.Shared.release(move unexpected)
+                assert false
+            }
+        }
+        compare_quarter(other, direct[0], -4, -1, -48, 2)
+        std.sync.Shared.with_mutex(live.columns) { mut c =>
+            assert c.pending.view_linear().len() == 1
+            finish(mut c, paused)
+            let kept = cached(c, previous)
+            assert kept is .Some(_)
+            discard(move kept)
+        }
+        compare_quarter(other, direct[0], -4, -1, -48, 2)
+        compare_quarter(other, direct[0], -4, -1, -4112, 260)
+        compare_quarter(live, direct[0], -4, -2, -64, 24)
+        let reading = live.blocks(Window { cx: -2, cz: -1, min_y: -64, sections: 24 })
+        other.fill(-4 + 2 * WINDOWS_HELD, -2, -64, 24) { _, _ => {} }
+        other.release()
+        std.sync.Shared.with(reading) { b =>
+            assert b.data[0..vein.CUBE_VOLUME] == direct[0].cubes[0].blocks.view_of()
+        }
+        std.sync.Shared.release(move reading)
+        compare_quarter(live, direct[0], -3, -1, -64, 24)
+        live.release()
+    }
+}
+
+test "only exact in-flight requests share a wakeup, even across cache collisions" {
+    provide { vein.standard.SerialStages } {
+        let live = opened(world()?)
+        let a = Window { cx: -2, cz: -1, min_y: -64, sections: 24 }
+        let keys = [
+            Request.Blocks(a), Request.Blocks(Window { cx: a.cx + WINDOWS_HELD, ..a }),
+            Request.Blocks(Window { min_y: -48, ..a }), Request.Blocks(Window { sections: 8, ..a }),
+            Request.Column { cx: a.cx, cz: a.cz }, Request.Column { cx: a.cx + COLUMNS_WIDE, cz: a.cz }
+        ]
+        std.sync.Shared.with_mutex(live.columns) { mut c =>
+            for key in keys {
+                if begin(mut c, key) is .Some(unexpected) {
+                    std.sync.Shared.release(move unexpected)
+                    assert false
+                }
+            }
+            let .Some(one) = begin(mut c, keys[0]) else { assert false; return }
+            let .Some(two) = begin(mut c, keys[0]) else { std.sync.Shared.release(move one); assert false; return }
+            for i in 1..keys.len() { finish(mut c, keys[i]) }
+            assert !(std.sync.Shared.with(one) { f => f.is_set() })
+            finish(mut c, keys[0])
+            assert (std.sync.Shared.with(one) { f => f.is_set() })
+            assert (std.sync.Shared.with(two) { f => f.is_set() })
+            std.sync.Shared.release(move one)
+            std.sync.Shared.release(move two)
+            assert c.pending.view_linear().is_empty()
+        }
+        live.release()
+    }
+}

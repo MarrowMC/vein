@@ -157,7 +157,7 @@ fn ServerState.ensure_world(mut s: ServerState, seed: u64, min_y: i64, height: i
     let land = match move prepared {
         .Some(done) => {
             let SeedLand { land, spawn } = move done
-            s.start = spawn
+            if s.choose_start { s.start = spawn }
             marrow.Core.log(.Info, "vein: using terrain from world setup")
             move land
         }
@@ -194,12 +194,8 @@ fn ServerState.ensure_world(mut s: ServerState, seed: u64, min_y: i64, height: i
     }
 }
 
-priv fn take_live(handle: u64) -> Option<vein.minecraft.Live> {
-    std.hot.try_with_box<vein.minecraft.Live, vein.minecraft.Live>(handle) { l => l.share() }
-}
-
 /// Commits a fresh world's settings without discarding its already generated spawn terrain.
-pub fn on_world_load() needs { marrow.Core, marrow.Save } {
+pub fn on_world_load() needs { marrow.Core, marrow.Save, marrow.Data, marrow.WorldRead } {
     let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { return }
     let l = move lease
     let fresh = l.value.initializing
@@ -210,6 +206,14 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
     l.value.load_settings()
     if !fresh || !l.value.settings_loaded || used != l.value.raw_settings { l.value.close_live() }
     if fresh { l.value.store_bounds() } else { l.value.live_bounds = saved_bounds() }
+    if !l.value.has_world {
+        let (seed, min_y, height) = overworld_bounds()
+        let (floor, span) = if l.value.live_bounds { build_bounds(min_y, height) } else { (min_y, height) }
+        provide { vein.standard.SerialStages } {
+            let _ = l.value.ensure_world(seed, floor, span)
+        }
+    }
+    if l.value.live != 0 { l.value.publish() }
     marrow.state_release<ServerState>(move l)
 }
 
@@ -253,70 +257,4 @@ fn overworld_bounds() -> (u64, i64, i64) needs { marrow.Core, marrow.Data } {
         return (info.seed, info.min_y.to_i64(), h)
     }
     (marrow.Core.rng_seed(), FLOOR, CEILING - FLOOR)
-}
-
-/// Replaces vanilla's fused `buildTerrain` pass for `minecraft:overworld` during `.ChunkNoise`.
-pub fn on_chunk_noise() needs { marrow.Core, marrow.Data, marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
-    let ev = marrow.Core.event_context()
-    if ev.dim != OVERWORLD { return }
-    let (seed, min_y, height) = overworld_bounds()
-    let sections = (std.num.max(height, 0) / 16).to_u64()
-    if sections == 0 { return }
-    let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { return }
-    let l = move lease
-    provide { vein.standard.SerialStages } {
-        let (floor, span) = if l.value.live_bounds { build_bounds(min_y, height) } else { (min_y, height) }
-        let count = (span / 16).to_u64()
-        if l.value.ensure_world(seed, floor, span) {
-            if take_live(l.value.live) is .Some(live) {
-                fill_chunk(live, ev.cx, ev.cz, floor, count, l.value.block_palette, l.value.biome_palette)
-                live.release()
-                marrow.Core.cancel_event()
-            }
-        }
-    }
-    marrow.state_release<ServerState>(move l)
-}
-
-priv fn fill_chunk(
-    live: vein.minecraft.Live,
-    cx: i32,
-    cz: i32,
-    min_y: i64,
-    sections: u64,
-    block_palette: [u32],
-    biome_palette: [u64],
-) needs { marrow.WorldWrite, vein.Pipeline } {
-    let base_sy = min_y.div_floor(16)
-    let zeros = [0u16; 4096]
-    live.fill(cx.to_i64(), cz.to_i64(), min_y, sections) { s, blocks =>
-        let sec_y = (base_sy + s.to_i64()).to_i32()
-        if blocks.len() == 1 {
-            let one = [block_palette[blocks[0].to_u64()]]
-            let _ = marrow.WorldWrite.write_chunk_sections(OVERWORLD, cx, cz, sec_y, 0, one, zeros)
-        } else {
-            let _ = marrow.WorldWrite.write_chunk_sections(OVERWORLD, cx, cz, sec_y, 0, block_palette, blocks)
-        }
-    }
-    let flat = live.biomes(cx.to_i64(), cz.to_i64())
-    let bpal: Vec<u64> = Vec.with_capacity(16)
-    let bmap = [0u8; 16]
-    for i in 0..16 {
-        let bi = flat[i].to_u64()
-        let h = if bi < biome_palette.len() { biome_palette[bi] } else { 0 }
-        let found: Option<u8> = .None
-        for p in 0..bpal.len() { if bpal[p] == h { found = .Some(p.to_u8()); break } }
-        if found is .Some(idx) {
-            bmap[i] = idx
-        } else {
-            bmap[i] = bpal.len().to_u8()
-            bpal.push(h)
-        }
-    }
-    let bidx = [0u8; 64]
-    for i in 0..64 { bidx[i] = bmap[i % 16] }
-    for s in 0..sections {
-        let sec_y = (base_sy + s.to_i64()).to_i32()
-        let _ = marrow.WorldWrite.write_chunk_biomes(OVERWORLD, cx, cz, sec_y, bpal, bidx)
-    }
 }

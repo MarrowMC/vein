@@ -8,6 +8,7 @@ Mod {
     caps: [.Assets, .Gen, .Hud, .Input, .Net, .Render, .Save, .WorldRead, .WorldWrite]
     hooks: [.Init, .Shutdown, .WorldLoad, .WorldSave, .ChunkNoise, .WorldSpawn, .PlayerJoin, .ClientTick, .FrameBegin, .Hud2d, .ScreenLifecycle]
     has_jobs: true
+    parallel_terrain: true
     client_config: ["horizon_budget_ms"]
     deps: []
 }

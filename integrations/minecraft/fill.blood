@@ -24,37 +24,28 @@ pub fn Live.fill(l: Live, chunk_x: i64, chunk_z: i64, min_y: i64, sections: u64,
     needs { vein.Pipeline } {
     let cx = chunk_x.div_floor(2)
     let cz = chunk_z.div_floor(2)
-    let land = l.land(cx, cz)
-    std.sync.Shared.with(land) { w =>
-        let near = l.features_near(w, cx, cz)
-        let column = l.column(w, cx, cz)
-        std.sync.Shared.with(l.palette) { p => std.sync.Shared.with(column) { c =>
-            let cube = vein.Cube.new(cx, 0, cz, 1)
+    let start: u64 = 0
+    while start < sections {
+        let count = std.num.min(sections - start, WINDOW_SECTIONS)
+        let window = Window { cx, cz, min_y: min_y + start.to_i64() * 16, sections: count }
+        let saved = l.blocks(window)
+        std.sync.Shared.with(l.palette) { p => std.sync.Shared.with(saved) { b =>
             let blocks = [0u16; 4096]
-            let at = std.i64.MIN
-            let filled = false
-            for s in 0..sections {
+            for s in start..start + count {
                 let y = min_y + s.to_i64() * 16
                 let cy = y.div_floor(32)
-                if cy != at {
-                    at = cy
-                    filled = vein.engine.cube(w, c, near, cy, mut cube) catch {
-                        vein.Unloaded { .. } => {
-                            assert false
-                            false
-                        }
-                    }
-                }
-                if !filled { continue }
+                if cy < b.first { continue }
+                let from = (cy - b.first).to_u64() * vein.CUBE_VOLUME
+                if from >= b.data.len() { break }
                 let numbers = if y < 0 { p.deep.view_of() } else { p.high.view_of() }
-                cut(cube, numbers, half(chunk_x), half(y.div_floor(16)), half(chunk_z), mut blocks)
-                if y == w.world.floor { for i in 0..256 { blocks[i] = p.bedrock } }
+                cut(b.data[from..from + vein.CUBE_VOLUME], numbers, half(chunk_x), half(y.div_floor(16)), half(chunk_z), mut blocks)
+                if y == b.floor { for i in 0..256 { blocks[i] = p.bedrock } }
                 if !same(blocks) { put(s, blocks) } else if blocks[0] != 0 { put(s, blocks[0..1]) }
             }
         } }
-        std.sync.Shared.release(move column)
+        std.sync.Shared.release(move saved)
+        start += count
     }
-    std.sync.Shared.release(move land)
 }
 
 /// The biome of each 4 x 4 square of a chunk, z then x. It is the same at every height.
@@ -62,20 +53,26 @@ pub fn Live.biomes(l: Live, chunk_x: i64, chunk_z: i64) -> [u16; 16] needs { vei
     let cx = chunk_x.div_floor(2)
     let cz = chunk_z.div_floor(2)
     let out = [0u16; 16]
-    let land = l.land(cx, cz)
-    let column = std.sync.Shared.with(land) { w => l.column(w, cx, cz) }
+    let column = match l.known_column(cx, cz) {
+        .Some(c) => move c
+        .None => {
+            let land = l.land(cx, cz)
+            let made = std.sync.Shared.with(land) { w => l.column(w, cx, cz) }
+            std.sync.Shared.release(move land)
+            made
+        }
+    }
     std.sync.Shared.with(l.palette) { p => std.sync.Shared.with(column) { c =>
         for i in 0..16 { out[i] = p.biomes[c.biome[c.at(half(chunk_x) + i % 4 * 4 + 2, half(chunk_z) + i / 4 * 4 + 2)]] }
     } }
     std.sync.Shared.release(move column)
-    std.sync.Shared.release(move land)
     out
 }
 
 /// Where a chunk or section starts inside its 32 wide column or cube.
 priv fn half(at: i64) -> u64 { at.rem_floor(2).to_u64() * 16 }
 
-priv fn Live.features_near(l: Live, w: vein.Land, cx: i64, cz: i64) -> Vec<vein.Feature> needs { vein.Pipeline } {
+fn Live.features_near(l: Live, w: vein.Land, cx: i64, cz: i64) -> Vec<vein.Feature> needs { vein.Pipeline } {
     let out: Vec<vein.Feature> = []
     for z in cz - 1..=cz + 1 {
         for x in cx - 1..=cx + 1 {
@@ -87,12 +84,12 @@ priv fn Live.features_near(l: Live, w: vein.Land, cx: i64, cz: i64) -> Vec<vein.
     out
 }
 
-priv fn cut(cube: vein.Cube, numbers: [u16], x0: u64, y0: u64, z0: u64, mut out: [u16; 4096]) {
+priv fn cut(cube: [u16], numbers: [u16], x0: u64, y0: u64, z0: u64, mut out: [u16; 4096]) {
     for y in 0..16 {
         for z in 0..16 {
-            let from = cube.at(x0, y0 + y, z0 + z)
+            let from = ((y0 + y) * vein.CUBE_SIDE + z0 + z) * vein.CUBE_SIDE + x0
             let to = (y * 16 + z) * 16
-            for x in 0..16 { out[to + x] = numbers[cube.blocks[from + x]] }
+            for x in 0..16 { out[to + x] = numbers[cube[from + x]] }
         }
     }
 }

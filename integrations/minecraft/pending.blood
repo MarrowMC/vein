@@ -1,0 +1,49 @@
+namespace vein.minecraft
+
+/// A cache slot may be shared by unrelated coordinates, or by different slices of one column.
+@derive(Copy, Eq) enum Request { Column { cx: i64, cz: i64 }, Blocks(Window) }
+
+linear struct Pending { key: Request, done: Option<std.sync.Shared<std.sync.WaitFlag>> }
+
+/// Under the cache lock, join an identical build or become its only publisher.
+fn begin(mut c: Columns, key: Request) -> Option<std.sync.Shared<std.sync.WaitFlag>> {
+    for i in 0..c.pending.view_linear().len() {
+        if c.pending.view_linear()[i].key != key { continue }
+        if c.pending.view_linear()[i].done is .Some(f) { return .Some(std.sync.Shared.share(f)) }
+        let f = std.sync.Shared.new(std.sync.WaitFlag.new())
+        let old = std.mem.replace(mut c.pending[i].done, .Some(std.sync.Shared.share(f)))
+        if move old is .Some(previous) { std.sync.Shared.release(move previous) }
+        return .Some(move f)
+    }
+    c.pending.push_linear(Pending { key, done: .None })
+    .None
+}
+
+/// Remove the completed request under the same lock as publication. Only then wake the readers.
+fn finish(mut c: Columns, key: Request) {
+    let n = c.pending.view_linear().len()
+    for i in 0..n {
+        if c.pending.view_linear()[i].key != key { continue }
+        let last = c.pending.pop_linear() catch { NotFound => return }
+        let p = if i + 1 == n { move last } else { std.mem.replace(mut c.pending[i], move last) }
+        wake(move p)
+        return
+    }
+}
+
+fn wake(move p: Pending) {
+    let Pending { key: _, done } = move p
+    if move done is .Some(flag) {
+        std.sync.Shared.with(flag) { f => f.notify_all() }
+        std.sync.Shared.release(move flag)
+    }
+}
+
+// A typical full window takes 8–12 ms. Bound contention if the publishing worker stalls.
+const BUILD_WAIT_NS: u64 = 32_000_000
+
+/// Never hold the cache lock while waiting. After one bounded park, a miss builds independently.
+fn park(move done: std.sync.Shared<std.sync.WaitFlag>) {
+    std.sync.Shared.with(done) { f => let _ = f.wait_timeout(BUILD_WAIT_NS) }
+    std.sync.Shared.release(move done)
+}

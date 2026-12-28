@@ -63,11 +63,12 @@ pub fn on_world_spawn(ev: marrow.WorldSpawnEvent) needs { marrow.Core, marrow.Sa
     let l = move lease
     // Minecraft owns the bonus chest and the special platform for debug worlds.
     l.value.begin(ev.flags == 0)
-    if l.value.choose_start {
+    if ev.flags & marrow.WORLD_SPAWN_FLAG_DEBUG_WORLD == 0 {
         let (_, min_y, height) = overworld_bounds()
         let (floor, span) = build_bounds(min_y, height)
         provide { vein.standard.SerialStages } {
             if l.value.ensure_world(ev.seed, floor, span) {
+                l.value.publish()
                 if l.value.start is .Some(at) {
                     if marrow.WorldWrite.set_world_spawn(OVERWORLD, at.x.to_i32(), at.y.to_i32(), at.z.to_i32(), 0.0, 0.0) {
                         l.value.first_player = .Some(at)

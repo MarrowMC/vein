@@ -1,0 +1,125 @@
+namespace vein.minecraft
+
+// Even a window starting halfway up a cube spans at most 128 cubes. Four windows hold at most 32 MiB of blocks.
+const WINDOW_SECTIONS: u64 = 254
+const WINDOWS_HELD: i64 = 4
+
+@derive(Copy, Eq)
+struct Window { cx: i64, cz: i64, min_y: i64, sections: u64 }
+
+/// Only the materials are shared. Each chunk still maps its own quarter through the world's palette.
+struct Blocks { window: Window, floor: i64, first: i64, data: Vec<u16> }
+
+priv fn Window.slot(w: Window) -> u64 {
+    (w.cx.rem_floor(WINDOWS_HELD) + 2 * w.cz.rem_floor(WINDOWS_HELD)).rem_floor(WINDOWS_HELD).to_u64()
+}
+
+priv fn cached(c: Columns, window: Window) -> Option<std.sync.Shared<Blocks>> {
+    if c.windows.view_linear()[window.slot()] is .Some(b) {
+        if (std.sync.Shared.with(b) { b => b.window == window }) { return .Some(std.sync.Shared.share(b)) }
+    }
+    .None
+}
+
+/// A miss can reuse the evicted buffer if no other reader still needs it.
+priv fn reclaim(mut slot: Option<std.sync.Shared<Blocks>>) -> Vec<u16> {
+    let old = std.mem.replace(mut slot, .None)
+    match move old {
+        .Some(b) => match std.sync.Shared.try_unwrap(move b) {
+            .Ok(saved) => return std.mem.take(mut saved.data)
+            .Err(busy) => std.sync.Shared.release(move busy)
+        }
+        .None => {}
+    }
+    []
+}
+
+priv linear struct Miss { storage: Vec<u16>, waiting: Option<std.sync.Shared<std.sync.WaitFlag>> }
+
+priv fn reserve(mut c: Columns, window: Window) -> Result<std.sync.Shared<Blocks>, Miss> {
+    if cached(c, window) is .Some(hit) { return .Ok(move hit) }
+    let waiting = begin(mut c, .Blocks(window))
+    let storage = if waiting is .None { reclaim(mut c.windows[window.slot()]) } else { [] }
+    .Err(Miss { storage: move storage, waiting: move waiting })
+}
+
+fn discard(move slot: Option<std.sync.Shared<Blocks>>) {
+    match move slot {
+        .Some(b) => std.sync.Shared.release(move b)
+        .None => {}
+    }
+}
+
+fn Live.blocks(l: Live, window: Window) -> std.sync.Shared<Blocks> needs { vein.Pipeline } {
+    let slot = window.slot()
+    let hit = std.sync.Shared.with_mutex(l.columns) { mut c => cached(c, window) }
+    if move hit is .Some(b) { return move b }
+    // Never ask for a realm while owning a request. A realm change itself waits for all land readers.
+    let land = l.land(window.cx, window.cz)
+    let known = std.sync.Shared.with_mutex(l.columns) { mut c => reserve(mut c, window) }
+    let miss = match move known {
+        .Ok(b) => {
+            std.sync.Shared.release(move land)
+            return move b
+        }
+        .Err(data) => move data
+    }
+    let Miss { storage, waiting } = move miss
+    let publish = match move waiting {
+        .None => true
+        .Some(done) => {
+            if !(std.sync.Shared.with(done) { f => f.is_set() }) {
+                std.sync.Shared.with(land) { w => l.help(w, window.cx, window.cz) }
+            }
+            park(move done)
+            let ready = std.sync.Shared.with_mutex(l.columns) { mut c => cached(c, window) }
+            if move ready is .Some(b) {
+                std.sync.Shared.release(move land)
+                return move b
+            }
+            false
+        }
+    }
+    let (floor, first) = std.sync.Shared.with(land) { w =>
+        let near = l.features_near(w, window.cx, window.cz)
+        let column = l.column(w, window.cx, window.cz)
+        let b = std.sync.Shared.with(column) { c => window.make(w, c, near, mut storage) }
+        std.sync.Shared.release(move column)
+        b
+    }
+    std.sync.Shared.release(move land)
+    let result = std.sync.Shared.new(Blocks { window, floor, first, data: move storage })
+    if !publish { return move result }
+    let mine = std.sync.Shared.share(result)
+    let old = std.sync.Shared.with_mutex(l.columns) { mut c =>
+        let prev = std.mem.replace(mut c.windows[slot], .Some(move mine))
+        finish(mut c, .Blocks(window))
+        move prev
+    }
+    discard(move old)
+    result
+}
+
+priv fn Window.make(window: Window, w: vein.Land, c: vein.Column, near: [vein.Feature], mut data: Vec<u16>) -> (i64, i64) needs { vein.Pipeline } {
+    let first = std.num.max(window.min_y, w.world.floor).div_floor(32)
+    let through = window.min_y + (window.sections.to_i64() - 1) * 16
+    let top = std.num.min(vein.engine.top_of(c, near), w.world.ceiling - 1)
+    let last = std.num.min(through, top).div_floor(32)
+    let count = std.num.max(last - first + 1, 0).to_u64()
+    if data.len() < count * vein.CUBE_VOLUME { data = Vec.with_capacity<u16>(count * vein.CUBE_VOLUME) }
+    data.clear()
+    if count > 0 {
+        let cube = vein.Cube.new(window.cx, first, window.cz, 1)
+        for cy in first..=last {
+            let filled = vein.engine.cube(w, c, near, cy, mut cube) catch {
+                vein.Unloaded { .. } => {
+                    assert false
+                    false
+                }
+            }
+            assert filled
+            data.append_copy(cube.blocks)
+        }
+    }
+    (w.world.floor, first)
+}

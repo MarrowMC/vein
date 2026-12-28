@@ -55,13 +55,15 @@ test "bonus chest and debug starts keep vanilla placement and delay setup consum
             on_world_spawn(marrow.WorldSpawnEvent { kind: marrow.WORLD_SPAWN_INITIAL, flags, dim: 0, seed: 7, x: 8, y: 64, z: 8 })
             let .Ready { lease } = marrow.state_try_claim_server<ServerState>() else { assert false; return }
             let l = move lease
-            assert l.value.initializing && !l.value.choose_start && !l.value.has_world
+            assert l.value.initializing && !l.value.choose_start
+            assert l.value.has_world == (flags == marrow.WORLD_SPAWN_FLAG_BONUS_CHEST)
             assert l.value.first_player.is_none() && l.value.raw_settings == std.bytes.of_str(raw)
             marrow.state_release<ServerState>(move l)
             assert marrow.Save.cfg_get(NEXT_SETTINGS, "") == raw
         }
         on_world_load()
         assert marrow.Save.cfg_get(NEXT_SETTINGS, "").is_empty()
+        let _ = marrow.terrain_plan_clear<Generation>(OVERWORLD)
         server_drop()
     }
 }

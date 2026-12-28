@@ -1,0 +1,110 @@
+namespace vein_marrow
+
+struct Generation {
+    handle: u64
+    floor: i64
+    count: u64
+    blocks: Vec<u32>
+    biomes: Vec<u64>
+}
+
+// The host also keys plans by mod generation and world epoch. Block IDs and biome name
+// hashes stay fixed across the post-login data pack revision and /reload.
+const WORLD_PALETTE: u64 = 0
+
+fn ServerState.publish(s: ServerState) needs { marrow.Core } {
+    let plan = Generation {
+        handle: s.live, floor: s.min_y, count: (s.height / 16).to_u64()
+        blocks: s.block_palette.clone(), biomes: s.biome_palette.clone()
+    }
+    if !marrow.terrain_plan_publish<Generation>(OVERWORLD, s.seed, WORLD_PALETTE, move plan) {
+        marrow.Core.log(.Error, "vein: failed to publish terrain plan")
+    }
+}
+
+/// Generate only the center chunk using a shared plan and independently owned terrain handles.
+pub fn on_chunk_noise_worker(ev: marrow.TerrainWorkerContext) needs { marrow.TerrainWorker } {
+    if ev.dim != OVERWORLD { return }
+    let .Some(plan) = marrow.terrain_plan_acquire<Generation>(ev.dim, ev.seed, WORLD_PALETTE) else { return }
+    defer std.sync.Shared.release(move plan)
+    std.sync.Shared.with(plan) { p =>
+        provide { vein.standard.SerialStages } {
+            if take_live(p.handle) is .Some(live) {
+                fill_chunk(live, ev.cx, ev.cz, p.floor, p.count, p.blocks, p.biomes)
+                live.release()
+                marrow.TerrainWorker.cancel_event()
+            }
+        }
+    }
+}
+
+// The hot box is held only for the refcount increment. A busy claim is never a missing world.
+priv fn take_live(handle: u64) -> Option<vein.minecraft.Live> {
+    let attempts: u64 = 0
+    loop {
+        match std.hot.try_box_claim<vein.minecraft.Live>(handle) {
+            .Claimed { value } => {
+                let live = value.share()
+                if std.hot.try_box_put<vein.minecraft.Live>(handle, move value) is .Some(old) { old.release() }
+                return .Some(move live)
+            }
+            .Invalid => return .None
+            .Busy => {
+                if attempts < 64 {
+                    std.sync.fence(.Acquire)
+                    attempts += 1
+                } else {
+                    let pause = std.sync.WaitFlag.new()
+                    let _ = pause.wait_timeout(50_000)
+                    std.sync.WaitFlag.close(move pause)
+                }
+                continue()
+            }
+        }
+    }
+}
+
+priv fn fill_chunk(
+    live: vein.minecraft.Live,
+    cx: i32,
+    cz: i32,
+    min_y: i64,
+    sections: u64,
+    block_palette: [u32],
+    biome_palette: [u64],
+) needs { marrow.TerrainWorker, vein.Pipeline } {
+    let base_sy = min_y.div_floor(16)
+    let zeros = [0u16; 4096]
+    live.fill(cx.to_i64(), cz.to_i64(), min_y, sections) { s, blocks =>
+        let sec_y = (base_sy + s.to_i64()).to_i32()
+        if blocks.len() == 1 {
+            let one = [block_palette[blocks[0].to_u64()]]
+            let _ = marrow.TerrainWorker.write_chunk_sections(OVERWORLD, cx, cz, sec_y, 0, one, zeros)
+        } else {
+            let _ = marrow.TerrainWorker.write_chunk_sections(OVERWORLD, cx, cz, sec_y, 0, block_palette, blocks)
+        }
+    }
+    let flat = live.biomes(cx.to_i64(), cz.to_i64())
+    let bpal = [0u64; 16]
+    let used: u64 = 0
+    let bmap = [0u8; 16]
+    for i in 0..16 {
+        let bi = flat[i].to_u64()
+        let h = if bi < biome_palette.len() { biome_palette[bi] } else { 0 }
+        let found: Option<u8> = .None
+        for p in 0..used { if bpal[p] == h { found = .Some(p.to_u8()); break } }
+        if found is .Some(idx) {
+            bmap[i] = idx
+        } else {
+            bmap[i] = used.to_u8()
+            bpal[used] = h
+            used += 1
+        }
+    }
+    let bidx = [0u8; 64]
+    for i in 0..64 { bidx[i] = bmap[i % 16] }
+    for s in 0..sections {
+        let sec_y = (base_sy + s.to_i64()).to_i32()
+        let _ = marrow.TerrainWorker.write_chunk_biomes(OVERWORLD, cx, cz, sec_y, bpal[0..used], bidx)
+    }
+}
