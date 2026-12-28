@@ -19,7 +19,7 @@ pub fn on_shutdown() needs { marrow.Core } {
 }
 
 /// Tells each joining player the server's seed and effective Vein settings so distant land matches.
-pub fn on_player_join() needs { marrow.Core, marrow.Data, marrow.Net, marrow.Save } {
+pub fn on_player_join() needs { marrow.Core, marrow.Data, marrow.Net, marrow.Save, marrow.WorldRead } {
     let (seed, cfg) = server_greeting_info()
     let g = Greeting { land: vein.horizon.LAND, seed, settings: move cfg }
     if !marrow.Net.send_player(marrow.Core.event_context().player_id, marrow.channel_hash(CHANNEL), g.write()) {

@@ -22,14 +22,26 @@ priv fn color_of(block: str, own: u32) -> u32 {
         "minecraft:clay" => 0xa1a7b4
         "minecraft:sandstone" => 0xe0d6ab
         "minecraft:packed_ice" => 0x8fb4fb
-        "minecraft:stone" => 0x7e7e7e
-        "minecraft:deepslate" => 0x535355
+        "minecraft:stone" => 0x787878
+        "minecraft:cobblestone" => 0x747474
+        "minecraft:mossy_cobblestone" => 0x627058
+        "minecraft:deepslate" => 0x4d4d50
+        "minecraft:leaf_litter" => 0x6e4a27
+        "minecraft:oak_leaves" => 0x356220
+        "minecraft:dark_oak_leaves" => 0x284e19
+        "minecraft:spruce_leaves" => 0x26432e
+        "minecraft:birch_leaves" => 0x4e7030
+        "minecraft:jungle_leaves" => 0x2c6d18
+        "minecraft:acacia_leaves" => 0x546e26
+        "minecraft:mangrove_leaves" => 0x386922
+        "minecraft:cherry_leaves" => 0xd996b5
+        "minecraft:flowering_azalea_leaves" => 0x5c6838
         _ => own
     }
 }
 
 /// Brightness of the texture on top of a grass block, which a biome tints.
-const GRASS: f32 = 0.584
+const GRASS: f32 = 0.54
 
 /// Colour of a grass block's top in a biome: the texture's grey times the biome's tint.
 priv fn grass_in(biome: str) -> u32 {

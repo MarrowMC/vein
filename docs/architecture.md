@@ -30,7 +30,9 @@ Checked with Blood 0.0.25 on Windows, natively built (originally 0.0.19 on 2026-
   `integrations/marrow_stage/main.blood` stages the pure core packages and `integrations/marrow` into one `caps: []` folder.
 - Marrow `v0.3.20` does not yet expose Create New World seed/settings/create hooks, a 3D mesh-in-GUI-rect draw call (`Ui.mesh`),
   or a per-region LOD origin offset for dynamic wide-land sinking. The in-game preview screen defaults to the 2D map view via
-  `Ui.open_local_screen` and `Ui.draw_gpu_tex`. Live Minecraft `26.4.1` verification is still pending.
+  `Ui.open_local_screen` and `Ui.draw_gpu_tex`. Verified live on headless Minecraft `26.4.1` with the bundled
+  `-2032..2032` overworld dimension type (note: Marrow `v0.3.20`'s `MRS2` seam mask spans only the lowest 64 sections,
+  so `Shown` falls back to client `ViewArea` bounds on tall dimensions and defers to `LOD_FLAG_AUTO_SEAM_MASK` when Y fits).
 
 ## Decisions
 
