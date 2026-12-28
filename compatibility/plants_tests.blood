@@ -145,3 +145,46 @@ test "grey leaves take the colour of the biome they grow in" {
     let log = c.materials[(c.find_material("oak_log") ?? 0).to_u64()]
     assert !log.tint && log.color != 0
 }
+
+priv layer RuntimeFeature: Growth needs { Growth } {
+    fn draw(piece: Piece, kind: str, c: std.json.Cursor, mut d: Drawing) -> bool fails { std.json.Bad } {
+        if piece != .Whole || kind != "host:feature" { return Growth.draw(piece, kind, c, mut d)? }
+        if c.i64_or("variant", -1)? != 19 { return false }
+        d.wood.add("demo:ice", 1.0)
+        d.log(0, 0, 0, "y")
+        true
+    }
+    ..
+}
+
+test "features under worldgen/feature are found, including flat and runtime entries" {
+    let p = Pack.new()
+    put(mut p, "data/demo/worldgen/biome/cold.json", r#"{"temperature": 0.0, "downfall": 0.5, "features": [["demo:tree/spire", "demo:patch/bell", "demo:gone", "demo:empty"]]}"#)
+    put(mut p, "data/demo/worldgen/placed_feature/tree/spire.json", r#"{"feature": "demo:tree/spire", "placement": [HERE]}"#.replace("HERE", HERE))
+    put(mut p, "data/demo/worldgen/feature/tree/spire.json", r#"{"type": "host:feature", "id": "demo:feature", "variant": 19, "params": ""}"#)
+    put(mut p, "data/demo/worldgen/placed_feature/patch/bell.json", r#"{"feature": "demo:patch/bell", "placement": [HERE]}"#.replace("HERE", HERE))
+    put(mut p, "data/demo/worldgen/feature/patch/bell.json", r#"{"type": "minecraft:simple_block", "to_place": {"id": "demo:bell", "properties": {"age": "1"}}}"#)
+    put(mut p, "data/demo/worldgen/placed_feature/gone.json", r#"{"feature": "demo:missing", "placement": [HERE]}"#.replace("HERE", HERE))
+    put(mut p, "data/demo/worldgen/placed_feature/empty.json", r#"{"feature": "demo:empty", "placement": [HERE]}"#.replace("HERE", HERE))
+    put(mut p, "data/demo/worldgen/feature/empty.json", "{}")
+
+    let c = plain(mut p, Guide.read("")?)
+    assert c.plants.len() == 1
+    assert c.plants[0].name == "demo:patch/bell"
+    assert c.find_material("demo:bell[age=1]").is_some()
+    // Present runtime feature is reported as an unsupported feature kind, not as missing.
+    assert !(p.notes.any { n => n.what == "demo:tree/spire" && n.why == "no such feature in the mod" })
+    assert p.notes.any { n => n.what == "host:feature" && n.why == "a kind of feature Vein does not make yet" }
+    // Truly missing and empty entries stay reported accurately.
+    assert p.notes.any { n => n.what == "demo:missing" && n.why == "no such feature in the mod" }
+    assert p.notes.any { n => n.what == "demo:empty" && n.why == "a feature Vein cannot read" }
+
+    // A Growth layer receives the flat runtime feature JSON including variant.
+    let p2 = Pack.new()
+    put(mut p2, "data/demo/worldgen/biome/cold.json", r#"{"temperature": 0.0, "downfall": 0.5, "features": [["demo:tree/spire"]]}"#)
+    put(mut p2, "data/demo/worldgen/placed_feature/tree/spire.json", r#"{"feature": "demo:tree/spire", "placement": [HERE]}"#.replace("HERE", HERE))
+    put(mut p2, "data/demo/worldgen/feature/tree/spire.json", r#"{"type": "host:feature", "id": "demo:feature", "variant": 19, "params": ""}"#)
+    let c2 = provide { PlainGrowth, RuntimeFeature } { read_mods(mut p2, Guide.read("")?) }
+    assert c2.plants.len() == 1 && c2.plants[0].name == "demo:tree/spire"
+    assert !(p2.notes.any { n => n.what == "host:feature" })
+}
