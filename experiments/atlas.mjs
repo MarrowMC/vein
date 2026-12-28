@@ -87,4 +87,3 @@ function choose(e){const b=map.getBoundingClientRect();cell=Math.max(0,Math.min(
 el('region').onchange=load;el('radius').oninput=draw
 el('station').onclick=()=>{protect=false;draw()};el('reserve').onclick=()=>{protect=true;draw()};load()
 </script></html>`)
-
