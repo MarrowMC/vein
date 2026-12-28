@@ -48,7 +48,17 @@ pub fn prepare(mut l: vein.Land, c: Camera, ratio: f32) -> Sight needs { vein.Pi
 
 /// A picture `w` x `h` pixels, with `smooth` x `smooth` rays for each.
 pub fn draw(sight: Sight, w: u64, h: u64, smooth: u64) -> image.Image needs { std.tasks.Tasks } {
+    draw_forward(sight, w, h, smooth, 0.0)
+}
+
+/// Move into the prepared view frustum without rebuilding distant terrain.
+pub fn draw_forward(sight: Sight, w: u64, h: u64, smooth: u64, distance: f32) -> image.Image needs { std.tasks.Tasks } {
     let f = sight.frame
+    f.eye.x += f.ahead.x * distance
+    f.eye.y += f.ahead.y * distance
+    f.eye.z += f.ahead.z * distance
+    f.air.up = f.eye.y
+    f.far -= distance
     let wide = f.wide
     let n = std.num.max(smooth, 1)
     let px = std.Vec.filled<u8>(w * h * 4, 255)

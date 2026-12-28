@@ -1,0 +1,36 @@
+namespace vein.terrain
+
+// Tilt the bedding independently of the gullies. The surface stays continuous
+// across layer boundaries, with a small residual grade for drainage.
+@inline
+priv fn shelf(h: f32, dip: f32, size: f32, strength: f32) -> f32 {
+    let phase = (h + dip) / size
+    let f = phase - phase.floor()
+    h + strength * size * (ease(0.37, 0.63, f) - f)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn terrace(w: vein.World, p: Plan, mut c: vein.Column, steep: [f32]) {
+    let strength = p.benches * (1.0 - ease(0.12, 0.6, c.step.to_f32() / p.bed_height))
+    if strength <= 0.0 { return }
+    let dip = [0.0f32; 1600]
+    vein.Noise { stream: w.stream("terrain.bench_dip"), period: 760.0, octaves: 3, gain: 0.4 }
+        .fill_smooth(mut dip, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    for i in 0..dip.len() {
+        let h = c.height[i]
+        let mask = ease(0.08, 0.32, steep[i]) * ease(0.5, 1.5, h / p.bed_height)
+        c.height[i] = shelf(h, dip[i] * p.bed_height, p.bed_height, strength * mask * 0.93)
+    }
+}
+
+test "benches preserve bed boundaries and never invert a slope" {
+    let last: f32 = -1.0
+    for i in 0..1025 {
+        let h = i.to_f32() / 16.0
+        let y = shelf(h, 0.0, 32.0, 0.93)
+        assert y > last && (h - y).abs() < 12.0
+        assert shelf(h, 4.0, 32.0, 0.0) == h
+        if i % 512 == 0 { assert y == h }
+        last = y
+    }
+}

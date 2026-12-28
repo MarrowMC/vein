@@ -3,6 +3,7 @@ Package {
     entry: "vein.tool.main"
     deps: [
         Dep { name: "vein" }
+        Dep { name: "vein.corridors" }
         Dep { name: "vein.engine" }
         Dep { name: "vein.horizon" }
         Dep { name: "vein.look" }

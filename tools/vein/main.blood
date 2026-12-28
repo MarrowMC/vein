@@ -1,10 +1,13 @@
 namespace vein.tool
 
 const HELP: str = """
+vein corridor [x=0 z=0] [size=512] [out=field.bin]   north-south cost volume, levels 1 through 64
+vein survey [x=0 z=0] [size=1024]   dry 16 x 16 plots and 8 x 32 strips with at most three blocks of relief
 vein map    [view=relief] [x=0 z=0] [size=1024] [step=64]   a picture from above, centred on x, z
 vein view   [x=0 z=0] [up=2] [look=0] [tilt=0] [fov=70] [far=30000] [size=1280]   what an eye sees there
             look is a compass bearing: 0 north, 90 east. view=auto finds a low place facing a tall wall near x, z.
             view=start stands where a new player does.
+            frames=1..600 travel=BLOCKS moves forward, writing OUT-0.png and following frames when frames > 1.
             Also sun=BEARING sun_height=32 haze=1 detail=800 smooth=2.
 vein block  [view=relief] [x=0 z=0] [step=32] [look=35] [tilt=30] [tall=1.5] [size=1024]   512 x 512 points cut out of the world, round the likely start unless x or z is given
 vein slice  [x=0 z=0] [size=1024] [step=8]                  a cut through the world along x
@@ -61,6 +64,34 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
     // With one biome kept, every name of another is missing on purpose.
     if o.only.is_empty() { for m in w.missing { std.sys.Stdio.eprintln("no material or biome named ${m.name}, wanted by ${m.by}") } }
     match o.verb {
+        "corridor" => {
+            if o.size < 64 || o.size > 1024 || o.size % 64 != 0 { fail BadOption { text: "size must be a multiple of 64 from 64 to 1024" } }
+            let n = o.size / 32
+            let cx = o.x.div_floor(32) - (n / 2).to_i64()
+            let cz = o.z.div_floor(32) - (n / 2).to_i64()
+            let land = vein.Land.new(move w)
+            vein.engine.reach(mut land, cx, cz, n, n, 1)
+            let columns = vein.engine.columns(land, cx, cz, n, n, 1)?
+            corridor(columns, n, o.out)?
+        }
+        "survey" => {
+            let n = o.size / 32
+            let cx = o.x.div_floor(32) - (n / 2).to_i64()
+            let cz = o.z.div_floor(32) - (n / 2).to_i64()
+            let land = vein.Land.new(move w)
+            vein.engine.reach(mut land, cx, cz, n, n, 1)
+            let columns = vein.engine.columns(land, cx, cz, n, n, 1)?
+            let plots: u64 = 0
+            let strips: u64 = 0
+            for c in columns {
+                for i in 0..4 {
+                    if fits(c, i % 2 * 16, i / 2 * 16, 16, 16) { plots += 1 }
+                    if fits(c, i * 8, 0, 8, 32) { strips += 1 }
+                    if fits(c, 0, i * 8, 32, 8) { strips += 1 }
+                }
+            }
+            std.sys.Stdio.write_out("plots $plots/${n*n*4} strips $strips/${n*n*8}\n")?
+        }
         "map" => {
             let half = o.size.to_i64() * o.step / 2
             let wide = 32 * o.step
@@ -92,7 +123,12 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
             let sight = vein.render.prepare(mut land, eye, 9.0 / 16.0)?
             let t1 = std.perf.now_ns()
             std.sys.Stdio.write_out("ground at ${sight.ground}, ${sight.squares} squares, ${land.near.len()} realms\n")?
-            save(o.out, vein.render.draw(sight, o.size, o.size * 9 / 16, eye.smooth), t0, t1)?
+            for i in 0..o.frames {
+                let d = o.travel.min(eye.far * 0.5) * i.to_f32() / std.num.max(o.frames - 1, 1).to_f32()
+                let frame = vein.render.draw_forward(sight, o.size, o.size * 9 / 16, eye.smooth, d)
+                if o.frames == 1 { save(o.out, frame, t0, t1)? }
+                else { save("${o.out}-$i.png", frame, t0, t1)? }
+            }
         }
         "block" => {
             let t0 = std.perf.now_ns()

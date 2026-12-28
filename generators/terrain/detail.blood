@@ -22,6 +22,7 @@ pub fn detail(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
         }
     }
     band(w, p, a, mut c, steep)
+    if p.benches > 0.0 { terrace(w, p, mut c, steep) }
     let tall = [0.0f32; 1600]
     spread(a, "terrain.towers", c, mut tall)
     let most: f32 = 0.0

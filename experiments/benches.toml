@@ -1,0 +1,7 @@
+# Exaggerated shelves for inspecting the transition from grass to exposed rock.
+[terrain]
+benches = 0.94
+bed_height = 32
+
+[vegetation]
+trees = 0.22

@@ -1,6 +1,7 @@
 Workspace {
     members: [
         "api"
+        "corridors"
         "engine"
         "profiles"
         "look"

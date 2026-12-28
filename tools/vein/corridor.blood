@@ -1,0 +1,59 @@
+namespace vein.tool
+
+// One example consumer. The solver sees only integer prices. Samples span
+// a whole footprint, but inter-station grading and curvature are not priced.
+priv fn price(c: vein.Column, x: u64, z: u64, y: i64) -> u32 {
+    let cost: u32 = 0
+    for k in z..z + 16 {
+        for i in x..x + 8 {
+            let at = c.at(i, k)
+            let h = c.height[at].floor().to_i64()
+            if c.water[at] > c.height[at] {
+                if c.water[at] >= y.to_f32() { return vein.corridors.BLOCKED }
+                cost += 8
+            }
+            cost += (if h > y { (h - y) * 2 } else { y - h }).to_u32()
+        }
+    }
+    cost
+}
+
+priv fn corridor(columns: [vein.Column], n: u64, out: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let g = vein.corridors.Grid { lanes: n * 4, levels: 64, sideways: 256, climb: 64 }
+    let prices: Vec<u32> = []
+    for row in 0..n * 2 {
+        for lane in 0..g.lanes {
+            let c = columns[row / 2 * n + lane / 4]
+            let terminal = row == 0 || row + 1 == n * 2
+            for level in 1..65i64 {
+                prices.push(if terminal && lane != g.lanes / 2 { vein.corridors.BLOCKED }
+                    else { price(c, lane % 4 * 8, row % 2 * 16, level) })
+            }
+        }
+    }
+    let t = std.perf.now_ns()
+    let .Some(f) = g.solve(prices.clone()) else { return }
+    let elapsed = std.perf.now_ns() - t
+    let b = std.bytes.Bytes.new()
+    let stride = g.lanes * g.levels
+    let edits = std.Vec.filled<u32>(stride, 0)
+    let checksum: u64 = 0
+    let start = std.perf.now_ns()
+    for r in 0..n * 2 {
+        for i in 0..stride { edits[i] = prices[r * stride + i] }
+        for x in 0..g.lanes {
+            for j in 0..g.levels { edits[x * g.levels + j] = vein.corridors.BLOCKED }
+            if f.reprice(r, edits) is .Some(a) { checksum += a.cost }
+            for j in 0..g.levels { edits[x * g.levels + j] = prices[r * stride + x * g.levels + j] }
+        }
+    }
+    let dt = std.perf.now_ns() - start
+    std.sys.Stdio.write_out("states ${prices.len()} solve_us ${elapsed / 1000} closures ${n * 2 * g.lanes} batch_us ${dt / 1000} checksum $checksum\n")?
+    for i in 0..prices.len() {
+        b.push_u32_le(prices[i])
+        b.push_u64_le(f.through(i))
+        b.push_u32_le(if f.start[i].next == vein.corridors.NEVER { vein.corridors.BLOCKED } else { f.start[i].next.to_u32() })
+        b.push_u32_le(if f.end[i].next == vein.corridors.NEVER { vein.corridors.BLOCKED } else { f.end[i].next.to_u32() })
+    }
+    std.sys.Fs.write(out, std.bytes.Bytes.into_vec(move b))?
+}

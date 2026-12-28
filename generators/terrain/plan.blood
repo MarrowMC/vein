@@ -16,12 +16,16 @@ namespace vein.terrain
     pub volcanoes: f32
     pub titans: f32
     pub cliffs: f32
+    pub benches: f32
+    pub bed_height: f32
     pub floor: f32
     pub ceiling: f32
 }
 
 /// Every setting of this package.
 pub fn add_knobs(mut c: vein.Catalog) {
+    c.knob("terrain.benches", 0.0, 0.0, 1.0, "Fraction of upland relief concentrated in scarps between gentler benches.")
+    c.knob("terrain.bed_height", 36.0, 8.0, 128.0, "Vertical spacing of upland benches in blocks.")
     c.knob("terrain.peak_height", 1850.0, 50.0, 29000.0, "Height of the tallest mountains above the sea, in blocks.")
     c.knob("terrain.ocean_depth", 1750.0, 20.0, 29000.0, "Depth of the open ocean, in blocks. Trenches go deeper.")
     c.knob("terrain.scale", 1.0, 0.1, 20.0, "Width of mountains, valleys and canyons. 2 makes them twice as wide.")
@@ -71,6 +75,8 @@ pub fn Plan.read(w: vein.World) -> Plan {
         volcanoes: w.knob("terrain.volcanoes")
         titans: w.knob("terrain.titans")
         cliffs: w.knob("terrain.cliffs")
+        benches: w.knob("terrain.benches")
+        bed_height: w.knob("terrain.bed_height")
         floor: w.floor.to_f32()
         ceiling: w.ceiling.to_f32()
     }

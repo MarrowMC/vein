@@ -1,0 +1,26 @@
+namespace vein.corridors
+
+test "row price changes agree with a fresh solve at every crossing" {
+    let g = Grid { lanes: 3, levels: 2, sideways: 5, climb: 2 }
+    let prices: Vec<u32> = [1, BLOCKED, 8, 5, 2, 8, 2, 1, 7, 1, 4, 2, 2, 5, 4, 9, 1, 2]
+    let .Some(f) = g.solve(prices.clone()) else { assert false
+        return }
+    let path = [0u64; 3]
+    for k in 0..18 {
+        let edit = prices.clone()
+        edit[k] = BLOCKED
+        let row = k / 6
+        let .Some(a) = f.reprice(row, edit[row * 6..row * 6 + 6]) else { assert false
+            return }
+        let .Some(b) = g.solve(move edit) else { assert false
+            return }
+        let best = NEVER
+        for j in 0..6 { best = std.num.min(best, b.through(j)) }
+        assert a.cost == best
+        assert f.trace(a.next, mut path)
+        assert path[row] != k
+    }
+    assert f.through(1) == NEVER
+    assert f.reprice(1, [BLOCKED; 6]).is_none()
+    assert g.solve([1u32]).is_none()
+}

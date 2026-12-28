@@ -1,0 +1,33 @@
+namespace vein.tool
+
+// A screening test only. It does not clear trees or consider the cost of access.
+@budget(max_heap_allocs: 0)
+priv fn fits(c: vein.Column, x: u64, z: u64, width: u64, depth: u64) -> bool {
+    let low = c.height[c.at(x, z)]
+    let high = low
+    for k in z..z + depth {
+        for i in x..x + width {
+            let at = c.at(i, k)
+            let h = c.height[at]
+            if c.water[at] > h { return false }
+            low = low.min(h)
+            high = high.max(h)
+            if high - low > 3.0 { return false }
+        }
+    }
+    true
+}
+
+test "a survey rejects water and excessive relief at the far corner" {
+    let c = vein.Column.new(0, 0, 1)
+    let corner = c.at(31, 31)
+    for h in mut c.height { h = 12.0 }
+    c.height[corner] = 15.0
+    assert fits(c, 16, 16, 16, 16)
+    c.height[corner] = 15.1
+    assert !fits(c, 16, 16, 16, 16)
+    c.height[corner] = 12.0
+    c.water[corner] = 13.0
+    assert !fits(c, 24, 0, 8, 32)
+    assert fits(c, 0, 0, 8, 32)
+}
