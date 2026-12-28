@@ -171,16 +171,16 @@ The core simulation could remain independent of Minecraft, with separate integra
 
 I'd establish these engineering requirements from day one.
 
-- **Versioned API** — integrations can declare supported API versions.
-- **Deterministic generation** — identical seeds, configurations and mod sets produce identical worlds.
-- **Independent random streams** — adding a flower mod shouldn't move entire mountain ranges.
-- **Resource preservation** — measure ore abundance against the original mod's intended distribution.
-- **Conflict resolution** — explicit priorities and dependency ordering.
-- **No mandatory dependencies for other mods** — automatic compatibility wherever metadata permits.
-- **Safe degradation** — preserve original behavior when adaptation is unavailable.
-- **Save compatibility** — existing chunks retain their generation history.
-- **Parallel generation** — thread-safe queries and deterministic chunk boundaries.
-- **Diagnostics** — explain exactly why something generated at a particular location.
+- **Versioned API**: integrations can declare supported API versions.
+- **Deterministic generation**: identical seeds, configurations and mod sets produce identical worlds.
+- **Independent random streams**: adding a flower mod shouldn't move entire mountain ranges.
+- **Resource preservation**: measure ore abundance against the original mod's intended distribution.
+- **Conflict resolution**: explicit priorities and dependency ordering.
+- **No mandatory dependencies for other mods**: automatic compatibility wherever metadata permits.
+- **Safe degradation**: preserve original behavior when adaptation is unavailable.
+- **Save compatibility**: existing chunks retain their generation history.
+- **Parallel generation**: thread-safe queries and deterministic chunk boundaries.
+- **Diagnostics**: explain exactly why something generated at a particular location.
 
 ## 7. A compatibility inspector
 

@@ -1,9 +1,0 @@
-Package {
-    name: "regions_unexplored"
-    caps: []
-    unloaded: ["ports/regions_unexplored/blocks/marrow.blood"]
-    deps: [
-        Dep { name: "content", caps: [] }
-        Dep { name: "pack", caps: [] }
-    ]
-}

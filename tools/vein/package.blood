@@ -9,7 +9,6 @@ Package {
         Dep { name: "vein.profiles" }
         Dep { name: "vein.render" }
         Dep { name: "vein.compatibility" }
-        Dep { name: "vein.regions_unexplored" }
         Dep { name: "vein.bench" }
         Dep { name: "vein.setup" }
         Dep { name: "vein.standard" }

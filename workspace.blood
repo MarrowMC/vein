@@ -13,7 +13,6 @@ Workspace {
         "worlds"
         "compatibility"
         "integrations/minecraft"
-        "ports/regions_unexplored/growth"
         "generators"
         "generators/planet"
         "generators/tectonics"

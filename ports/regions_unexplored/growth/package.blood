@@ -1,7 +1,0 @@
-Package {
-    name: "vein.regions_unexplored"
-    deps: [
-        Dep { name: "vein" }
-        Dep { name: "vein.compatibility" }
-    ]
-}
