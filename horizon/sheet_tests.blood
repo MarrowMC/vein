@@ -172,3 +172,66 @@ test "distant tree crowns do not stretch into spires on slopes or coarse steps" 
         }
     }
 }
+/// Test structure layer placing a horizontal rock deck 24 blocks above the ground of square (0, 0).
+priv layer DeckStructures: vein.Structures {
+    fn column(_: vein.World, _: vein.Atlas, mut c: vein.Column) {
+        if c.cx != 0 || c.cz != 0 || c.step != 1 { return }
+        let base = c.height[c.at(16, 16)].floor().to_i64()
+        c.features.push(vein.Feature {
+            kind: .Structure, item: 0, x: 16, y: base + 24, z: 16
+            size: 8.0, reach: 4, low: base + 24, high: base + 25, key: 1
+        })
+    }
+    fn blocks(_: vein.World, _: vein.Atlas, _: vein.Column, near: [vein.Feature], mut cube: vein.Cube) {
+        for f in near {
+            if !(f.kind is .Structure) { continue }
+            for ly in 0..32 {
+                let wy = cube.y + ly.to_i64() * cube.step
+                if wy < f.low || wy > f.high { continue }
+                for lz in 0..32 {
+                    let wz = cube.z + lz.to_i64() * cube.step
+                    if (wz - f.z).abs() > f.reach { continue }
+                    for lx in 0..32 {
+                        let wx = cube.x + lx.to_i64() * cube.step
+                        if (wx - f.x).abs() > f.reach { continue }
+                        cube.blocks[(ly * 32 + lz) * 32 + lx] = vein.ROCK
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a sheet records an elevated structure deck with open air underneath and zero cost when empty" {
+    let q = Square { step: 1, cx: 0, cz: 0 }
+    let plain = provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let l = vein.Land.new(small(Map.new())?)
+        let brush = Brush.new(l.world, Paint.Look { colors: vein.look.colors(l.world.catalog) })
+        vein.engine.reach(mut l, 0, 0, 1, 1, 1)
+        make(l, brush, q)?
+    }
+    assert plain.layers() == 1
+    assert plain.data.len() == HEAD + SIDE * SIDE * POINT
+    assert plain.span(16 + PAD, 16 + PAD) is .None
+
+    let (deck, other) = provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        provide { vein.Structures = DeckStructures } {
+            let l = vein.Land.new(small(Map.new())?)
+            let brush = Brush.new(l.world, Paint.Look { colors: vein.look.colors(l.world.catalog) })
+            vein.engine.reach(mut l, 0, 0, 2, 1, 1)
+            (make(l, brush, q)?, make(l, brush, q.beside(1))?)
+        }
+    }
+    // Empty neighbour stays 1 layer with identical size.
+    assert other.layers() == 1 && other.data.len() == HEAD + SIDE * SIDE * POINT
+    // Ground height is unchanged, and layer 2 preserves the deck and the ~24-block air gap below it.
+    assert deck.layers() == 2 && deck.data.len() == HEAD + 2 * SIDE * SIDE * POINT
+    assert deck.height(16 + PAD, 16 + PAD) == plain.height(16 + PAD, 16 + PAD)
+    let .Some(sp) = deck.span(16 + PAD, 16 + PAD) else { assert false; return }
+    let g = deck.height(16 + PAD, 16 + PAD)
+    assert sp.low - g > 20.0
+    assert (sp.high - sp.low - 2.0).abs() < 0.2
+    assert sp.color != 0
+    // Outside the deck footprint there is no elevated span.
+    assert deck.span(2 + PAD, 2 + PAD) is .None
+}

@@ -19,6 +19,11 @@ pub const POINT: u64 = 8
 pub const PAD: u64 = 1
 pub const SIDE: u64 = 33 + 2 * PAD
 const LAYERS: u64 = 1
+/// Most vertical cubes scanned when sampling elevated structure spans for one square.
+const MAX_SPAN_CUBES: i64 = 16
+
+/// One solid elevated span above the ground at a sheet point, keeping any open air below `low`.
+@derive(Copy, Eq) pub struct Span { pub low: f32, pub high: f32, pub color: u32 }
 
 /// Stands for the land that this build makes, so that two builds can tell whether theirs is the same. Whoever changes
 /// the land changes this too: a test says to what.
@@ -45,14 +50,16 @@ pub fn make(l: vein.Land, brush: Brush, q: Square) -> Sheet needs { vein.Pipelin
     // Two points past each side, so the first row and column go unused.
     let cover = brush.cover(l.world, c)
     let s = Scale.of(l.world)
-    let b = std.bytes.Bytes.with_capacity(HEAD + LAYERS * SIDE * SIDE * POINT)
+    let upper = elevated(l, brush, c, s)?
+    let layers: u64 = if upper.is_empty() { LAYERS } else { 2 }
+    let b = std.bytes.Bytes.with_capacity(HEAD + layers * SIDE * SIDE * POINT)
     b.push_u64_le((q.cx * q.wide()).to_u64())
     b.push_u64_le((q.cz * q.wide()).to_u64())
     b.push_u32_le(q.step.to_u32())
     b.push_u32_le(s.low.to_u32())
     b.push_u32_le(s.unit.to_bits())
     b.push_u16_le(SIDE.to_u16())
-    b.push_u16_le(LAYERS.to_u16())
+    b.push_u16_le(layers.to_u16())
     for k in 0..SIDE {
         let row = (k + vein.COLUMN_PAD - PAD) * vein.COLUMN_SIDE + vein.COLUMN_PAD - PAD
         for i in 0..SIDE {
@@ -65,7 +72,110 @@ pub fn make(l: vein.Land, brush: Brush, q: Square) -> Sheet needs { vein.Pipelin
             b.push_u32_le(((color >> 16) & 255) | (color & 0xff00) | ((color & 255) << 16) | (cover.rise[n].to_u32() << 24))
         }
     }
+    if !upper.is_empty() { b.push_bytes(upper.view_of()) }
     Sheet { id: 0, at: q, data: std.bytes.Bytes.into_vec(move b) }
+}
+
+/// Optional second layer (top u16, bottom u16, rgb u8, flag u8) for `.Structure` features owned by `c`.
+/// Returns an empty `Vec` with no cube work when `c` owns no structure rising above the ground.
+priv fn elevated(l: vein.Land, brush: Brush, c: vein.Column, s: Scale) -> Vec<u8>
+    needs { vein.Pipeline } fails { vein.Unloaded } {
+    let any = false
+    for f in c.features { if f.kind is .Structure { any = true; break } }
+    if !any { return [] }
+    let min_g: f32 = 1000000.0
+    for k in 0..32 { for i in 0..32 { min_g = min_g.min(c.height[c.at(i, k)]) } }
+    let structs: Vec<vein.Feature> = []
+    let lo_y = l.world.ceiling
+    let hi_y = l.world.floor
+    for f in c.features {
+        if f.kind is .Structure && f.high.to_f32() > min_g && f.high >= l.world.floor && f.low < l.world.ceiling {
+            lo_y = std.num.min(lo_y, f.low)
+            hi_y = std.num.max(hi_y, f.high)
+            structs.push(f)
+        }
+    }
+    if structs.is_empty() { return [] }
+    let tall = 32 * c.step
+    let from = std.num.max(std.num.max(lo_y, min_g.floor().to_i64()), l.world.floor).div_floor(tall)
+    let to = std.num.min(hi_y, l.world.ceiling - 1).div_floor(tall)
+    if to < from { return [] }
+    let from = std.num.max(from, to - MAX_SPAN_CUBES + 1)
+    let top_y = [0u16; 1024]
+    let bot_y = [0u16; 1024]
+    let col = [0u32; 1024]
+    let done = [false; 1024]
+    let in_box = [false; 1024]
+    let ox = c.cx * tall
+    let oz = c.cz * tall
+    let half = c.step - 1
+    for k in 0..32 {
+        let wz = oz + k.to_i64() * c.step
+        for i in 0..32 {
+            let wx = ox + i.to_i64() * c.step
+            for f in structs {
+                if wx + half >= f.x - f.reach && wx <= f.x + f.reach && wz + half >= f.z - f.reach && wz <= f.z + f.reach {
+                    in_box[k * 32 + i] = true
+                    break
+                }
+            }
+        }
+    }
+    let room = vein.Cube.new(c.cx, to, c.cz, c.step)
+    let found = false
+    let cy = to
+    while cy >= from {
+        if vein.engine.cube(l, c, structs, cy, mut room)? {
+            for k in 0..32 {
+                for i in 0..32 {
+                    let cell = k * 32 + i
+                    if !in_box[cell] || done[cell] { continue }
+                    let ground = c.height[c.at(i, k)]
+                    for down in 0..32 {
+                        let ly = 31 - down
+                        let yb = (room.y + ly.to_i64() * c.step).to_f32()
+                        if yb <= ground {
+                            done[cell] = true
+                            break
+                        }
+                        let mat = room.blocks[ly * 1024 + cell]
+                        let kind = l.world.catalog.materials[mat.to_u64()].kind
+                        let solid = !(kind is .Air || kind is .Fluid || kind is .Plant)
+                        if solid {
+                            if top_y[cell] == 0 {
+                                top_y[cell] = s.pack(yb + c.step.to_f32())
+                                col[cell] = brush_color(brush, mat)
+                                found = true
+                            }
+                            bot_y[cell] = s.pack(yb)
+                        } else if top_y[cell] != 0 {
+                            done[cell] = true
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        cy -= 1
+    }
+    if !found { return [] }
+    let out = std.bytes.Bytes.with_capacity(SIDE * SIDE * POINT)
+    for k in 0..SIDE {
+        for i in 0..SIDE {
+            if i >= PAD && i < PAD + 32 && k >= PAD && k < PAD + 32 {
+                let cell = (k - PAD) * 32 + (i - PAD)
+                if top_y[cell] != 0 {
+                    let color = col[cell]
+                    out.push_u16_le(top_y[cell])
+                    out.push_u16_le(bot_y[cell])
+                    out.push_u32_le(((color >> 16) & 255) | (color & 0xff00) | ((color & 255) << 16) | (1u32 << 24))
+                    continue
+                }
+            }
+            out.push_u64_le(0)
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
 }
 
 /// Height of the ground in blocks at a point, both 0 to `SIDE - 1`.
@@ -87,6 +197,18 @@ pub fn Sheet.top(s: Sheet, i: u64, k: u64) -> f32 { (s.height(i, k) + s.rise(i, 
 pub fn Sheet.color(s: Sheet, i: u64, k: u64) -> u32 {
     let at = HEAD + (k * SIDE + i) * POINT + 4
     (s.data[at].to_u32() << 16) | (s.data[at + 1].to_u32() << 8) | s.data[at + 2].to_u32()
+}
+
+/// Number of layers stored in this sheet: 1 for ground only, 2 when an elevated span layer is present.
+pub fn Sheet.layers(s: Sheet) -> u64 { (s.data[30].to_u64() | (s.data[31].to_u64() << 8)) }
+
+/// Highest elevated solid span above the ground at a point, or nothing when absent.
+pub fn Sheet.span(s: Sheet, i: u64, k: u64) -> Option<Span> {
+    if s.layers() < 2 { return .None }
+    let at = HEAD + (SIDE * SIDE + k * SIDE + i) * POINT
+    if s.data[at] == 0 && s.data[at + 1] == 0 { return .None }
+    let color = (s.data[at + 4].to_u32() << 16) | (s.data[at + 5].to_u32() << 8) | s.data[at + 6].to_u32()
+    .Some(Span { low: s.level(at + 2), high: s.level(at), color })
 }
 
 /// Reads a whole number of eight bytes, such as `x` at 0 and `z` at 8 in the head.

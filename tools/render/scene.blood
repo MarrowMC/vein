@@ -70,8 +70,16 @@ priv fn tile(l: vein.Land, colors: [u32], f: Leaf, grown: Map<Leaf, Vec<vein.Fea
     let c = vein.engine.column(l, f.cx, f.cz, f.step)?
     let x = (f.cx * 32 * f.step - x0).to_f32()
     let z = (f.cz * 32 * f.step - z0).to_f32()
-    if f.step > BLOCK_STEP { return flat_tile(l.world, colors, c, x, z) }
+    if f.step > BLOCK_STEP {
+        if f.step <= 32 && has_structure(c.features) { return block_tile(l, colors, c, c.features, x, z)? }
+        return flat_tile(l.world, colors, c, x, z)
+    }
     let near: Vec<vein.Feature> = []
     for q in 0..9i64 { if grown.get_view(f.beside(q)) is .Some(v) { near.append_copy(v) } }
     block_tile(l, colors, c, near, x, z)?
+}
+
+priv fn has_structure(fs: [vein.Feature]) -> bool {
+    for f in fs { if f.kind is .Structure { return true } }
+    false
 }
