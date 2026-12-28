@@ -11,7 +11,7 @@ Cubic, deterministic, extremely tall, and built on the same public API it gives 
 
 ## Work on it
 
-Needs [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19), the version `package.lock` is pinned to, and Clang 16 or newer.
+Needs [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), the version `package.lock` is pinned to, and Clang 16 or newer.
 
 ```sh
 blood pkg fetch

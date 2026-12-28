@@ -2,7 +2,7 @@
 
 ## Proven
 
-Checked with Blood 0.0.19 on Windows, natively built, on 2026-12-22:
+Checked with Blood 0.0.25 on Windows, natively built (originally 0.0.19 on 2026-12-22, updated 2026-12-28):
 
 - **Stages are `shareable service`s.** `par_map_dynamic` rejects any captured value holding a `fn` pointer,
   and rejects a plain `service`. A `shareable service` crosses into workers.

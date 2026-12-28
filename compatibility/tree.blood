@@ -20,7 +20,8 @@ priv fn grow_tree(mut p: Pack, c: std.json.Cursor, dice: Dice) -> Option<Drawing
         p.note(kind, "a kind of tree crown Vein does not draw yet, its trees are left out")
         return .None
     }
-    if c.opt_field("decorators")? is .Some(all) {
+    if c.opt_field("decorators")? is .Some(decs) {
+        let all = decs
         while all.next_elem()? is .Some(one) {
             let kind = one.str_or("type", "")?
             if !Growth.draw(.Extra, kind, one, mut d)? { p.note(kind, "a detail of trees Vein does not draw yet, the trees stand without it") }
