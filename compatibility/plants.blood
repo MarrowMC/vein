@@ -54,6 +54,7 @@ priv fn Pack.sprouts_of(mut p: Pack, id: str, made: bool, name: str, at: Spread,
     if depth > 16 { return }
     let file: Option<Vec<u8>> = if made { Option.None } else { file_of(p, "worldgen/placed_feature", id) }
     if file.is_none() { file = file_of(p, "worldgen/configured_feature", id) }
+    if file.is_none() { file = file_of(p, "worldgen/feature", id) }
     let .Some(text) = file else {
         p.note(id, "no such feature in the mod")
         return
@@ -71,8 +72,15 @@ priv fn Pack.sprouts_in(mut p: Pack, c: std.json.Cursor, name: str, from: Spread
         if what.kind()? is .Str { return p.sprouts_of(what.as_str()?, true, name, at, mut out, depth)? }
         return p.sprouts_in(what, name, at, mut out, depth)?
     }
-    let settings = c.field("config")?
     let kind = c.str_or("type", "")?
+    // Newer worldgen/feature entries (and runtime-registered features) put their fields beside type instead of under config.
+    let settings = match c.opt_field("config")? {
+        .Some(cfg) => cfg
+        .None => {
+            if kind.is_empty() { let _ = c.field("config")? }
+            c
+        }
+    }
     match kind {
         "lithostitched:placed" => p.sprouts_in(settings, name, from, mut out, depth)?
         "lithostitched:weighted_selector" => p.sprouts_among(settings.field("features")?, name, from, mut out, depth)?

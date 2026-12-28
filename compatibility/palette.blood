@@ -12,7 +12,15 @@ pub fn Palette.add(mut a: Palette, state: str, weight: f32) {
 /// Reads one of the ways a mod says which block to place. Empty when it is a way nobody knows.
 priv fn palette_of(mut p: Pack, c: std.json.Cursor) -> Palette needs { Growth } fails { std.json.Bad } {
     let out = Palette {}
+    if c.kind()? is .Str {
+        out.add(named(c.as_str()?, []), 1.0)
+        return out
+    }
     let kind = c.str_or("type", "")?
+    if kind.is_empty() && (c.opt_field("id")?.is_some() || c.opt_field("Name")?.is_some()) {
+        out.add(state_name(c)?, 1.0)
+        return out
+    }
     match kind {
         "minecraft:simple_state_provider" => out.add(state_name(c.field("state")?)?, 1.0)
         "minecraft:weighted_state_provider" => { for e in choices(c.field("entries")?)? { out.add(state_name(e.what)?, e.weight) } }

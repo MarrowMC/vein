@@ -2,9 +2,16 @@ namespace vein.compatibility
 
 /// The name Vein gives a block state: `mod:log[axis=y]`. The game's own blocks get plain names, such as `podzol`.
 priv fn state_name(c: std.json.Cursor) -> str fails { std.json.Bad } {
-    let name = c.field("Name")?.as_str()?
+    let name = match c.opt_field("Name")? {
+        .Some(n) => n.as_str()?
+        .None => c.field("id")?.as_str()?
+    }
     let traits: Vec<str> = []
-    if c.opt_field("Properties")? is .Some(props) {
+    let raw_props: Option<std.json.Cursor> = match c.opt_field("Properties")? {
+        .Some(pr) => .Some(pr)
+        .None => c.opt_field("properties")?
+    }
+    if raw_props is .Some(props) {
         let all = props
         while all.next_field()? is .Some(f) {
             let t = "${f.key_str()?}=${f.value.as_str()?}"
