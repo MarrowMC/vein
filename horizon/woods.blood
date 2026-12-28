@@ -14,6 +14,14 @@ const SHADE: f32 = 0.85
 /// Most blocks a single point's plant rise may stand above its four neighbours' mean, per block of step.
 const MAX_SPIRE_SLOPE: f32 = 1.0
 
+/// Unlit colour of material `id` above sea level.
+priv fn brush_color(b: Brush, id: u16) -> u32 {
+    match b.paint {
+        .Look { colors } => colors[id.to_u64()]
+        .Blocks { blocks } => blocks.high[id.to_u64()]
+    }
+}
+
 /// Gets ready to paint land of `w`.
 pub fn Brush.new(w: vein.World, move paint: Paint) -> Brush {
     let crowns = [crown_of(w.catalog, p, paint) for p in w.catalog.plants]
