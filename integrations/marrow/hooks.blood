@@ -14,8 +14,17 @@ pub fn on_init() needs { marrow.Core } {
 
 /// Releases client and server state before the mod unloads.
 pub fn on_shutdown() needs { marrow.Core } {
+    if marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_CLIENT | marrow.STATE_DOMAIN_FLAG_SOFT_DENY) != 0 {
+        if marrow.state_try_claim_client<ClientState>() is .Ready { lease } {
+            let l = move lease
+            l.value.preview.stop()
+            l.value.far.shutdown()
+            marrow.state_release<ClientState>(move l)
+        }
+    }
     client_drop()
     server_drop()
+    marrow.state_drop<Prepared>()
 }
 
 /// Tells each joining player the server's seed and effective Vein settings so distant land matches.
@@ -32,16 +41,14 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Gpu, marrow.Input, marrow.Ne
     let .Some(lease) = marrow.state_claim_client<ClientState>() { ClientState.new() } else { return }
     let l = move lease
     listen(mut l.value.far)
+    poll_work(mut l.value)
     l.value.screen.tick()
     if l.value.screen.open && !l.value.screen.making && l.value.screen.own.is_none() {
         if l.value.far.home() is .Some(g) { l.value.screen.belongs(g) }
     }
     let budget = horizon_budget_ns()
-    if l.value.screen.open {
-        let _ = l.value.preview.step(mut l.value.screen, budget)
-    } else {
-        let _ = l.value.far.step(budget)
-    }
+    l.value.preview.tick(mut l.value.screen, budget)
+    if !l.value.screen.open { let _ = l.value.far.step(budget) }
     marrow.state_release<ClientState>(move l)
 }
 
@@ -54,6 +61,7 @@ priv fn listen(mut far: Far) needs { marrow.Core, marrow.Net } {
         if !same {
             marrow.Core.log(.Warn, "vein: no distant land: this server runs another version of Vein")
         }
+        far.shutdown()
         far.meet(if same { move g } else { .None })
     }
 }
@@ -71,19 +79,32 @@ pub fn on_frame_begin() needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
 pub fn on_hud_2d() needs { marrow.Core, marrow.Gpu, marrow.Input, marrow.Ui } {
     if marrow.state_try_claim_client<ClientState>() is .Ready { lease } {
         let l = move lease
-        if l.value.screen.open { l.value.screen.draw() }
+        if l.value.screen.open && marrow.Ui.gui_screen_id() == SCREEN_ID.to_u32() { l.value.screen.draw() }
         marrow.state_release<ClientState>(move l)
     }
 }
 
-priv fn Screen.tick(mut s: Screen) needs { marrow.Gpu, marrow.Input, marrow.Ui } {
+fn Screen.tick(mut s: Screen) needs { marrow.Core, marrow.Gpu, marrow.Input, marrow.Save, marrow.Ui } {
+    s.menu()
     let down = marrow.Input.key_down(KEY)
     let pressed = !s.key && !s.typing && (down || marrow.Input.key_just_pressed(KEY))
     s.key = down
     if s.open {
         s.ticks += 1
-        let gone = s.ticks > PATIENCE && !marrow.Ui.gui_screen_open()
-        let leave = pressed || s.leaving || marrow.Input.key_just_pressed(marrow.KEY_ESCAPE)
+        let gone = marrow.Ui.gui_screen_id() != SCREEN_ID.to_u32() && (s.making || s.ticks > PATIENCE)
+        let cancel = gone || marrow.Input.key_just_pressed(marrow.KEY_ESCAPE)
+        if s.making && s.apply && !cancel {
+            if s.keep_settings() {
+                if marrow.Ui.close_local_screen() {
+                    s.applied = s.order()
+                    s.hide()
+                } else {
+                    s.apply = true
+                }
+            }
+            return
+        }
+        let leave = (!s.making && pressed) || s.leaving || cancel
         if leave && !gone { let _ = marrow.Ui.close_local_screen() }
         if leave || gone { s.hide() }
         return

@@ -8,6 +8,7 @@ struct Builder {
     /// A likely start, and later the exact one.
     start: Option<Place> = .None
     exact: bool = false
+    spawn: Option<vein.Spot> = .None
     layer: str = ""
     cut: vein.setup.Block = vein.setup.Block { step: 0, cx: 0, cz: 0, across: 0 }
     model: Option<vein.setup.Model> = .None
@@ -35,15 +36,15 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, mut s: Screen, wish: Wish)
         b.cut = cut
         b.layer = wish.layer.clone()
         b.sharp = false
-        let far = l.world.cell * 2
-        if wish.step >= ROUGH_FROM && wish.step < far && !vein.engine.reached(l, cut.cx, cut.cz, cut.across, cut.across, cut.step) {
-            let wide = block_round(middle, far, SQUARES * wish.step.to_u64() / far.to_u64())
-            while fetch(mut l, wide) {}
-            b.shape(l, wide, wish, mark, mut s)
-        }
-        return true
+        b.model = .None
     }
     if !b.sharp {
+        let far = l.world.cell * 2
+        if b.model.is_none() && wish.step >= ROUGH_FROM && wish.step < far && !vein.engine.reached(l, cut.cx, cut.cz, cut.across, cut.across, cut.step) {
+            let wide = block_round(middle, far, SQUARES * wish.step.to_u64() / far.to_u64())
+            if !fetch(mut l, wide) { b.shape(l, wide, wish, mark, mut s) }
+            return true
+        }
         if fetch(mut l, cut) { return true }
         b.sharp = true
         b.shape(l, cut, wish, mark, mut s)
@@ -59,6 +60,7 @@ fn Builder.carry_on(mut b: Builder, mut l: vein.Land, mut s: Screen, wish: Wish)
         if b.exact || wish.mark != .Some(start) { return false }
         b.exact = true
         if (try vein.engine.spawn(mut l)).ok() is .Some(spot) {
+            b.spawn = .Some(spot)
             // The block follows, since this may be far from the likely start.
             let found = Place { x: spot.x, z: spot.z }
             b.start = .Some(found)

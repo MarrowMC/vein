@@ -11,8 +11,7 @@ const MAX_BUDGET_MS: u64 = 50
 /// What the log has reported for the current eye epoch.
 @derive(Copy, Eq) priv enum Told { Nothing, Covered, Settled }
 
-priv struct ActiveHorizon {
-    turn: u64
+struct ActiveHorizon {
     horizon: vein.horizon.Horizon
     runner: vein.horizon.Runner
 }
@@ -25,7 +24,16 @@ pub struct Far {
     priv told: Told
     priv last_epoch: u64
     priv active: Option<ActiveHorizon>
+    priv job: u64
+    priv pass: u64
+    priv pending_drops: Vec<u64>
+    priv sent_turn: u64
+    /// The latest render frame supplied an eye and still needs more sheets.
+    priv ready: bool
+    /// Held independently of the runner so fog persists while a worker owns it.
+    priv distance: f32
     priv failed_turn: u64
+    priv warned_submit: bool
     priv fog_active: bool
     /// Persistent LOD regions currently uploaded to the GPU.
     pub shown: Shown
@@ -40,112 +48,148 @@ pub fn Far.new() -> Far {
         told: .Nothing
         last_epoch: 0
         active: .None
+        job: 0
+        pass: 0
+        pending_drops: []
+        sent_turn: 0
+        ready: false
+        distance: 0.0
         failed_turn: 0
+        warned_submit: false
         fog_active: false
         shown: Shown.new()
     }
 }
 
 /// Switches to a new server world greeting, or to none on disconnect/mismatch.
-pub fn Far.meet(mut f: Far, move g: Option<Greeting>) {
+pub fn Far.meet(mut f: Far, move g: Option<Greeting>) needs { marrow.Core } {
+    f.shutdown()
     f.world = move g
     f.turn += 1
     f.since = std.perf.now_ns()
     f.told = .Nothing
     f.last_epoch = 0
-    f.active = .None
+    f.warned_submit = false
 }
 
 /// The world the player is in, if its server has sent a matching greeting.
 fn Far.home(f: Far) -> Option<Greeting> { f.world.clone() }
 
-/// Ensures `f.active` matches `f.turn` when a greeting is present.
-priv fn Far.ensure_open(mut f: Far) needs { marrow.Core, vein.Pipeline } {
-    if f.active is .Some(a) {
-        if a.turn == f.turn { return }
+/// Queues one slice of distant-land generation after the latest frame has supplied its eye.
+pub fn Far.step(mut f: Far, budget_ns: u64) -> bool needs { marrow.Core } {
+    if f.job != 0 && f.sent_turn != f.turn { f.shutdown() }
+    if f.job != 0 || f.world.is_none() || f.failed_turn == f.turn || budget_ns == 0 { return false }
+    if f.active.is_some() && !f.ready { return false }
+    let task = HorizonTask {
+        greeting: if f.active.is_none() { f.world.clone() } else { .None }
+        active: std.mem.take(mut f.active)
+        budget_ns
     }
-    f.active = .None
-    if f.failed_turn == f.turn { return }
-    let .Some(g) = f.world.clone() else { return }
-    let .Some((w, _eff)) = world_with_logged(g.seed, g.settings) else {
-        f.failed_turn = f.turn
-        return
-    }
-    let paint = vein.minecraft.paint(w.catalog)
-    let opened = vein.horizon.Horizon.open(move w, move paint) catch {
-        vein.engine.BadSetting { key, why } => {
-            marrow.Core.log(.Warn, "vein: distant land disabled ($key: $why)")
-            f.failed_turn = f.turn
-            return
+    let (job, pass) = match submit_work<HorizonTask>(HORIZON_JOB, marrow.JOB_FLAG_CANCEL_ON_WORLD, move task) {
+        .Ok(pair) => pair
+        .Err(returned) => {
+            if move returned is .Some(back) {
+                let b = move back
+                f.active = std.mem.take(mut b.active)
+            }
+            if !f.warned_submit {
+                f.warned_submit = true
+                marrow.Core.log(.Warn, "vein: could not queue distant terrain; will retry")
+            }
+            return false
         }
     }
-    let runner = opened.runner()
-    f.active = .Some(ActiveHorizon { turn: f.turn, horizon: move opened, runner: move runner })
+    f.warned_submit = false
+    f.job = job
+    f.pass = pass
+    f.sent_turn = f.turn
+    f.ready = false
+    true
 }
 
-/// Runs a bounded slice of distant-land generation on the calling thread.
-pub fn Far.step(mut f: Far, budget_ns: u64) -> bool needs { marrow.Core } {
-    if f.world.is_none() || budget_ns == 0 { return false }
-    provide { vein.standard.SerialStages, std.tasks.Tasks.Deterministic } {
-        f.ensure_open()
-        let .Some(act) = std.mem.take(mut f.active) else { return false }
-        let a = move act
-        let did = a.runner.step(a.horizon, budget_ns)
-        f.active = .Some(move a)
-        did
+fn Far.finish(mut f: Far, done: marrow.JobDone) needs { marrow.Core } {
+    if done.id != f.job { return }
+    f.job = 0
+    let result = collect_work<HorizonTask>(std.mem.take(mut f.pass))
+    if f.sent_turn != f.turn { return }
+    if done.status == marrow.JOB_STATUS_OK {
+        if move result is .Some(task) {
+            let work = move task
+            for warning in work.warnings { marrow.Core.log(.Warn, "vein: $warning") }
+            f.active = std.mem.take(mut work.active)
+            if f.active.is_none() { f.failed_turn = f.turn }
+            return
+        }
+    } else if done.status == marrow.JOB_STATUS_CANCELLED {
+        if move result is .Some(task) {
+            let work = move task
+            f.active = std.mem.take(mut work.active)
+        }
+        return
     }
+    f.failed_turn = f.turn
+    marrow.Core.log(.Warn, "vein: distant terrain unavailable for this world (job status ${done.status})")
+}
+
+fn Far.drain(mut f: Far) {
+    drain_drops<HorizonTask>(mut f.pending_drops)
+}
+
+fn Far.shutdown(mut f: Far) needs { marrow.Core } {
+    cancel_work<HorizonTask>(f.job, f.pass, mut f.pending_drops)
+    f.drain()
+    f.job = 0
+    f.pass = 0
+    f.active = .None
+    f.ready = false
+    f.distance = 0.0
 }
 
 /// Pulls ready sheets, updates GPU LOD regions, and keeps far-plane and fog overrides in sync.
 pub fn Far.show(mut f: Far) needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
     let pose = marrow.Gpu.camera_pose()
-    if f.world.is_none() {
-        f.clear()
-        return
-    }
-    if f.active.is_none() {
-        provide { vein.standard.SerialStages } { f.ensure_open() }
-    }
-    let .Some(act) = std.mem.take(mut f.active) else {
-        f.clear()
-        return
-    }
-    let a = move act
-    if a.turn != f.turn {
+    if f.world.is_none() || f.failed_turn == f.turn {
         f.clear()
         return
     }
     if pose.dim != OVERWORLD {
+        f.ready = false
         f.clear_atmosphere()
-        f.active = .Some(move a)
         return
     }
-    let cell = a.horizon.world.cell
-    let far = a.horizon.range.far.to_f32().min(marrow.FAR_PLANE_MAX_BLOCKS)
-    f.shown.take(f.turn, mut a.runner, cell, pose)
-    f.active = .Some(move a)
-    f.tell()
-    if far > 0.0 {
-        let _ = marrow.Gpu.set_far_plane(far)
-        let rain = if marrow.WorldRead.world_info(OVERWORLD) is .Some(wi) { wi.rain.max(0.0).min(1.0) } else { 0.0 }
-        let env_end = far * (0.72 - 0.52 * rain)
-        let env_start = (far * ENV_HAZE_START * (1.0 - 0.65 * rain)).min(env_end * 0.5)
-        let rd_start = (far * RD_HAZE_START).min(far * 0.8)
-        // Override environmental fog alongside render-distance fog because vanilla's short
-        // environmentalEnd otherwise hides distant terrain via max(envFog, rdFog).
-        // Leave FOG_FLAG_SKY_END unset so vanilla keeps its smooth sky-to-horizon gradient.
-        let ov = marrow.FogOverride {
-            mask: marrow.FOG_FLAG_RD_RANGE | marrow.FOG_FLAG_ENV_RANGE | marrow.FOG_FLAG_CLOUD_END
-            rd_start
-            rd_end: far
-            env_start
-            env_end
-            cloud_end: far.min(4096.0)
-            ..marrow.fog_override_empty()
-        }
-        let _ = marrow.Gpu.set_fog_override(ov)
-        f.fog_active = true
+    if std.mem.take(mut f.active) is .Some(act) {
+        let a = move act
+        f.distance = a.horizon.range.far.to_f32().min(marrow.FAR_PLANE_MAX_BLOCKS)
+        f.shown.take(f.turn, mut a.runner, a.horizon.world.cell, pose)
+        f.active = .Some(move a)
+        f.ready = !f.shown.change.settled || f.shown.change.pending > 0
+        f.tell()
     }
+    let far = f.distance
+    if far <= 0.0 {
+        f.ready = false
+        f.clear()
+        return
+    }
+    let _ = marrow.Gpu.set_far_plane(far)
+    let rain = if marrow.WorldRead.world_info(OVERWORLD) is .Some(wi) { wi.rain.max(0.0).min(1.0) } else { 0.0 }
+    let env_end = far * (0.72 - 0.52 * rain)
+    let env_start = (far * ENV_HAZE_START * (1.0 - 0.65 * rain)).min(env_end * 0.5)
+    let rd_start = (far * RD_HAZE_START).min(far * 0.8)
+    // Override environmental fog alongside render-distance fog because vanilla's short
+    // environmentalEnd otherwise hides distant terrain via max(envFog, rdFog).
+    // Leave FOG_FLAG_SKY_END unset so vanilla keeps its smooth sky-to-horizon gradient.
+    let ov = marrow.FogOverride {
+        mask: marrow.FOG_FLAG_RD_RANGE | marrow.FOG_FLAG_ENV_RANGE | marrow.FOG_FLAG_CLOUD_END
+        rd_start
+        rd_end: far
+        env_start
+        env_end
+        cloud_end: far.min(4096.0)
+        ..marrow.fog_override_empty()
+    }
+    let _ = marrow.Gpu.set_fog_override(ov)
+    f.fog_active = true
     f.shown.refresh(pose)
 }
 

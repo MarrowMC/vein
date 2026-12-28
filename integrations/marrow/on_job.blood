@@ -1,0 +1,34 @@
+namespace vein_marrow
+
+const PREVIEW_JOB: u32 = 1
+
+/// Marrow pops all job kinds for this mod from a single completion queue.
+fn poll_work(mut c: ClientState) needs { marrow.Core } {
+    let done = [marrow.job_done_empty(); 8]
+    let n = marrow.Core.job_poll(mut done)
+    for i in 0..n.to_u64() {
+        if done[i].kind == PREVIEW_JOB { c.preview.finish(mut c.screen, done[i]) }
+        if done[i].kind == HORIZON_JOB { c.far.finish(done[i]) }
+    }
+    c.preview.drain()
+    c.far.drain()
+}
+
+/// Runs a slice of world generation without a client state lease or a held mailbox.
+pub fn on_job(kind: u32, input: [u8]) -> Vec<u8> needs { marrow.JobCtx } {
+    if input.len() != 8 { return [] }
+    let pass: u64 = 0
+    for i in 0..8 { pass |= input[i].to_u64() << (i * 8).to_u32() }
+    if kind == HORIZON_JOB { run_horizon(pass) }
+    if kind == PREVIEW_JOB { run_preview(pass) }
+    []
+}
+
+priv fn run_preview(pass: u64) needs { marrow.JobCtx } {
+    let .Some(task) = take_work<PreviewTask>(pass) else { return }
+    let work = move task
+    if !marrow.JobCtx.cancelled() {
+        work.more = work.build.step(mut work.draft, work.budget_ns)
+    }
+    publish_work<PreviewTask>(pass, move work)
+}

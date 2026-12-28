@@ -1,0 +1,40 @@
+namespace vein_marrow
+
+const HORIZON_JOB: u32 = 0x7666
+
+/// The first job opens the server's world. Subsequent jobs borrow no client or GPU state.
+struct HorizonTask {
+    greeting: Option<Greeting>
+    active: Option<ActiveHorizon>
+    budget_ns: u64
+    warnings: Vec<str> = []
+}
+
+fn run_horizon(pass: u64) needs { marrow.JobCtx } {
+    let .Some(task) = take_work<HorizonTask>(pass) else { return }
+    let work = move task
+    if !marrow.JobCtx.cancelled() {
+        provide { vein.standard.SerialStages, std.tasks.Tasks.Deterministic } { work.advance() }
+    }
+    publish_work<HorizonTask>(pass, move work)
+}
+
+priv fn HorizonTask.advance(mut t: HorizonTask) needs { vein.Pipeline, std.tasks.Tasks } {
+    if std.mem.take(mut t.active) is .Some(act) {
+        let a = move act
+        let _ = a.runner.step(a.horizon, t.budget_ns)
+        t.active = .Some(move a)
+        return
+    }
+    let .Some(g) = std.mem.take(mut t.greeting) else { return }
+    let .Some((w, _eff)) = world_with_warnings(g.seed, g.settings, mut t.warnings) else { return }
+    let paint = vein.minecraft.paint(w.catalog)
+    let opened = vein.horizon.Horizon.open(move w, move paint) catch {
+        vein.engine.BadSetting { key, why } => {
+            t.warnings.push("distant land disabled ($key: $why)")
+            return
+        }
+    }
+    let runner = opened.runner()
+    t.active = .Some(ActiveHorizon { horizon: move opened, runner: move runner })
+}

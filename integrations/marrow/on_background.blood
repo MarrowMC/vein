@@ -5,37 +5,41 @@ const NEAR_HELD: u64 = 6
 const FAR_HELD: u64 = 6
 
 priv struct PreviewWorld {
-    order: Order
     land: vein.Land
     painter: Painter
     builder: Builder
     named: bool
 }
 
-/// Incremental, budgeted worker for the in-game setup/preview screen (replaces the removed `.Background` hook).
-struct PreviewWorker {
+/// The expensive, reusable terrain state belongs to the worker alone.
+struct PreviewBuild {
     active: Option<PreviewWorld> = .None
-    failed: Option<Order> = .None
+    order: Option<Order> = .None
 }
 
-/// Advances the preview screen's map or block by at least one piece, up to `budget_ns`.
-fn PreviewWorker.step(mut pw: PreviewWorker, mut s: Screen, budget_ns: u64) -> bool {
+/// Detach only world data. Camera, pixels, controls and meshes stay on the preview side.
+fn PreviewBuild.detach(mut b: PreviewBuild, order: Order) -> Option<SeedLand> {
+    if b.order != .Some(order) { return .None }
+    let .Some(active) = std.mem.take(mut b.active) else { return .None }
+    let PreviewWorld { land, builder, .. } = move active
+    if land.far.is_empty() { return .None }
+    .Some(SeedLand { land: move land, spawn: builder.spawn })
+}
+
+/// Returns controls before generating an atlas, then works in cancellable batches.
+fn PreviewBuild.step(mut pw: PreviewBuild, mut s: Screen, budget_ns: u64) -> bool needs { marrow.JobCtx } {
     let .Some(order) = s.order() else {
         pw.active = .None
+        pw.order = .None
         return false
     }
-    if pw.failed == .Some(order) { return false }
     provide { vein.standard.SerialStages, std.tasks.Tasks.Deterministic } {
-        let need_open = match pw.active {
-            .Some(a) => a.order != order
-            .None => true
-        }
-        if need_open {
+        if pw.order != .Some(order) {
+            pw.order = .Some(order)
             pw.active = .None
             let w = vein.engine.open(DIMENSION, order.seed, s.settings()) catch {
                 vein.engine.BadSetting { key, why } => {
                     s.problem = "$key $why"
-                    pw.failed = .Some(order)
                     return false
                 }
             }
@@ -51,13 +55,15 @@ fn PreviewWorker.step(mut pw: PreviewWorker, mut s: Screen, budget_ns: u64) -> b
             s.ceiling = l.world.ceiling.to_f32()
             if s.groups.is_empty() { s.groups = move groups }
             let p = Painter.new(l.world, Ask { layer: "", step: 1, cx: 0, cz: 0, side: 0 })
-            pw.active = .Some(PreviewWorld { order, land: move l, painter: move p, builder: Builder {}, named: false })
+            pw.active = .Some(PreviewWorld { land: move l, painter: move p, builder: Builder {}, named: false })
+            return true
         }
         let .Some(cur) = std.mem.take(mut pw.active) else { return false }
         let a = move cur
         let start = std.perf.now_ns()
         let did = false
-        loop {
+        for _ in 0..8 {
+            if marrow.JobCtx.cancelled() { break }
             let step_did = if s.flat || !HAS_UI_MESH {
                 let ask = s.ask()
                 if ask != a.painter.ask { a.painter = Painter.new(a.land.world, ask) }
@@ -85,7 +91,6 @@ fn PreviewWorker.step(mut pw: PreviewWorker, mut s: Screen, budget_ns: u64) -> b
                 break
             }
             if std.perf.now_ns() - start >= budget_ns { break }
-            continue()
         }
         pw.active = .Some(move a)
         did

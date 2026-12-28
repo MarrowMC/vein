@@ -1,0 +1,81 @@
+namespace vein_marrow
+
+/// Work moves between threads. Only its handle crosses Marrow's byte queue.
+priv struct JobPass<T> { task: Option<T> }
+
+/// Queues `task` in a shared box and returns the unsubmitted task if submission fails.
+fn submit_work<T: std.Storable>(kind: u32, flags: u32, move task: T) -> Result<(u64, u64), Option<T>> needs { marrow.Core } {
+    let slot: JobPass<T> = JobPass { task: .Some(move task) }
+    let pass = match std.hot.try_box_new_shared<JobPass<T>>(move slot) {
+        .Ok(h) => h
+        .Err(unboxed) => {
+            let u = move unboxed
+            return .Err(std.mem.take(mut u.task))
+        }
+    }
+    let bytes = [0u8; 8]
+    for i in 0..8 { bytes[i] = ((pass >> (i * 8).to_u32()) & 0xFF).to_u8() }
+    let priority: u8 = if kind == PREVIEW_JOB { 0 } else { 1 }
+    let id = marrow.Core.job_submit(kind, priority, flags, bytes)
+    if id == 0 {
+        return .Err(collect_work<T>(pass))
+    }
+    .Ok((id, pass))
+}
+
+/// Leave an empty box while computing so the client can close it immediately.
+fn take_work<T: std.Storable>(pass: u64) -> Option<T> {
+    let .Claimed { value } = std.hot.try_box_claim<JobPass<T>>(pass) else { return .None }
+    let slot = move value
+    let task = std.mem.take(mut slot.task)
+    let _ = std.hot.try_box_put<JobPass<T>>(pass, move slot)
+    move task
+}
+
+fn publish_work<T: std.Storable>(pass: u64, move task: T) needs { marrow.JobCtx } {
+    if std.hot.try_box_claim<JobPass<T>>(pass) is .Claimed { value } {
+        let slot = move value
+        slot.task = .Some(move task)
+        let _ = std.hot.try_box_put<JobPass<T>>(pass, move slot)
+    }
+    // Cancellation can race either short claim. The last side to see the box free reclaims it.
+    if marrow.JobCtx.cancelled() { let _ = std.hot.try_box_drop<JobPass<T>>(pass) }
+}
+
+fn collect_work<T: std.Storable>(pass: u64) -> Option<T> {
+    let .Some(boxed) = std.hot.try_box_into_inner<JobPass<T>>(pass) else { return .None }
+    let slot = move boxed
+    std.mem.take(mut slot.task)
+}
+
+/// Returns true once `pass` is dropped or already invalid, false while a worker still holds it.
+priv fn drop_pass<T: std.Storable>(pass: u64) -> bool {
+    if pass == 0 || std.hot.try_box_drop<JobPass<T>>(pass) { return true }
+    match std.hot.try_box_claim<JobPass<T>>(pass) {
+        .Invalid => true
+        .Busy => false
+        .Claimed { value } => {
+            let _ = std.hot.try_box_put<JobPass<T>>(pass, move value)
+            std.hot.try_box_drop<JobPass<T>>(pass)
+        }
+    }
+}
+
+/// Retries dropping shared boxes that were busy when their job was cancelled.
+fn drain_drops<T: std.Storable>(mut pending: Vec<u64>) {
+    let i: u64 = 0
+    while i < pending.len() {
+        if drop_pass<T>(pending[i]) {
+            let last = pending.len() - 1
+            if i != last { pending[i] = pending[last] }
+            let _ = try pending.pop()
+        } else {
+            i += 1
+        }
+    }
+}
+
+fn cancel_work<T: std.Storable>(job: u64, pass: u64, mut pending: Vec<u64>) needs { marrow.Core } {
+    if job != 0 { let _ = marrow.Core.job_cancel(job) }
+    if pass != 0 && !drop_pass<T>(pass) { pending.push(pass) }
+}

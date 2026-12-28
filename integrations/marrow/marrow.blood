@@ -6,7 +6,8 @@ Mod {
     side: .Both
     mc: ["26.4.1"]
     caps: [.Gen, .Hud, .Input, .Net, .Render, .Save, .WorldRead, .WorldWrite]
-    hooks: [.Init, .Shutdown, .WorldLoad, .WorldSave, .ChunkNoise, .PlayerJoin, .ClientTick, .FrameBegin, .Hud2d, .Input]
+    hooks: [.Init, .Shutdown, .WorldLoad, .WorldSave, .ChunkNoise, .WorldSpawn, .PlayerJoin, .ClientTick, .FrameBegin, .Hud2d, .ScreenLifecycle]
+    has_jobs: true
     client_config: ["horizon_budget_ms"]
     deps: []
 }
