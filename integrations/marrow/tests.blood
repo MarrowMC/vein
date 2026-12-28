@@ -81,14 +81,15 @@ test "mold splits water into translucent LOD_MAT_WATER quads darker with depth" 
     let sq = vein.horizon.Square { step: 1, cx: 0, cz: 0 }
     let s = make_sheet(sq, { i, _k => if i < 8 { 90.0 } else { 62.0 - i.to_f32() * 0.5 } }, { i, _k => if i < 8 { 0.0 } else { 60.0 } })
     cast_zero_alloc(mut m, s)
-    // Columns i = 8..32 (24 of 32) have water above ground across all 32 rows.
-    assert m.water.len() == 24 * 32 * marrow.LOD_QUAD_BYTES
+    // Columns i = 7..32 (25 of 32, including the i = 7 shoreline edge whose i = 8 corner is wet) emit water.
+    assert m.water.len() == 25 * 32 * marrow.LOD_QUAD_BYTES
     let wdesc = m.desc(7 | WATER_ID_BIT, sq, marrow.LOD_PASS_TRANSLUCENT, false, 0.0)
     assert marrow.lod_upsert_args_ok(wdesc, m.water.len())
-    let .Some(shallow) = marrow.lod_vertex16_unpack(m.water, 2 * 64) else { assert false; return }
-    let .Some(deep) = marrow.lod_vertex16_unpack(m.water, 20 * 64) else { assert false; return }
-    assert shallow.mat_kind == marrow.LOD_MAT_WATER && (shallow.rgba >> 24) == WATER_ALPHA.to_u32()
-    assert shallow.rgba != deep.rgba
+    let .Some(shallow) = marrow.lod_vertex16_unpack(m.water, 1 * 64) else { assert false; return }
+    let .Some(deep) = marrow.lod_vertex16_unpack(m.water, 22 * 64) else { assert false; return }
+    assert shallow.mat_kind == marrow.LOD_MAT_WATER
+    assert (shallow.rgba >> 24) < (deep.rgba >> 24)
+    assert (shallow.rgba & 0x00ff_ffff) != (deep.rgba & 0x00ff_ffff)
 }
 
 test "mold emits top, bottom and only exposed sides for layers = 2 elevated spans" {
@@ -220,6 +221,11 @@ test "saved settings roundtrip and ChunkNoise writes sections, biomes and cancel
     marrow.sim_register_block_state(sim, 4, "minecraft:deepslate", true, 0, 3.0, [])
     marrow.sim_register_block_state(sim, 5, "minecraft:grass_block", true, 0, 0.6, [])
     marrow.sim_register_block_state(sim, 6, "minecraft:dirt", true, 0, 0.5, [])
+    marrow.sim_set_world_info(sim, OVERWORLD, marrow.WorldInfo {
+        min_y: -64
+        height: 384
+        ..marrow.world_info_empty()
+    })
     marrow.sim_set_dimension_worldgen_info(sim, OVERWORLD, marrow.DimensionWorldgenInfo {
         seed: 11
         min_y: -64
@@ -285,4 +291,47 @@ test "shown uploads, hides, removes, and clears persistent GPU LOD regions" {
         shown.clear()
         assert marrow.sim_lod_region_count(sim) == 0
     }
+}
+
+test "coverage_of defers to GPU seam mask when Y fits and guards tall-dimension bounds" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    // step=1 sheet at (0,0) covers chunks (0..=1, 0..=1).
+    let sq = vein.horizon.Square { step: 1, cx: 0, cz: 0 }
+    let low_pose = marrow.CameraPose { dim: OVERWORLD, x: 16.0, y: 55.0, z: 16.0, ..marrow.camera_pose_empty() }
+    let high_pose = marrow.CameraPose { dim: OVERWORLD, x: 16.0, y: 160.0, z: 16.0, ..marrow.camera_pose_empty() }
+    provide { marrow.SimHost(sim) } {
+        // Before any MRS2 snapshot, keep LOD visible so no void hole opens.
+        assert coverage_of(sq, -20.0, 40.0, 0.0, low_pose) == (false, false)
+
+        // When MRS2 covers [-64, 320], defer completely to LOD_FLAG_AUTO_SEAM_MASK.
+        marrow.sim_set_rendered_sections(sim, marrow.RenderedSectionsMeta {
+            epoch: 1, dim: OVERWORLD, center_cx: 0, center_cz: 0, min_section_y: -4, section_count: 24, radius: 8, written: 0
+        }, [])
+        assert coverage_of(sq, -20.0, 40.0, 0.0, low_pose) == (false, true)
+
+        // On a tall -2032..2032 dimension, MRS2 only spans [-2032, -1008].
+        marrow.sim_set_rendered_sections(sim, marrow.RenderedSectionsMeta {
+            epoch: 2, dim: OVERWORLD, center_cx: 0, center_cz: 0, min_section_y: -127, section_count: 64, radius: 8, written: 0
+        }, [])
+        // Unloaded chunks keep the LOD sheet visible.
+        assert coverage_of(sq, -20.0, 40.0, 0.0, low_pose) == (false, false)
+        for cz in 0..2 {
+            for cx in 0..2 {
+                marrow.sim_set_chunk_loaded(sim, OVERWORLD, cx.to_i32(), cz.to_i32(), true)
+                marrow.sim_set_chunk_loaded(sim, OVERWORLD, 8 + cx.to_i32(), cz.to_i32(), true)
+            }
+        }
+        // Close vertically and inside radius - 1 (7): hidden so vanilla blocks do not z-fight.
+        assert coverage_of(sq, -20.0, 40.0, 0.0, low_pose) == (true, false)
+        // High above the surface (160 - 0 > 7 * 16 = 112): stays visible to prevent vertical-cull void holes.
+        assert coverage_of(sq, -20.0, 40.0, 0.0, high_pose) == (false, false)
+        // Outside radius - 1 (chunks 8..=9): stays visible even when server-loaded.
+        let outer = vein.horizon.Square { step: 1, cx: 4, cz: 0 }
+        assert coverage_of(outer, -20.0, 40.0, 0.0, low_pose) == (false, false)
+    }
+    assert classify_mat(0x356220, 4.0) == marrow.LOD_MAT_FOLIAGE
+    assert classify_mat(0xf9fefe, 0.0) == marrow.LOD_MAT_SNOW_ICE
+    assert classify_mat(0x787878, 0.0) == marrow.LOD_MAT_STONE_METAL
+    assert classify_mat(0x8a6346, 0.0) == marrow.LOD_MAT_SOLID
 }

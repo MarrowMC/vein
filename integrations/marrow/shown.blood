@@ -23,21 +23,29 @@ pub struct Shown {
 @derive(Copy) priv struct Tile {
     id: u64
     at: vein.horizon.Square
+    min_y: f32
+    max_y: f32
+    surf_min_y: f32
     has_water: bool
-    /// True while vanilla chunks cover the entire square (region hidden via `lod_set_visible`).
+    /// True while compiled client chunks cover the entire square (fallback when `Mc264SeamMask` does not span Y).
     covered: bool
 }
 
 /// Sheets pulled from the horizon per `look`.
-const SENDS: u64 = 4
+const SENDS: u64 = 6
 /// Upload budget per frame in nanoseconds.
-const SEND_TIME: u64 = 2_000_000
+const SEND_TIME: u64 = 3_000_000
 /// Tiles whose vanilla chunk coverage is re-checked per frame.
-const CHECKS: u64 = 64
+const CHECKS: u64 = 96
 /// Vanilla chunks never reach farther than this many blocks.
 const CHUNKS_REACH: f64 = 1024.0
 /// Minimum effective eye height above the ground for LOD selection.
 const LEAST_GAP: f32 = 128.0
+/// Small downward bias on tall dimensions where the 64-section GPU seam mask cannot cover the surface,
+/// letting compiled vanilla terrain win cleanly across the 1-chunk overlap ring without z-fighting.
+const OVERLAP_BIAS_Y: f32 = 0.65
+/// Tiny downward bias on translucent LOD water across the overlap ring so vanilla water stays on top.
+const WATER_OVERLAP_BIAS_Y: f32 = 0.08
 
 /// Creates an empty `Shown` tracker.
 pub fn Shown.new() -> Shown {
@@ -116,9 +124,14 @@ priv fn Shown.upload_one(mut s: Shown, sheet: vein.horizon.Sheet, cell: i64, pos
     needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
     let wide = sheet.at.step > cell
     if wide { s.sink.add(sheet) }
-    let sink_y = if wide { s.sink.depth(pose.x.floor().to_i64(), pose.y.to_f32(), pose.z.floor().to_i64()) } else { 0.0 }
-    let hide = is_covered(sheet.at, pose)
     s.mold.cast(sheet)
+    let min_y = s.mold.origin_y
+    let max_y = s.mold.origin_y + s.mold.max_local_y
+    let surf_min_y = s.mold.surf_min_y
+    let (hide, gpu_masked) = coverage_of(sheet.at, min_y, max_y, surf_min_y, pose)
+    let wide_sink = if wide { s.sink.depth(pose.x.floor().to_i64(), pose.y.to_f32(), pose.z.floor().to_i64()) } else { 0.0 }
+    let sink_y = wide_sink + (if gpu_masked { 0.0 } else { OVERLAP_BIAS_Y })
+    let water_sink_y = wide_sink + (if gpu_masked { 0.0 } else { WATER_OVERLAP_BIAS_Y })
     let oid = sheet.id & (~WATER_ID_BIT)
     let odesc = s.mold.desc(oid, sheet.at, marrow.LOD_PASS_OPAQUE, hide, sink_y)
     let orc = marrow.Gpu.lod_upsert(odesc, s.mold.opaque)
@@ -137,7 +150,7 @@ priv fn Shown.upload_one(mut s: Shown, sheet: vein.horizon.Sheet, cell: i64, pos
     let has_water = false
     if !s.mold.water.is_empty() {
         let wid = oid | WATER_ID_BIT
-        let wdesc = s.mold.desc(wid, sheet.at, marrow.LOD_PASS_TRANSLUCENT, hide, sink_y)
+        let wdesc = s.mold.desc(wid, sheet.at, marrow.LOD_PASS_TRANSLUCENT, hide, water_sink_y)
         let wrc = marrow.Gpu.lod_upsert(wdesc, s.mold.water)
         if wrc == marrow.LOD_BUSY {
             let _ = marrow.Gpu.lod_remove(oid)
@@ -146,7 +159,7 @@ priv fn Shown.upload_one(mut s: Shown, sheet: vein.horizon.Sheet, cell: i64, pos
         }
         has_water = wrc == marrow.LOD_OK
     }
-    s.tiles.push(Tile { id: sheet.id, at: sheet.at, has_water, covered: hide })
+    s.tiles.push(Tile { id: sheet.id, at: sheet.at, min_y, max_y, surf_min_y, has_water, covered: hide })
     true
 }
 
@@ -164,13 +177,13 @@ priv fn Shown.remove_one(mut s: Shown, id: u64) needs { marrow.Gpu } {
     }
 }
 
-/// Refreshes visibility of a bounded slice of resident LOD regions against loaded vanilla chunks.
+/// Refreshes visibility of a bounded slice of resident LOD regions against compiled client chunks.
 pub fn Shown.refresh(mut s: Shown, pose: marrow.CameraPose) needs { marrow.Gpu, marrow.WorldRead } {
     if s.tiles.is_empty() { return }
     for _ in 0..std.num.min(CHECKS, s.tiles.len()) {
         s.next = (s.next + 1) % s.tiles.len()
         let t = s.tiles[s.next]
-        let now = is_covered(t.at, pose)
+        let (now, _gpu_masked) = coverage_of(t.at, t.min_y, t.max_y, t.surf_min_y, pose)
         if now != t.covered {
             s.tiles[s.next].covered = now
             let oid = t.id & (~WATER_ID_BIT)
@@ -183,17 +196,67 @@ pub fn Shown.refresh(mut s: Shown, pose: marrow.CameraPose) needs { marrow.Gpu, 
 /// Number of sheets currently tracked as resident.
 pub fn Shown.len(s: Shown) -> u64 { s.tiles.len() }
 
-/// Whether the client has all four corner chunks of `q` loaded.
-priv fn is_covered(q: vein.horizon.Square, pose: marrow.CameraPose) -> bool needs { marrow.WorldRead } {
-    if q.gap(pose.x.to_i64(), pose.z.to_i64()) > CHUNKS_REACH { return false }
-    let x = q.cx * q.wide()
-    let z = q.cz * q.wide()
-    let last = q.wide() - 1
-    chunk_loaded(x, z) && chunk_loaded(x + last, z) && chunk_loaded(x, z + last) && chunk_loaded(x + last, z + last)
+/// Whether a tile is currently hidden behind compiled vanilla chunks (for tests).
+fn Shown.is_hidden(s: Shown, id: u64) -> bool {
+    for t in s.tiles { if t.id == id { return t.covered } }
+    false
 }
 
-priv fn chunk_loaded(x: i64, z: i64) -> bool needs { marrow.WorldRead } {
-    marrow.WorldRead.is_loaded(OVERWORLD, (x >> 4).to_i32(), (z >> 4).to_i32())
+/// Returns `(hide_whole_tile, gpu_seam_mask_covers_y)` using the client's compiled `Gpu.rendered_sections`
+/// snapshot rather than `WorldRead.is_loaded` (which mirrors the wider server chunk cache and leaves void gaps).
+///
+/// When Marrow's 64-section GPU seam mask spans `[min_y, max_y]`, the tile stays visible and
+/// `LOD_FLAG_AUTO_SEAM_MASK` discards exact compiled 16x16x16 sections. On taller dimensions (such as
+/// `-2032..2032` where `MRS2` only covers the lowest 64 buried sections, which stay uncompiled from the
+/// surface), a tile is hidden only once every chunk inside it lies strictly within `radius - 1` of the
+/// client `ViewArea` center and is loaded in `WorldRead.is_loaded`.
+fn coverage_of(q: vein.horizon.Square, min_y: f32, max_y: f32, surf_min_y: f32, pose: marrow.CameraPose) -> (bool, bool) needs { marrow.Gpu, marrow.WorldRead } {
+    if q.gap(pose.x.to_i64(), pose.z.to_i64()) > CHUNKS_REACH { return (false, false) }
+    let wide = q.wide()
+    let x0 = q.cx * wide
+    let z0 = q.cz * wide
+    let cx0 = (x0 >> 4).to_i32()
+    let cz0 = (z0 >> 4).to_i32()
+    let cx1 = ((x0 + wide - 1) >> 4).to_i32()
+    let cz1 = ((z0 + wide - 1) >> 4).to_i32()
+    let sx = (cx1 - cx0 + 1).to_u64()
+    let sz = (cz1 - cz0 + 1).to_u64()
+    if sx == 0 || sz == 0 || sx > 16 || sz > 16 { return (false, false) }
+    let probe = [0u64; 1]
+    let meta = marrow.Gpu.rendered_sections(cx0, cz0, 1, 1, mut probe)
+    if meta.epoch == 0 || meta.dim != OVERWORLD || meta.section_count == 0 {
+        return (false, false)
+    }
+    let mask_lo = (meta.min_section_y.to_i32() * 16).to_f32()
+    let mask_hi = ((meta.min_section_y.to_i32() + meta.section_count.to_i32()) * 16).to_f32()
+    if mask_lo <= min_y && mask_hi >= max_y {
+        return (false, true)
+    }
+    if meta.radius <= 1 {
+        return (false, false)
+    }
+    let inner = meta.radius.to_i32() - 1
+    if cx0 < meta.center_cx - inner || cx1 > meta.center_cx + inner
+        || cz0 < meta.center_cz - inner || cz1 > meta.center_cz + inner {
+        return (false, false)
+    }
+    // Keep the LOD sheet visible when flying far above or below its surface, where vanilla
+    // stops rendering distant vertical sections on tall dimensions.
+    let y_lim = (inner * 16).to_f32()
+    let cam_y = pose.y.to_f32()
+    if cam_y - surf_min_y > y_lim || max_y - cam_y > y_lim {
+        return (false, false)
+    }
+    let cz = cz0
+    while cz <= cz1 {
+        let cx = cx0
+        while cx <= cx1 {
+            if !marrow.WorldRead.is_loaded(OVERWORLD, cx, cz) { return (false, false) }
+            cx += 1
+        }
+        cz += 1
+    }
+    (true, false)
 }
 
 /// Removes all resident LOD regions owned by Vein and clears retry queues.

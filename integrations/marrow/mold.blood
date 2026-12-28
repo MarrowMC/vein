@@ -7,39 +7,71 @@ pub struct Mold {
     pub opaque: Vec<u8>
     /// Packed `LodVertex16` quads for `LOD_PASS_TRANSLUCENT` (water surfaces).
     pub water: Vec<u8>
-    /// World-space Y origin of the most recently cast sheet (before any wide-land sink offset).
+    /// World-space Y origin of the most recently cast sheet (before any sink/seam offset).
     pub origin_y: f32
     /// Vertical scale in blocks per `u16` local Y unit.
     pub scale_y: f32
     /// Highest local Y in blocks above `origin_y`.
     pub max_local_y: f32
-    /// Ground-plus-plant height at each point of the sheet.
+    /// Lowest visible surface Y (`max(ground, water)`, excluding skirt overhang and submerged seabed).
+    pub surf_min_y: f32
+    /// Ground-plus-canopy height at each point of the sheet.
     priv land: Vec<f32>
+    /// Bare ground height at each point of the sheet.
+    priv ground: Vec<f32>
+    /// Precomputed per-vertex octahedral normal X.
+    priv norm_x: Vec<i8>
+    /// Precomputed per-vertex octahedral normal Y.
+    priv norm_y: Vec<i8>
+    /// Precomputed per-vertex packed sRGB RGBA8.
+    priv v_rgba: Vec<u32>
+    /// Precomputed per-vertex ambient occlusion (`0..=255`).
+    priv v_ao: Vec<u8>
+    /// Precomputed per-vertex `LOD_MAT_*` material class.
+    priv v_mat: Vec<u8>
 }
 
 /// Squares along one side of a sheet.
 const ACROSS: u64 = vein.horizon.SIDE - 2 * vein.horizon.PAD - 1
 /// Opaque quads in a single-layer sheet (surface plus four edge skirts).
 const BASE_QUADS: u64 = ACROSS * ACROSS + 4 * ACROSS
-/// Water colour over shallows and over deep water (`0xRRGGBB`).
-const SHOAL: u32 = 0x59709a
-const DEEP: u32 = 0x1f3a70
-/// Alpha for translucent LOD water surfaces.
-const WATER_ALPHA: u8 = 200
-/// Depth in blocks at which water is as dark as it gets.
-const DARK_DEPTH: f32 = 15.0
+/// Water colours across shallows, mid-depth, and deep ocean (`0xRRGGBB`), tuned to match vanilla ocean.
+const SHOAL: u32 = 0x3c82b4
+const MID_WATER: u32 = 0x2c63a6
+const DEEP: u32 = 0x225092
+/// Deep underwater seabed tint (`0xRRGGBB`).
+const ABYSS: u32 = 0x1c4176
+/// Dark bark-shadow tint blended into steep lower rims of tall tree crowns (`0xRRGGBB`).
+const BARK_SHADOW: u32 = 0x241f16
+/// Alpha range for translucent LOD water surfaces (shoreline to deep ocean).
+const WATER_ALPHA_MIN: f32 = 120.0
+const WATER_ALPHA_MAX: f32 = 232.0
+/// Offset lowering LOD water to match vanilla's 8/9-block source-water surface height.
+const WATER_SURFACE_DROP: f32 = 0.125
+/// Depth in blocks at which water reaches its deepest colour.
+const DARK_DEPTH: f32 = 18.0
+/// Depth in blocks at which the seabed fades fully into `ABYSS`.
+const SEABED_DEPTH: f32 = 26.0
 /// Finest vertical quantization unit in blocks.
 const MIN_SCALE_Y: f32 = 0.0625
 
 /// Creates a reusable `Mold` pre-sized for single-layer sheets.
 pub fn Mold.new() -> Mold {
+    let pts = vein.horizon.SIDE * vein.horizon.SIDE
     Mold {
         opaque: Vec.with_capacity(BASE_QUADS * marrow.LOD_QUAD_BYTES)
         water: Vec.with_capacity(ACROSS * ACROSS * marrow.LOD_QUAD_BYTES)
         origin_y: 0.0
         scale_y: MIN_SCALE_Y
         max_local_y: 0.0
-        land: std.Vec.filled<f32>(vein.horizon.SIDE * vein.horizon.SIDE, 0.0)
+        surf_min_y: 0.0
+        land: std.Vec.filled<f32>(pts, 0.0)
+        ground: std.Vec.filled<f32>(pts, 0.0)
+        norm_x: std.Vec.filled<i8>(pts, 0)
+        norm_y: std.Vec.filled<i8>(pts, 0)
+        v_rgba: std.Vec.filled<u32>(pts, 0)
+        v_ao: std.Vec.filled<u8>(pts, 255)
+        v_mat: std.Vec.filled<u8>(pts, 0)
     }
 }
 
@@ -48,17 +80,37 @@ pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
     let side = vein.horizon.SIDE
     let pad = vein.horizon.PAD
     let step = s.at.step.to_f32()
-    let hang = step * 8.0 + 16.0 + most_rise(s)
+    let base_wx = s.at.cx * s.at.wide()
+    let base_wz = s.at.cz * s.at.wide()
+    let hang = step * 2.0 + 4.0
     let lo_y = std.f32.MAX
     let hi_y = 0.0 - std.f32.MAX
+    let surf_lo = std.f32.MAX
     for k in 0..side {
+        let wz = base_wz + (k.to_i64() - pad.to_i64()) * s.at.step
         for i in 0..side {
-            let h = s.height(i, k) + s.rise(i, k)
-            m.land[k * side + i] = h
+            let idx = k * side + i
+            let g = s.height(i, k)
+            let rise = s.rise(i, k)
+            let wx = base_wx + (i.to_i64() - pad.to_i64()) * s.at.step
+            // Break up smooth canopy domes with deterministic world-space bough jitter.
+            let h = if rise > 1.0 {
+                let j = world_hash(wx, wz)
+                g + rise * (0.86 + 0.24 * j)
+            } else {
+                g + rise
+            }
+            m.ground[idx] = g
+            m.land[idx] = h
             let w = s.water(i, k)
-            lo_y = lo_y.min(h)
+            lo_y = lo_y.min(g).min(h)
             hi_y = hi_y.max(h)
-            if w > h { hi_y = hi_y.max(w) }
+            if w > g {
+                hi_y = hi_y.max(w)
+                surf_lo = surf_lo.min(w)
+            } else {
+                surf_lo = surf_lo.min(g)
+            }
         }
     }
     lo_y -= hang
@@ -79,53 +131,135 @@ pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
     m.origin_y = lo_y
     m.scale_y = (span_y / 65535.0).max(MIN_SCALE_Y)
     m.max_local_y = span_y
+    m.surf_min_y = surf_lo
     m.opaque.clear()
     m.water.clear()
+
+    // Precompute smooth per-vertex normals, cavity/canopy AO, material kind, and shaded albedo.
+    let run = 2.0 * step
+    let hi_idx = pad + ACROSS
+    for z in pad..=hi_idx {
+        let wz = base_wz + (z - pad).to_i64() * s.at.step
+        for x in pad..=hi_idx {
+            let idx = z * side + x
+            let wx = base_wx + (x - pad).to_i64() * s.at.step
+            let h = m.land[idx]
+            let g = m.ground[idx]
+            let hl = m.land[idx - 1]
+            let hr = m.land[idx + 1]
+            let hu = m.land[idx - side]
+            let hd = m.land[idx + side]
+            let nx = (hl - hr) / run
+            let nz = (hu - hd) / run
+            let rise = s.rise(x, z)
+            let norm = if rise > 0.0 {
+                // Soften steep canopy-dome normals slightly toward the hillside so crowns read leafy, not plastic.
+                let gnx = (m.ground[idx - 1] - m.ground[idx + 1]) / run
+                let gnz = (m.ground[idx - side] - m.ground[idx + side]) / run
+                marrow.lod_oct_encode(nx * 0.65 + gnx * 0.35, 1.0, nz * 0.65 + gnz * 0.35)
+            } else {
+                marrow.lod_oct_encode(nx, 1.0, nz)
+            }
+            m.norm_x[idx] = norm.0
+            m.norm_y[idx] = norm.1
+
+            let diag = m.land[idx - side - 1] + m.land[idx - side + 1] + m.land[idx + side - 1] + m.land[idx + side + 1]
+            let avg = (hl + hr + hu + hd) * 0.15 + diag * 0.10
+            let cavity = ((avg - h) / (step * 1.8)).max(-0.25).min(1.0)
+            let ao_f = (1.0 - cavity.max(0.0) * 0.34).max(0.62)
+
+            let j = world_hash(wx ^ 0x51a7, wz ^ 0x3c29)
+            let rgb = s.color(x, z)
+            let mat = classify_mat(rgb, rise)
+            let wl = s.water(x, z)
+            let depth = wl - g
+            if rise > 0.0 {
+                let nb_rise = s.rise(x - 1, z).max(s.rise(x + 1, z)).max(s.rise(x, z - 1)).max(s.rise(x, z + 1))
+                let dapple = 0.84 + 0.30 * j
+                let col = vein.look.shade(rgb, dapple)
+                // Darken the lower steep flank of tall crowns (redwoods, elder titans) so they read as shaded boughs/trunks.
+                let crown_ao = if nb_rise > rise + 6.0 {
+                    let t = ((nb_rise - rise - 6.0) / 28.0).min(1.0)
+                    col = vein.look.blend(col, BARK_SHADOW, t * 0.55)
+                    ao_f * (1.0 - t * 0.38)
+                } else {
+                    let crest = ((h - avg) / (step * 2.0)).max(0.0).min(1.0)
+                    (ao_f * (0.90 + 0.10 * crest)).min(1.0)
+                }
+                m.v_rgba[idx] = pack_rgb(col, 255)
+                m.v_ao[idx] = (crown_ao.max(0.42).min(1.0) * 255.0 + 0.5).to_u8()
+            } else if depth > 0.0 {
+                let t = (depth / SEABED_DEPTH).min(1.0).sqrt()
+                let col = vein.look.blend(vein.look.shade(rgb, 0.94 + 0.10 * j), ABYSS, t * 0.88)
+                m.v_rgba[idx] = pack_rgb(col, 255)
+                m.v_ao[idx] = ((ao_f * (1.0 - t * 0.35)).max(0.45) * 255.0 + 0.5).to_u8()
+            } else {
+                // Darken ground directly tucked beneath a tall adjacent canopy and add subtle micro-grain.
+                let nb_rise = s.rise(x - 1, z).max(s.rise(x + 1, z)).max(s.rise(x, z - 1)).max(s.rise(x, z + 1))
+                let under = if nb_rise > 8.0 { ((nb_rise - 8.0) / 36.0).min(1.0) * 0.32 } else { 0.0 }
+                let col = vein.look.shade(rgb, 0.94 + 0.12 * j)
+                m.v_rgba[idx] = pack_rgb(col, 255)
+                m.v_ao[idx] = ((ao_f * (1.0 - under)).max(0.48) * 255.0 + 0.5).to_u8()
+            }
+            m.v_mat[idx] = mat
+        }
+    }
 
     let up = marrow.lod_oct_encode(0.0, 1.0, 0.0)
     for k in 0..ACROSS {
         for i in 0..ACROSS {
             let x = i + pad
             let z = k + pad
-            let y00 = m.land[z * side + x]
-            let y01 = m.land[(z + 1) * side + x]
-            let y11 = m.land[(z + 1) * side + x + 1]
-            let y10 = m.land[z * side + x + 1]
-            let run = 2.0 * step
-            let nx = (m.land[z * side + x - 1] - m.land[z * side + x + 1]) / run
-            let nz = (m.land[(z - 1) * side + x] - m.land[(z + 1) * side + x]) / run
-            let norm = marrow.lod_oct_encode(nx, 1.0, nz)
-            let rise = s.rise(x, z)
-            let mat = if rise > 0.0 { marrow.LOD_MAT_FOLIAGE } else { marrow.LOD_MAT_SOLID }
-            let rgba = pack_rgb(s.color(x, z), 255)
+            let i00 = z * side + x
+            let i01 = (z + 1) * side + x
+            let i11 = (z + 1) * side + x + 1
+            let i10 = z * side + x + 1
             let x0 = i.to_u16()
             let x1 = (i + 1).to_u16()
             let z0 = k.to_u16()
             let z1 = (k + 1).to_u16()
-            push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
-                x0, y00, z0, x0, y01, z1, x1, y11, z1, x1, y10, z0)
+            // Split each quad along its flatter diagonal while keeping CCW (+Y) winding for (0,1,2 / 2,3,0).
+            if (m.land[i00] - m.land[i11]).abs() > (m.land[i01] - m.land[i10]).abs() {
+                m.push_surface_quad(x0, z1, i01, x1, z1, i11, x1, z0, i10, x0, z0, i00)
+            } else {
+                m.push_surface_quad(x0, z0, i00, x0, z1, i01, x1, z1, i11, x1, z0, i10)
+            }
 
-            let wl = s.water(x, z)
-            let depth = wl - s.height(x, z)
-            if depth > 0.0 && rise == 0.0 {
-                let wrgb = vein.look.blend(SHOAL, DEEP, (depth / DARK_DEPTH).min(1.0).sqrt())
-                let wrgba = pack_rgb(wrgb, WATER_ALPHA)
-                push_quad(mut m.water, m.origin_y, m.scale_y, up, wrgba, marrow.LOD_MAT_WATER,
-                    x0, wl, z0, x0, wl, z1, x1, wl, z1, x1, wl, z0)
+            // Emit a water quad whenever any of the 4 corners is submerged so shorelines have no dry-corner gaps.
+            let w00 = s.water(x, z)
+            let w01 = s.water(x, z + 1)
+            let w11 = s.water(x + 1, z + 1)
+            let w10 = s.water(x + 1, z)
+            let d00 = w00 - m.ground[i00]
+            let d01 = w01 - m.ground[i01]
+            let d11 = w11 - m.ground[i11]
+            let d10 = w10 - m.ground[i10]
+            if d00 > 0.0 || d01 > 0.0 || d11 > 0.0 || d10 > 0.0 {
+                let wl = 0.0 - std.f32.MAX
+                if d00 > 0.0 { wl = wl.max(w00) }
+                if d01 > 0.0 { wl = wl.max(w01) }
+                if d11 > 0.0 { wl = wl.max(w11) }
+                if d10 > 0.0 { wl = wl.max(w10) }
+                let wy = wl - WATER_SURFACE_DROP
+                let c00 = water_rgba((wl - m.ground[i00]).max(0.0))
+                let c01 = water_rgba((wl - m.ground[i01]).max(0.0))
+                let c11 = water_rgba((wl - m.ground[i11]).max(0.0))
+                let c10 = water_rgba((wl - m.ground[i10]).max(0.0))
+                push_water_quad(mut m.water, m.origin_y, m.scale_y, up, wy, x0, z0, x1, z1, c00, c01, c11, c10)
             }
         }
     }
 
-    // Outer skirts hide T-junctions against coarser neighbouring sheets.
+    // Tight outer skirts hide T-junctions against coarser neighbouring sheets.
     let n_neg_z = marrow.lod_oct_encode(0.0, 0.0, -1.0)
     let n_pos_z = marrow.lod_oct_encode(0.0, 0.0, 1.0)
     let n_neg_x = marrow.lod_oct_encode(-1.0, 0.0, 0.0)
     let n_pos_x = marrow.lod_oct_encode(1.0, 0.0, 0.0)
     for n in 0..ACROSS {
-        m.skirt(n, 0, n + 1, 0, hang, n_neg_z, pack_rgb(s.color(n + pad, pad), 255))
-        m.skirt(n + 1, ACROSS, n, ACROSS, hang, n_pos_z, pack_rgb(s.color(n + pad, ACROSS - 1 + pad), 255))
-        m.skirt(0, n + 1, 0, n, hang, n_neg_x, pack_rgb(s.color(pad, n + pad), 255))
-        m.skirt(ACROSS, n, ACROSS, n + 1, hang, n_pos_x, pack_rgb(s.color(ACROSS - 1 + pad, n + pad), 255))
+        m.skirt(n, 0, n + 1, 0, hang, n_neg_z)
+        m.skirt(n + 1, ACROSS, n, ACROSS, hang, n_pos_z)
+        m.skirt(0, n + 1, 0, n, hang, n_neg_x)
+        m.skirt(ACROSS, n, ACROSS, n + 1, hang, n_pos_x)
     }
 
     if has_spans {
@@ -145,7 +279,6 @@ priv fn Mold.cast_spans(
 ) {
     let pad = vein.horizon.PAD
     let n_down = marrow.lod_oct_encode(0.0, -1.0, 0.0)
-    let mat = marrow.LOD_MAT_SOLID
     for k in 0..ACROSS {
         for i in 0..ACROSS {
             let x = i + pad
@@ -153,16 +286,15 @@ priv fn Mold.cast_spans(
             let .Some(sp) = s.span(x, z) else { continue }
             if sp.high <= sp.low { continue }
             let rgba = pack_rgb(sp.color, 255)
+            let mat = classify_mat(sp.color, 0.0)
             let x0 = i.to_u16()
             let x1 = (i + 1).to_u16()
             let z0 = k.to_u16()
             let z1 = (k + 1).to_u16()
-            // Top (+Y, CCW from above) and bottom (-Y, CCW from below).
-            push_quad(mut m.opaque, m.origin_y, m.scale_y, n_up, rgba, mat,
+            push_quad(mut m.opaque, m.origin_y, m.scale_y, n_up, rgba, 250, mat,
                 x0, sp.high, z0, x0, sp.high, z1, x1, sp.high, z1, x1, sp.high, z0)
-            push_quad(mut m.opaque, m.origin_y, m.scale_y, n_down, rgba, mat,
+            push_quad(mut m.opaque, m.origin_y, m.scale_y, n_down, rgba, 175, mat,
                 x0, sp.low, z0, x1, sp.low, z0, x1, sp.low, z1, x0, sp.low, z1)
-            // Vertical sides only where the adjacent cell does not fully cover [sp.low, sp.high].
             let nb_nz: Option<vein.horizon.Span> = if k > 0 { s.span(x, z - 1) } else { .None }
             let nb_pz: Option<vein.horizon.Span> = if k + 1 < ACROSS { s.span(x, z + 1) } else { .None }
             let nb_nx: Option<vein.horizon.Span> = if i > 0 { s.span(x - 1, z) } else { .None }
@@ -188,36 +320,58 @@ priv fn Mold.span_side(
     mat: u8,
 ) {
     let .Some(other) = nb else {
-        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
+        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, 220, mat,
             x0, sp.high, z0, x1, sp.high, z1, x1, sp.low, z1, x0, sp.low, z0)
         return
     }
     if other.high <= other.low || other.high <= sp.low || other.low >= sp.high {
-        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
+        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, 220, mat,
             x0, sp.high, z0, x1, sp.high, z1, x1, sp.low, z1, x0, sp.low, z0)
         return
     }
     if sp.high > other.high {
-        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
+        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, 220, mat,
             x0, sp.high, z0, x1, sp.high, z1, x1, other.high, z1, x0, other.high, z0)
     }
     if sp.low < other.low {
-        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, mat,
+        push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, 200, mat,
             x0, other.low, z0, x1, other.low, z1, x1, sp.low, z1, x0, sp.low, z0)
     }
 }
 
-priv fn Mold.skirt(mut m: Mold, i0: u64, k0: u64, i1: u64, k1: u64, hang: f32, norm: (i8, i8), rgba: u32) {
+priv fn Mold.skirt(mut m: Mold, i0: u64, k0: u64, i1: u64, k1: u64, hang: f32, norm: (i8, i8)) {
     let side = vein.horizon.SIDE
     let pad = vein.horizon.PAD
-    let y0 = m.land[(k0 + pad) * side + i0 + pad]
-    let y1 = m.land[(k1 + pad) * side + i1 + pad]
+    let a = (k0 + pad) * side + i0 + pad
+    let b = (k1 + pad) * side + i1 + pad
+    let y0 = m.land[a]
+    let y1 = m.land[b]
     let x0 = i0.to_u16()
     let z0 = k0.to_u16()
     let x1 = i1.to_u16()
     let z1 = k1.to_u16()
-    push_quad(mut m.opaque, m.origin_y, m.scale_y, norm, rgba, marrow.LOD_MAT_SOLID,
-        x0, y0, z0, x1, y1, z1, x1, y1 - hang, z1, x0, y0 - hang, z0)
+    let buf = [0u8; 64]
+    pack_vert(mut buf, 0, x0, pack_y(y0, m.origin_y, m.scale_y), z0, norm.0, norm.1, m.v_rgba[a], 180, m.v_mat[a])
+    pack_vert(mut buf, 16, x1, pack_y(y1, m.origin_y, m.scale_y), z1, norm.0, norm.1, m.v_rgba[b], 180, m.v_mat[b])
+    pack_vert(mut buf, 32, x1, pack_y(y1 - hang, m.origin_y, m.scale_y), z1, norm.0, norm.1, m.v_rgba[b], 120, m.v_mat[b])
+    pack_vert(mut buf, 48, x0, pack_y(y0 - hang, m.origin_y, m.scale_y), z0, norm.0, norm.1, m.v_rgba[a], 120, m.v_mat[a])
+    m.opaque.push_bytes(buf)
+}
+
+@inline
+priv fn Mold.push_surface_quad(
+    mut m: Mold,
+    x0: u16, z0: u16, i0: u64,
+    x1: u16, z1: u16, i1: u64,
+    x2: u16, z2: u16, i2: u64,
+    x3: u16, z3: u16, i3: u64,
+) {
+    let buf = [0u8; 64]
+    pack_vert(mut buf, 0, x0, pack_y(m.land[i0], m.origin_y, m.scale_y), z0, m.norm_x[i0], m.norm_y[i0], m.v_rgba[i0], m.v_ao[i0], m.v_mat[i0])
+    pack_vert(mut buf, 16, x1, pack_y(m.land[i1], m.origin_y, m.scale_y), z1, m.norm_x[i1], m.norm_y[i1], m.v_rgba[i1], m.v_ao[i1], m.v_mat[i1])
+    pack_vert(mut buf, 32, x2, pack_y(m.land[i2], m.origin_y, m.scale_y), z2, m.norm_x[i2], m.norm_y[i2], m.v_rgba[i2], m.v_ao[i2], m.v_mat[i2])
+    pack_vert(mut buf, 48, x3, pack_y(m.land[i3], m.origin_y, m.scale_y), z3, m.norm_x[i3], m.norm_y[i3], m.v_rgba[i3], m.v_ao[i3], m.v_mat[i3])
+    m.opaque.push_bytes(buf)
 }
 
 /// Builds the `LodRegionDesc` for the most recently cast sheet and render pass.
@@ -243,6 +397,42 @@ pub fn Mold.desc(m: Mold, id: u64, at: vein.horizon.Square, pass: u8, hidden: bo
     }
 }
 
+/// Deterministic `0.0..1.0` hash keyed by world block coordinate so shared sheet edges agree.
+@inline
+priv fn world_hash(wx: i64, wz: i64) -> f32 {
+    vein.unit(vein.mix(vein.mix(wx.to_u64()) ^ wz.to_u64()))
+}
+
+/// Maps a point's colour and plant rise to a `LOD_MAT_*` class for deferred shading.
+@inline
+fn classify_mat(rgb: u32, rise: f32) -> u8 {
+    if rise > 0.0 { return marrow.LOD_MAT_FOLIAGE }
+    let r = ((rgb >> 16) & 255).to_i32()
+    let g = ((rgb >> 8) & 255).to_i32()
+    let b = (rgb & 255).to_i32()
+    let hi = std.num.max(r, std.num.max(g, b))
+    let lo = std.num.min(r, std.num.min(g, b))
+    if (r > 220 && g > 220 && b > 220) || (b > 225 && g > 165 && r < 170) {
+        return marrow.LOD_MAT_SNOW_ICE
+    }
+    if hi - lo <= 16 && hi >= 60 && hi <= 165 {
+        return marrow.LOD_MAT_STONE_METAL
+    }
+    marrow.LOD_MAT_SOLID
+}
+
+@inline
+priv fn water_rgba(depth: f32) -> u32 {
+    let t = (depth / DARK_DEPTH).min(1.0).sqrt()
+    let rgb = if t < 0.45 {
+        vein.look.blend(SHOAL, MID_WATER, t / 0.45)
+    } else {
+        vein.look.blend(MID_WATER, DEEP, (t - 0.45) / 0.55)
+    }
+    let a = (WATER_ALPHA_MIN + (WATER_ALPHA_MAX - WATER_ALPHA_MIN) * t + 0.5).to_u8()
+    pack_rgb(rgb, a)
+}
+
 @inline
 priv fn lod_level_of(step: i64) -> u8 {
     let s = if step > 1 { step } else { 1 }
@@ -265,12 +455,57 @@ priv fn pack_y(y: f32, origin_y: f32, scale_y: f32) -> u16 {
 }
 
 @inline
+priv fn pack_vert(
+    mut buf: [u8],
+    at: u64,
+    x: u16,
+    y: u16,
+    z: u16,
+    oct_nx: i8,
+    oct_ny: i8,
+    rgba: u32,
+    ao: u8,
+    mat_kind: u8,
+) {
+    let v = marrow.LodVertex16 {
+        x, y, z, oct_nx, oct_ny, rgba
+        block_light: 0
+        sky_light: 15
+        ao
+        emissive: 0
+        mat_kind
+        flags: 0
+    }
+    let _ = marrow.lod_vertex16_pack_into(v, mut buf, at)
+}
+
+@inline
+priv fn push_water_quad(
+    mut out: Vec<u8>,
+    origin_y: f32,
+    scale_y: f32,
+    norm: (i8, i8),
+    wy: f32,
+    x0: u16, z0: u16, x1: u16, z1: u16,
+    c00: u32, c01: u32, c11: u32, c10: u32,
+) {
+    let py = pack_y(wy, origin_y, scale_y)
+    let buf = [0u8; 64]
+    pack_vert(mut buf, 0, x0, py, z0, norm.0, norm.1, c00, 255, marrow.LOD_MAT_WATER)
+    pack_vert(mut buf, 16, x0, py, z1, norm.0, norm.1, c01, 255, marrow.LOD_MAT_WATER)
+    pack_vert(mut buf, 32, x1, py, z1, norm.0, norm.1, c11, 255, marrow.LOD_MAT_WATER)
+    pack_vert(mut buf, 48, x1, py, z0, norm.0, norm.1, c10, 255, marrow.LOD_MAT_WATER)
+    out.push_bytes(buf)
+}
+
+@inline
 priv fn push_quad(
     mut out: Vec<u8>,
     origin_y: f32,
     scale_y: f32,
     norm: (i8, i8),
     rgba: u32,
+    ao: u8,
     mat_kind: u8,
     x0: u16, y0: f32, z0: u16,
     x1: u16, y1: f32, z1: u16,
@@ -278,33 +513,9 @@ priv fn push_quad(
     x3: u16, y3: f32, z3: u16,
 ) {
     let buf = [0u8; 64]
-    let pts: [(u16, f32, u16); 4] = [(x0, y0, z0), (x1, y1, z1), (x2, y2, z2), (x3, y3, z3)]
-    for n in 0..4 {
-        let (px, py, pz) = pts[n]
-        let v = marrow.LodVertex16 {
-            x: px
-            y: pack_y(py, origin_y, scale_y)
-            z: pz
-            oct_nx: norm.0
-            oct_ny: norm.1
-            rgba
-            block_light: 0
-            sky_light: 15
-            ao: 255
-            emissive: 0
-            mat_kind
-            flags: 0
-        }
-        let _ = marrow.lod_vertex16_pack_into(v, mut buf, n * 16)
-    }
+    pack_vert(mut buf, 0, x0, pack_y(y0, origin_y, scale_y), z0, norm.0, norm.1, rgba, ao, mat_kind)
+    pack_vert(mut buf, 16, x1, pack_y(y1, origin_y, scale_y), z1, norm.0, norm.1, rgba, ao, mat_kind)
+    pack_vert(mut buf, 32, x2, pack_y(y2, origin_y, scale_y), z2, norm.0, norm.1, rgba, ao, mat_kind)
+    pack_vert(mut buf, 48, x3, pack_y(y3, origin_y, scale_y), z3, norm.0, norm.1, rgba, ao, mat_kind)
     out.push_bytes(buf)
-}
-
-/// How far the highest plant at the sheet's edges rises.
-priv fn most_rise(s: vein.horizon.Sheet) -> f32 {
-    let most: f32 = 0.0
-    let lo = vein.horizon.PAD
-    let hi = lo + ACROSS
-    for n in lo..=hi { most = most.max(s.rise(n, lo)).max(s.rise(n, hi)).max(s.rise(lo, n)).max(s.rise(hi, n)) }
-    most
 }

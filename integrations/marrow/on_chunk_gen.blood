@@ -15,6 +15,8 @@ struct ServerState {
     /// Raw saved settings bytes read from `marrow.Save` (or initial `world_settings` config).
     raw_settings: Vec<u8> = []
     settings_loaded: bool = false
+    /// Suppresses repeated logs while the host has not loaded world save blobs yet (code -2).
+    warned_save_unready: bool = false
     /// Effective validated settings (including `world.floor` and `world.ceiling`) of the open world.
     effective: Map<str, f32> = Map.new()
 }
@@ -50,8 +52,16 @@ priv fn ServerState.load_settings(mut s: ServerState) needs { marrow.Core, marro
         s.settings_loaded = true
         return
     }
+    if total == -2 {
+        if !s.warned_save_unready {
+            s.warned_save_unready = true
+            marrow.Core.log(.Info, "vein: world save store not loaded yet; deferring saved settings read until world load")
+        }
+        s.settings_loaded = false
+        return
+    }
     if total < 0 {
-        marrow.Core.log(.Warn, "vein: could not read saved world settings yet (code $total)")
+        marrow.Core.log(.Warn, "vein: could not read saved world settings (code $total)")
         s.settings_loaded = false
         return
     }
@@ -167,6 +177,7 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
     let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { return }
     let l = move lease
     l.value.close_live()
+    l.value.warned_save_unready = false
     l.value.load_settings()
     marrow.state_release<ServerState>(move l)
 }
@@ -185,7 +196,7 @@ pub fn on_world_save() needs { marrow.Core, marrow.Save } {
 }
 
 /// Returns the `(seed, settings)` pair to send in a player-join greeting.
-fn server_greeting_info() -> (u64, Map<str, f32>) needs { marrow.Core, marrow.Save, marrow.Data } {
+fn server_greeting_info() -> (u64, Map<str, f32>) needs { marrow.Core, marrow.Save, marrow.Data, marrow.WorldRead } {
     let (seed, min_y, height) = overworld_bounds()
     let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else {
         return (seed, settings([], min_y, min_y + height))
@@ -203,12 +214,20 @@ fn server_greeting_info() -> (u64, Map<str, f32>) needs { marrow.Core, marrow.Sa
     out
 }
 
-priv fn overworld_bounds() -> (u64, i64, i64) needs { marrow.Core, marrow.Data } {
-    if marrow.Data.dimension_worldgen_info(OVERWORLD) is .Some(info) {
-        let h = if info.height > 0 { info.height.to_i64() } else { CEILING - FLOOR }
-        return (info.seed, info.min_y.to_i64(), h)
+priv fn overworld_bounds() -> (u64, i64, i64) needs { marrow.Core, marrow.Data, marrow.WorldRead } {
+    let seed = if marrow.Data.dimension_worldgen_info(OVERWORLD) is .Some(info) {
+        info.seed
+    } else {
+        marrow.Core.rng_seed()
     }
-    (marrow.Core.rng_seed(), FLOOR, CEILING - FLOOR)
+    // Prefer WorldRead.world_info (Level.getMinY/getHeight from dimension_type/overworld.json)
+    // because dimension_worldgen_info reports vanilla NoiseGeneratorSettings (-64..320).
+    if marrow.WorldRead.world_info(OVERWORLD) is .Some(wi) {
+        if wi.height > 0 {
+            return (seed, wi.min_y.to_i64(), wi.height.to_i64())
+        }
+    }
+    (seed, FLOOR, CEILING - FLOOR)
 }
 
 /// Replaces vanilla's fused `buildTerrain` pass for `minecraft:overworld` during `.ChunkNoise`.

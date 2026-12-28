@@ -50,7 +50,13 @@ priv fn Screen.heading(mut s: Screen, stage: marrow.Rect) needs { marrow.Ui } {
     }
     label("vein.note", note, stage.x + 4.0, stage.y + 15.0, if s.problem != "" { ALARM } else { FAINT })
     let r = marrow.rect(stage.x + stage.w - 62.0, stage.y, 30.0, 14.0)
-    if s.flat { glass(marrow.rect(r.x - 3.0, r.y, 65.0, 17.0)) }
+    if s.flat {
+        if HAS_UI_MESH {
+            glass(marrow.rect(r.x - 3.0, r.y, 65.0, 17.0))
+        } else {
+            glass(marrow.rect(r.x + 29.0, r.y, 33.0, 17.0))
+        }
+    }
     if HAS_UI_MESH && button("vein.block", "3D", !s.flat, r) { s.flat = false }
     if s.moved && button("vein.home", "Back", false, marrow.rect(r.x - 35.0, r.y, r.w, r.h)) { s.back() }
     if button("vein.map", "Map", s.flat || !HAS_UI_MESH, marrow.rect(r.x + 32.0, r.y, r.w, r.h)) { s.flat = true }

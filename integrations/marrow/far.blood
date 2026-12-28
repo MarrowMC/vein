@@ -1,9 +1,11 @@
 namespace vein_marrow
 
-/// Where distant land starts to fade into the sky, as a fraction of the far distance.
-const HAZE: f32 = 0.06
-/// Default per-tick CPU budget for incremental distant-terrain generation (4 ms).
-const DEFAULT_BUDGET_MS: u64 = 4
+/// Where clear-air environmental haze begins, as a fraction of the far distance.
+const ENV_HAZE_START: f32 = 0.03
+/// Where render-distance fog begins, as a fraction of the far distance.
+const RD_HAZE_START: f32 = 0.08
+/// Default per-tick CPU budget for incremental distant-terrain generation (8 ms).
+const DEFAULT_BUDGET_MS: u64 = 8
 const MAX_BUDGET_MS: u64 = 50
 
 /// What the log has reported for the current eye epoch.
@@ -125,10 +127,20 @@ pub fn Far.show(mut f: Far) needs { marrow.Core, marrow.Gpu, marrow.WorldRead } 
     f.tell()
     if far > 0.0 {
         let _ = marrow.Gpu.set_far_plane(far)
+        let rain = if marrow.WorldRead.world_info(OVERWORLD) is .Some(wi) { wi.rain.max(0.0).min(1.0) } else { 0.0 }
+        let env_end = far * (0.72 - 0.52 * rain)
+        let env_start = (far * ENV_HAZE_START * (1.0 - 0.65 * rain)).min(env_end * 0.5)
+        let rd_start = (far * RD_HAZE_START).min(far * 0.8)
+        // Override environmental fog alongside render-distance fog because vanilla's short
+        // environmentalEnd otherwise hides distant terrain via max(envFog, rdFog).
+        // Leave FOG_FLAG_SKY_END unset so vanilla keeps its smooth sky-to-horizon gradient.
         let ov = marrow.FogOverride {
-            mask: marrow.FOG_FLAG_RD_RANGE
-            rd_start: far * HAZE
+            mask: marrow.FOG_FLAG_RD_RANGE | marrow.FOG_FLAG_ENV_RANGE | marrow.FOG_FLAG_CLOUD_END
+            rd_start
             rd_end: far
+            env_start
+            env_end
+            cloud_end: far.min(4096.0)
             ..marrow.fog_override_empty()
         }
         let _ = marrow.Gpu.set_fog_override(ov)
