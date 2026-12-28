@@ -6,8 +6,6 @@ pub struct RiverIndex {
     priv reach: f32 = 0.0
     /// Largest channel radius at any step up to the atlas spacing.
     pub radius: f32 = 0.0
-    /// Discharge below which a piece is a dry gully.
-    pub minimum_flow: f32 = 0.0
 }
 
 /// Consecutive runs of river candidates in one atlas, including any pieces reaching into the query.
@@ -23,10 +21,9 @@ priv fn midpoint(a: Atlas, r: River) -> u64 {
 }
 
 /// Stably group pieces and build integer row offsets. Rebuild after moving or resizing any piece.
-pub fn Atlas.index_rivers(mut a: Atlas, minimum_flow: f32) {
-    assert minimum_flow >= 0.0
+pub fn Atlas.index_rivers(mut a: Atlas) {
     let n = a.side * a.side
-    let grid = RiverIndex { minimum_flow }
+    let grid = RiverIndex {}
     if !a.rivers.is_empty() {
         grid.starts = std.Vec.filled<u32>(n + 1, 0)
         for r in a.rivers {
@@ -54,7 +51,7 @@ pub fn Atlas.river_rows(a: Atlas, x0: i64, z0: i64, x1: i64, z1: i64, clearance:
     assert x0 <= x1 && z0 <= z1 && clearance >= 0.0
     if a.rivers.is_empty() { return RiverRows { first: 0, width: 0, count: 0 } }
     let index = a.river_index
-    if index.starts.len() == 0 || index.starts[a.side * a.side].to_u64() != a.rivers.len() {
+    if index.starts.len() != a.side * a.side + 1 || index.starts[a.side * a.side].to_u64() != a.rivers.len() {
         return RiverRows { first: 0, width: 0, count: 1 }
     }
     let pad = (index.reach + clearance).ceil().to_i64() + 1
@@ -71,28 +68,4 @@ pub fn Atlas.river_row(a: Atlas, rows: RiverRows, k: u64) -> [River] {
     let start = a.river_index.starts[first].to_u64()
     let end = a.river_index.starts[first + rows.width].to_u64()
     a.rivers[start..end]
-}
-
-/// Wet reach covering a block, choosing the most interior bank distance where channels overlap.
-pub fn Atlas.channel_at(a: Atlas, x: i64, z: i64) -> Option<RiverNear> {
-    let rows = a.river_rows(x, z, x, z)
-    let gap: f32 = 0.0
-    let best: Option<RiverNear> = .None
-    for k in 0..rows.count {
-        for r in a.river_row(rows, k) {
-            if r.discharge < a.river_index.minimum_flow { continue }
-            let near = r.closest(x.to_f32(), z.to_f32())
-            let edge = r.channel().bank(near.distance)
-            if edge < gap {
-                gap = edge
-                best = .Some(near)
-            }
-        }
-    }
-    best
-}
-
-/// Wet river channel at block resolution in the loaded realm.
-pub fn Land.channel_at(l: Land, x: i64, z: i64) -> Option<RiverNear> fails { Unloaded } {
-    l.atlas_at(x, z)?.channel_at(x, z)
 }

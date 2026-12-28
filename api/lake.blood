@@ -81,8 +81,3 @@ pub fn Atlas.lake_at(a: Atlas, x: i64, z: i64) -> Option<view Lake> {
     }
     .None
 }
-
-/// Lake at regional resolution in the loaded realm containing this position.
-pub fn Land.lake_at(l: Land, x: i64, z: i64) -> Option<view Lake> fails { Unloaded } {
-    l.atlas_at(x, z)?.lake_at(x, z)
-}

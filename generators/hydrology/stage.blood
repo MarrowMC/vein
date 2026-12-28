@@ -31,7 +31,7 @@ priv fn lay_atlas(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     form_lakes(w, mut a, mut net)
     let pieces = lay_rivers(w, a, net)
     if a.rivers.is_empty() { a.rivers = move pieces } else { for r in pieces { a.rivers.push(r) } }
-    a.index_rivers(net.least)
+    a.index_rivers()
 }
 
 priv fn lay_column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {

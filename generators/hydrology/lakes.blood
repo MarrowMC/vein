@@ -10,28 +10,35 @@ priv fn form_lakes(w: vein.World, mut a: vein.Atlas, mut net: Network) {
     let depth = w.knob("hydrology.lake_depth")
     let area = (a.cell * a.cell).to_f32()
     let least = (w.knob("hydrology.lake_area") / area).ceil().max(4.0).to_u64()
-    let pool = vein.surface.Basin.new(a.side, a.side, std.num.max(least, (16000000.0 / area).to_u64()))
-    for i in 0..a.height.len() {
-        if a.flow[i] < net.least * 2.0 || a.water[i] != vein.DRY || a.edge[i] < a.cell.to_f32() * 9.0 { continue }
-        let closed = a.down[i].to_u64() == i
-        if a.height[i] <= 0.0 || (!closed && net.level[i] < 3.0) { continue }
-        let x = a.x(i % a.side)
-        let z = a.z(i / a.side)
-        let chance = if closed { density } else { density * a.cell.to_f32() / 2048.0 }
-        if vein.unit(sites.at2(x, z)) >= chance { continue }
-        let cut = depth * vein.between(depths.at2(x, z), 0.45, 1.0)
-        let level = if closed { a.height[i] + cut } else { net.level[i] }
-        if closed {
-            if backs_up(a, net, i, level) { continue }
-            if !pool.fill(a.height, i, level) { continue }
-        } else if !pool.upstream(a.height, a.down, i, level + cut) { continue }
-        if pool.cells().len() < least || !contained(a, pool, i, level) { continue }
-        settle(mut a, mut net, pool.cells(), i, level, if closed { 0.0 } else { cut })
-    }
-    // A terminal lake can back water up into tributaries.
-    for j in 0..net.order.len() {
-        let i = net.order[net.order.len() - 1 - j].to_u64()
-        net.level[i] = net.level[i].max(net.level[a.down[i].to_u64()])
+    let floor = w.floor.to_f32() + 1.0
+    let pool = vein.Basin.new(a.side, a.side, std.num.max(least, (16000000.0 / area).to_u64()))
+    // Settle closed basins and back up their tributaries before open lakes so no open lake sits below a terminal lake.
+    for pass in 0..2 {
+        let want_closed = pass == 0
+        for i in 0..a.height.len() {
+            if a.flow[i] < net.least * 2.0 || a.water[i] != vein.DRY || a.edge[i] < a.cell.to_f32() * 9.0 { continue }
+            let closed = a.down[i].to_u64() == i
+            if closed != want_closed { continue }
+            if a.height[i] <= 0.0 || (!closed && net.level[i] < 3.0) { continue }
+            let x = a.x(i % a.side)
+            let z = a.z(i / a.side)
+            let chance = if closed { density } else { density * a.cell.to_f32() / 2048.0 }
+            if vein.unit(sites.at2(x, z)) >= chance { continue }
+            let cut = depth * vein.between(depths.at2(x, z), 0.45, 1.0)
+            let level = if closed { a.height[i] + cut } else { net.level[i] }
+            if closed {
+                if backs_up(a, net, i, level) { continue }
+                if !pool.fill(a.height, i, level) { continue }
+            } else if !pool.upstream(a.height, a.down, i, level + cut) { continue }
+            if pool.cells().len() < least || !contained(a, pool, i, level) { continue }
+            settle(mut a, mut net, pool.cells(), i, level, if closed { 0.0 } else { cut }, floor)
+        }
+        if want_closed {
+            for j in 0..net.order.len() {
+                let i = net.order[net.order.len() - 1 - j].to_u64()
+                net.level[i] = net.level[i].max(net.level[a.down[i].to_u64()])
+            }
+        }
     }
 }
 
@@ -48,13 +55,17 @@ priv fn backs_up(a: vein.Atlas, net: Network, sink: u64, level: f32) -> bool {
 
 priv fn drains_to(a: vein.Atlas, from: u64, sink: u64) -> bool {
     let i = from
-    while a.down[i].to_u64() != i { i = a.down[i].to_u64() }
-    i == sink
+    for _ in 0..a.down.len() {
+        let next = a.down[i].to_u64()
+        if next == i { return i == sink }
+        i = next
+    }
+    false
 }
 
 // Only the downstream exit may be below the waterline. Leave three dry cells between lakes.
 @budget(max_heap_allocs: 0)
-priv fn contained(a: vein.Atlas, pool: vein.surface.Basin, outlet: u64, level: f32) -> bool {
+priv fn contained(a: vein.Atlas, pool: vein.Basin, outlet: u64, level: f32) -> bool {
     let s = a.side
     let lower = a.down[outlet].to_u64()
     let squares: u64 = 0
@@ -76,10 +87,11 @@ priv fn contained(a: vein.Atlas, pool: vein.surface.Basin, outlet: u64, level: f
     squares * 7 >= pool.cells().len()
 }
 
-priv fn settle(mut a: vein.Atlas, mut net: Network, cells: [u64], outlet: u64, level: f32, cut: f32) {
+priv fn settle(mut a: vein.Atlas, mut net: Network, cells: [u64], outlet: u64, level: f32, cut: f32, floor: f32) {
     for i in cells {
         if cut > 0.0 {
-            a.height[i] = if i == outlet { level - 1.0 } else { (a.height[i] - cut).min(level - 1.0) }
+            let bed = if i == outlet { level - 1.0 } else { (a.height[i] - cut).min(level - 1.0) }
+            a.height[i] = bed.max(floor).min(level - 1.0)
         }
         net.level[i] = level
     }

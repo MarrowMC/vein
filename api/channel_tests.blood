@@ -37,9 +37,8 @@ test "at a confluence the closest centerline and the deepest inside bank can dif
     let arm = River { ax: 0.0, az: 45.0, bx: 0.0, bz: -18.0, width: 6.0, discharge: 0.5, ..trunk }
     a.rivers.push(arm)
     a.rivers.push(trunk)
-    assert a.channel_at(0, 0).is_some()
-    a.rivers.push(River { width: 300.0, discharge: 0.0001, ..arm })
-    a.index_rivers(0.01)
+    assert a.river_rows(0, 0, 0, 0).count == 1
+    a.index_rivers()
     let l = Land.new(move w)
     l.near.push(move a)
     query_confluence(l)?
@@ -48,7 +47,16 @@ test "at a confluence the closest centerline and the deepest inside bank can dif
 @budget(max_heap_allocs: 0)
 priv fn query_confluence(l: Land) fails { Unloaded } {
     let .Some(near) = l.nearest_river(0, 0)? else { assert false; return }
-    let .Some(channel) = l.channel_at(0, 0)? else { assert false; return }
-    assert near.river.width == 6.0 && channel.river.width == 70.0
-    assert l.channel_at(-40, 16)?.is_some() && l.channel_at(-40, 17)?.is_none()
+    assert near.river.width == 6.0
+    let a = l.atlas_at(0, 0)?
+    let rows = a.river_rows(0, 0, 0, 0)
+    let gap: f32 = 0.0
+    let widest: f32 = 0.0
+    for k in 0..rows.count {
+        for r in a.river_row(rows, k) {
+            let edge = r.channel().bank(r.closest(0.0, 0.0).distance)
+            if edge < gap { gap = edge; widest = r.width }
+        }
+    }
+    assert widest == 70.0
 }

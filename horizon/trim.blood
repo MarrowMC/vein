@@ -70,7 +70,10 @@ priv fn Part.move_point(p: Part, at: u32) -> u32 {
 /// Bytes an atlas takes.
 priv fn weigh(a: vein.Atlas) -> u64 {
     let grids = GRIDS + a.extra.names().len() * 4
-    a.side * a.side * grids + a.gates.len() * 64 + a.rivers.len() * 40 + a.sites.len() * 128 + a.routes.len() * 48
+    let ridx = if a.rivers.is_empty() { 0 } else { (a.side * a.side + 1) * 4 }
+    let lakes: u64 = 0
+    for l in a.lakes { lakes += 40 + l.cells.len() * 4 }
+    a.side * a.side * grids + ridx + lakes + a.gates.len() * 64 + a.rivers.len() * 40 + a.sites.len() * 128 + a.routes.len() * 48
 }
 
 /// Bytes of the built-in grids for each point: 16 of four bytes and 3 of two.

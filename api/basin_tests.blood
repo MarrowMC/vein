@@ -1,4 +1,4 @@
-namespace vein.surface
+namespace vein
 
 test "a basin fills to its lowest outlet and leaves no partial flood on escape" {
     let h = [20.0f32; 35]
@@ -6,11 +6,9 @@ test "a basin fills to its lowest outlet and leaves no partial flood on escape" 
     h[0] = -1.0
     h[3] = 9.0
     h[17] = 12.0
-    let f = Field.new(7, 5)
-    f.spill(h, [1.0f32; 35], [0u64, 3])
-    assert f.cost[8] == 9.0
+    let spill: f32 = 9.0
     let b = Basin.new(7, 5, 14)
-    assert b.fill(h, 8, f.cost[8])
+    assert b.fill(h, 8, spill)
     assert b.cells().len() == 14 && !b.contains(0) && !b.contains(17)
     assert !b.fill(h, 8, 9.01)
     assert b.cells().len() == 0

@@ -27,8 +27,9 @@ test "lakes reject partial writes and distinguish neighbors with the same waterl
 
 @budget(max_heap_allocs: 0)
 priv fn check_lakes(l: Land, c: u64) fails { Unloaded } {
-    let .Some(west) = l.lake_at(0, 0)? else { assert false; return }
-    let .Some(east) = l.lake_at(2 * l.world.cell, 0)? else { assert false; return }
+    let a = l.atlas_at(0, 0)?
+    let .Some(west) = a.lake_at(0, 0) else { assert false; return }
+    let .Some(east) = a.lake_at(2 * l.world.cell, 0) else { assert false; return }
     assert west.outlet == c && east.outlet == c + 2
-    assert l.lake_at(l.world.cell, 0)?.is_none()
+    assert a.lake_at(l.world.cell, 0).is_none()
 }

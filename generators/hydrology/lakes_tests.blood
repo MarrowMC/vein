@@ -58,7 +58,13 @@ test "a closed lake backs up tributaries without moving its floor or crossing an
 
 priv fn rough_shore(w: vein.World, a: vein.Atlas, x: i64, z: i64) -> vein.Column {
     let c = vein.Column.new(x, z, 1)
-    for i in 0..vein.COLUMN_AREA { c.height[i] = 105.0 }
+    for k in 0..vein.COLUMN_SIDE {
+        for i in 0..vein.COLUMN_SIDE {
+            let at = k * vein.COLUMN_SIDE + i
+            c.height[at] = 105.0
+            c.water[at] = a.water[a.index(c.x0 + i.to_i64() * c.step, c.z0 + k.to_i64() * c.step)]
+        }
+    }
     shores(w, a, mut c)
     c
 }

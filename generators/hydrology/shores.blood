@@ -5,6 +5,7 @@ const STRIDE: u64 = 43
 
 @budget(max_heap_allocs: 0)
 priv fn shores(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
+    assert c.step > 0 && c.step <= a.cell
     let x0 = (c.x0 - a.x0).div_floor(a.cell) - 1
     let z0 = (c.z0 - a.z0).div_floor(a.cell) - 1
     let u = (c.x0 - a.x0).rem_floor(a.cell)
@@ -39,7 +40,7 @@ priv fn shores(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
             let (level, cover) = footprint(tile, j, s, t)
             if level <= 0.0 { continue }
             let at = k * vein.COLUMN_SIDE + i
-            if c.water[at] != vein.DRY && c.water[at] != level { continue }
+            if c.water[at] != vein.DRY && c.water[at] != level && !has_lake_level(tile, j, c.water[at]) { continue }
             let h = c.height[at]
             let slope = ((h - level) * 0.006).max(-0.075).min(0.075)
             let gap = (0.65 + slope - cover + 0.13 * bumps[at]) * a.cell.to_f32()
@@ -51,6 +52,16 @@ priv fn shores(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
             c.water[at] = if gap < 0.0 { level } else { vein.DRY }
         }
     }
+}
+
+@inline
+priv fn has_lake_level(tile: [f32], first: u64, water: f32) -> bool {
+    for k in 0..4 {
+        for i in 0..4 {
+            if tile[first + k * STRIDE + i] == water { return true }
+        }
+    }
+    false
 }
 
 // Sum compact radial weights, never elevations. At the midpoint of even a diagonal link

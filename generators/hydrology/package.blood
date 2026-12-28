@@ -1,1 +1,1 @@
-Package { name: "vein.hydrology", deps: [Dep { name: "vein" }, Dep { name: "vein.surface" }] }
+Package { name: "vein.hydrology", deps: [Dep { name: "vein" }] }

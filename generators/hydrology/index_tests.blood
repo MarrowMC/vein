@@ -26,7 +26,7 @@ test "river index finds long bends and wide banks even in the first and last cel
         runs.push(piece(tip, tip, 9.0, 9.0, 100.0, 6.0, 1.0))
     }
     a.rivers = move runs
-    a.index_rivers(0.01)
+    a.index_rivers()
     for step in [1i64, 16, 64] {
         for x in [-3072i64, -1568, -320, -64, 0, 32, 320, 1568, 3040] {
             for z in [-3072i64, -448, -160, 0, 128, 416, 3040] {

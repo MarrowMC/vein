@@ -1,4 +1,4 @@
-namespace vein.surface
+namespace vein
 
 /// Reusable scratch for one bounded flood or upstream catchment on a row-major grid.
 pub struct Basin {
