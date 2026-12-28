@@ -126,7 +126,7 @@ export class Settings {
         this.changed.clear();
         await this.send();
         this.build();
-        this.say(`Saved. Make a picture of it with: tools/run.sh map profile=profiles/${id}.toml seed=${this.seed}`);
+        this.say(`Saved. Make a picture of it with: blood run --release vein.tool.main -- map profile=profiles/${id}.toml seed=${this.seed}`);
       } catch (e) {
         this.say(e.status === 409 ? `There is a preset called ${id} already.` : e.message);
         over.hidden = e.status !== 409;

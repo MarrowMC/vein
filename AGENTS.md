@@ -18,20 +18,26 @@ Read `docs/architecture.md` first. Load the `blood` skill before writing Blood.
 
 ## Commands
 
-    . tools/env.sh
     blood test NAME      while working
-    tools/run.sh map view=relief size=512 step=16 out=out/a.png     a picture from above
-    tools/run.sh slice size=1024 step=4 out=out/b.png               a cut through the world
-    tools/run.sh speed x=0 z=0                                      time for each scale against its budget
-    tools/run.sh knobs                                              every setting
-    tools/gate.sh        before you finish: check, lint, tests, build, same world on 1 thread and many
+    blood run --release vein.tool.main -- map view=relief size=512 step=16 out=out/a.png     a picture from above
+    blood run --release vein.tool.main -- slice size=1024 step=4 out=out/b.png               a cut through the world
+    blood run --release vein.tool.main -- speed x=0 z=0                                      time for each scale against its budget
+    blood run --release vein.tool.main -- knobs                                              every setting
+    blood run --release vein.preview.main -- port=3400                                       the live page, on this computer only
+
+Before you finish, all of these pass, and the two pictures are the same file:
+
+    blood check && blood lint && blood test --all-reaching
+    blood build vein.tool.main -o out/vein
+    out/vein map size=256 out=out/many.png
+    BLOOD_THREADS=1 out/vein map size=256 out=out/one.png
+    out/vein speed
 
 Look at the pictures you make. A stage that passes its tests and looks dull is not finished.
 
-Use `blood`, never `blood.exe`: the wrapper queues builds so the PC stays usable.
 Each worktree has its own `.blood` store.
 
 ## Finishing a job
 
-One job per branch, only the paths that job owns. Commit early and often. Rebase on `origin/master`,
-run the gate, open a PR, merge it when green. A change to `api/` goes through the lead thread first.
+One job per branch, only the paths that job owns. Commit early and often. Rebase on `origin/main`,
+run the checks above, open a PR, merge it when green. A change to `api/` goes through the lead thread first.
