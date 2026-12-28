@@ -1,0 +1,104 @@
+namespace vein.corridors
+
+/// A forbidden local cost. A mod can close every elevation of a protected lot.
+pub const BLOCKED: u32 = 4294967295
+/// Unreachable total cost.
+pub const NEVER: u64 = 18446744073709551615
+
+/// One state per (row, lane, level), level fastest. A step advances one row and changes lane and level by at most one.
+@derive(Copy) pub struct Grid {
+    pub lanes: u64
+    pub levels: u64
+    pub sideways: u32
+    pub climb: u32
+}
+
+/// Best cost from one end and the neighbouring state toward that end.
+@derive(Copy) pub struct Link { pub cost: u64, pub next: u64 }
+
+/// Reusable forward and reverse shortest paths for a mod's local cost volume.
+pub struct Field {
+    pub grid: Grid
+    pub start: Vec<Link>
+    pub end: Vec<Link>
+    priv prices: Vec<u32>
+}
+
+/// Use BLOCKED for exclusions, including undesired endpoints. Invalid shapes return None.
+pub fn Grid.solve(g: Grid, move prices: Vec<u32>) -> Option<Field> {
+    let n = prices.len()
+    if n == 0 || n > 4294967295 || g.lanes == 0 || g.levels == 0 || g.lanes > n / g.levels { return .None }
+    let stride = g.lanes * g.levels
+    if n % stride != 0 || n / stride > 1000000000 { return .None }
+    let blank = Link { cost: NEVER, next: NEVER }
+    let start = std.Vec.filled<Link>(n, blank)
+    let end = std.Vec.filled<Link>(n, blank)
+    sweep(g, prices, false, mut start)
+    sweep(g, prices, true, mut end)
+    .Some(Field { grid: g, start: move start, end: move end, prices: move prices })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sweep(g: Grid, prices: [u32], reverse: bool, mut links: [Link]) {
+    let stride = g.lanes * g.levels
+    for k in 0..prices.len() {
+        let i = if reverse { prices.len() - k - 1 } else { k }
+        if prices[i] == BLOCKED { continue }
+        let local = prices[i].to_u64()
+        if k < stride {
+            links[i] = Link { cost: local, next: i }
+            continue
+        }
+        let x = i / g.levels % g.lanes
+        let y = i % g.levels
+        let row = i / stride
+        let base = (if reverse { row + 1 } else { row - 1 }) * stride
+        let best = Link { cost: NEVER, next: NEVER }
+        for u in (if x == 0 { 0 } else { x - 1 })..std.num.min(g.lanes, x + 2) {
+            let turn = if x == u { 0 } else { g.sideways.to_u64() }
+            for v in (if y == 0 { 0 } else { y - 1 })..std.num.min(g.levels, y + 2) {
+                let j = base + u * g.levels + v
+                if links[j].cost == NEVER { continue }
+                let total = links[j].cost + local + turn + (if y == v { 0 } else { g.climb.to_u64() })
+                if total < best.cost { best = Link { cost: total, next: j } }
+            }
+        }
+        links[i] = best
+    }
+}
+
+/// Minimum total through state i, counting its own price exactly once.
+pub fn Field.through(f: Field, i: u64) -> u64 {
+    if i >= f.prices.len() || f.start[i].cost == NEVER || f.end[i].cost == NEVER { return NEVER }
+    f.start[i].cost - f.prices[i].to_u64() + f.end[i].cost
+}
+
+/// Cheapest state in one row after repricing open states or closing them. No other row may change.
+@budget(max_heap_allocs: 0)
+pub fn Field.reprice(f: Field, row: u64, costs: [u32]) -> Option<Link> {
+    let stride = f.grid.lanes * f.grid.levels
+    if costs.len() != stride || row >= f.prices.len() / stride { return .None }
+    let best = Link { cost: NEVER, next: NEVER }
+    for j in 0..stride {
+        let i = row * stride + j
+        if costs[j] == BLOCKED || f.through(i) == NEVER { continue }
+        let value = f.through(i) - f.prices[i].to_u64() + costs[j].to_u64()
+        if value < best.cost { best = Link { cost: value, next: i } }
+    }
+    if best.cost == NEVER { .None } else { .Some(best) }
+}
+
+/// Write state indices in row order into caller storage, without allocating.
+@budget(max_heap_allocs: 0)
+pub fn Field.trace(f: Field, via: u64, mut path: [u64]) -> bool {
+    let stride = f.grid.lanes * f.grid.levels
+    if path.len() != f.prices.len() / stride || f.through(via) == NEVER { return false }
+    let i = via
+    while i >= stride { path[i / stride] = i
+        i = f.start[i].next }
+    path[0] = i
+    i = via
+    while i / stride + 1 < path.len() { i = f.end[i].next
+        path[i / stride] = i }
+    true
+}

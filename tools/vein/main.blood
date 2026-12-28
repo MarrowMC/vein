@@ -1,6 +1,7 @@
 namespace vein.tool
 
 const HELP: str = """
+vein corridor [x=0 z=0] [size=512] [out=field.bin]   north-south cost volume, levels 1 through 64
 vein survey [x=0 z=0] [size=1024]   dry 16 x 16 plots and 8 x 32 strips with at most three blocks of relief
 vein map    [view=relief] [x=0 z=0] [size=1024] [step=64]   a picture from above, centred on x, z
 vein view   [x=0 z=0] [up=2] [look=0] [tilt=0] [fov=70] [far=30000] [size=1280]   what an eye sees there
@@ -63,6 +64,16 @@ priv fn run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, vein
     // With one biome kept, every name of another is missing on purpose.
     if o.only.is_empty() { for m in w.missing { std.sys.Stdio.eprintln("no material or biome named ${m.name}, wanted by ${m.by}") } }
     match o.verb {
+        "corridor" => {
+            if o.size < 64 || o.size > 1024 || o.size % 64 != 0 { fail BadOption { text: "size must be a multiple of 64 from 64 to 1024" } }
+            let n = o.size / 32
+            let cx = o.x.div_floor(32) - (n / 2).to_i64()
+            let cz = o.z.div_floor(32) - (n / 2).to_i64()
+            let land = vein.Land.new(move w)
+            vein.engine.reach(mut land, cx, cz, n, n, 1)
+            let columns = vein.engine.columns(land, cx, cz, n, n, 1)?
+            corridor(columns, n, o.out)?
+        }
         "survey" => {
             let n = o.size / 32
             let cx = o.x.div_floor(32) - (n / 2).to_i64()
