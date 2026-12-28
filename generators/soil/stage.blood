@@ -1,8 +1,74 @@
 namespace vein.soil
 
-/// A skin of soil that thins with slope. Bare rock stays bare.
+/// A skin of soil that thins with slope, and fertility from climate, slope, rock and sediment.
 pub layer Stage: vein.Soil {
+    fn far(w: vein.World, mut a: vein.Atlas) {
+        // Far atlases store temperature at sea level; cool by height without altering the field.
+        let lapse = if (w.catalog.knobs.any { k => k.name == "climate.lapse" }) { w.knob("climate.lapse") / 100.0 } else { 0.0 }
+        fill_atlas_fertility(mut a, lapse)
+    }
+    fn atlas(_: vein.World, mut a: vein.Atlas) { fill_atlas_fertility(mut a, 0.0) }
+    fn column(_: vein.World, _: vein.Atlas, mut c: vein.Column) { fill_column_fertility(mut c) }
     fn blocks(_: vein.World, _: vein.Atlas, c: vein.Column, _: [vein.Feature], mut cube: vein.Cube) { lay_soil(c, mut cube) }
+}
+
+/// Fills `a.fertility` in `[0, 1]` using only local fields and a one-cell height slope, so overlapping atlases agree.
+@budget(max_heap_allocs: 0)
+priv fn fill_atlas_fertility(mut a: vein.Atlas, lapse: f32) {
+    let side = a.side
+    let has_slope = side >= 3 && a.cell > 0
+    let inv = if has_slope { 0.5 / a.cell.to_f32() } else { 0.0 }
+    for k in 0..side {
+        let kz = if has_slope { std.num.clamp(k, 1, side - 2) } else { 0 }
+        for i in 0..side {
+            let at = k * side + i
+            let slope = if has_slope {
+                let ix = std.num.clamp(i, 1, side - 2)
+                let s = kz * side + ix
+                let dx = (a.height[s + 1] - a.height[s - 1]) * inv
+                let dz = (a.height[s + side] - a.height[s - side]) * inv
+                (dx * dx + dz * dz).sqrt()
+            } else {
+                0.0
+            }
+            let h = a.height[at]
+            let temp = a.temperature[at] - h.max(0.0) * lapse
+            a.fertility[at] = fertility_at(h, a.water[at], temp, a.rain[at], slope, a.sediment[at], a.soil[at], a.hardness[at])
+        }
+    }
+}
+
+/// Fills `c.fertility` in `[0, 1]` from the column's settled ground, climate and slope.
+@budget(max_heap_allocs: 0)
+priv fn fill_column_fertility(mut c: vein.Column) {
+    for i in 0..c.fertility.len() {
+        c.fertility[i] = fertility_at(
+            c.height[i], c.water[i], c.temperature[i], c.rain[i],
+            c.slope[i], c.sediment[i], c.soil[i], c.hardness[i],
+        )
+    }
+}
+
+/// Deterministic soil fertility in `[0, 1]`. Submerged ground is `0`; flat, warm, moist, silted valleys are richest.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn fertility_at(height: f32, water: f32, temp: f32, rain: f32, slope: f32, sediment: f32, soil: f32, hardness: f32) -> f32 {
+    if height < 0.0 || water > height { return 0.0 }
+    let warmth = ease(-6.0, 14.0, temp) * (1.0 - 0.35 * ease(30.0, 45.0, temp))
+    let moisture = ease(80.0, 1100.0, rain) * (1.0 - 0.18 * ease(2200.0, 3800.0, rain))
+    let flat = ease(1.2, 0.08, slope)
+    let depth = ease(0.0, 2.5, soil)
+    let rock = 0.75 + 0.25 * (1.0 - hardness.max(0.0).min(1.0))
+    let silt = ease(0.0, 8.0, sediment)
+    let wet = (moisture + 0.25 * silt).min(1.0)
+    let base = warmth * wet * flat * depth * rock
+    (base * 0.8 + 0.3 * silt * flat * warmth).max(0.0).min(1.0)
+}
+
+@inline
+priv fn ease(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The last layer a cube knows the density of.

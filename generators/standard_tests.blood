@@ -30,6 +30,7 @@ test "far atlases agree where they meet" {
             assert a.sample(a.height, x, z) == b.sample(b.height, x, z)
             assert a.sample(a.rain, x, z) == b.sample(b.rain, x, z)
             assert a.sample(a.temperature, x, z) == b.sample(b.temperature, x, z)
+            assert a.sample(a.fertility, x, z) == b.sample(b.fertility, x, z)
         }
     }
 }
@@ -150,5 +151,41 @@ test "realms made off to the side are the ones reach makes" {
         let a = vein.engine.column(one, 0, 0, 1)?
         let b = vein.engine.column(two, 0, 0, 1)?
         for i in 0..a.height.len() { assert a.height[i] == b.height[i] && a.water[i] == b.water[i] && a.biome[i] == b.biome[i] }
+    }
+}
+
+test "fertility varies across atlas and column and stays in bounds" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let l = small()?
+        vein.engine.open_near(mut l, HOME)
+        let a = l.near_atlas(HOME)?
+        let a_lo: f32 = 1.0
+        let a_hi: f32 = 0.0
+        for v in a.fertility {
+            assert v >= 0.0 && v <= 1.0
+            a_lo = a_lo.min(v)
+            a_hi = a_hi.max(v)
+        }
+        assert a_hi - a_lo > 0.2
+
+        vein.engine.reach(mut l, -4, -4, 8, 8, 8)
+        let c_lo: f32 = 1.0
+        let c_hi: f32 = 0.0
+        for cz in -4..4i64 {
+            for cx in -4..4i64 {
+                let c = vein.engine.column(l, cx, cz, 8)?
+                for z in 0..32u64 {
+                    for x in 0..32u64 {
+                        let at = c.at(x, z)
+                        let v = c.fertility[at]
+                        assert v >= 0.0 && v <= 1.0
+                        if c.height[at] < 0.0 || c.water[at] > c.height[at] { assert v == 0.0 }
+                        c_lo = c_lo.min(v)
+                        c_hi = c_hi.max(v)
+                    }
+                }
+            }
+        }
+        assert c_hi - c_lo > 0.2
     }
 }
