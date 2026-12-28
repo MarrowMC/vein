@@ -2,7 +2,7 @@ namespace vein.climate
 
 const STEPS: u64 = 28
 
-/// Walks into the wind from every other point, then lets the air come back over sea and land. Air fills over water and
+/// Walks into the wind from every point, then lets the air come back over sea and land. Air fills over water and
 /// empties over land, faster where the ground climbs. The walk has a fixed length, so rain never depends on the atlas.
 priv fn carry_rain(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let wet = w.knob("climate.wetness")
@@ -10,22 +10,44 @@ priv fn carry_rain(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
     let rain = std.mem.take(mut a.rain)
     std.tasks.par_for_chunks_mut(mut rain, a.side) { k, mut row =>
         spread.fill2(mut row, a.side, a.x0, a.z(k), a.cell)
-        for i in 0..a.side { row[i] = (rain_at(a, i, k) * (1.0 + row[i] * 0.9) * wet).max(5.0) }
+        rain_row(a, k, wet, mut row)
     }
     a.rain = move rain
 }
 
-priv fn rain_at(a: vein.Atlas, i: u64, k: u64) -> f32 {
-    let path = [0u64; 28]
+// Neighbouring walks are independent. Advance them together so wind reads can overlap.
+const WALKS: u64 = 8
+
+@budget(max_heap_allocs: 0)
+priv fn rain_row(a: vein.Atlas, k: u64, wet: f32, mut row: [f32]) {
+    let last = a.side.to_i64() - 1
     let stride = (a.side / 256).to_f32() / 8.0
-    let x: f32 = 0.0
-    let z: f32 = 0.0
-    for s in 0..STEPS {
-        let at = a.index(a.x(i) + (x + 0.5).floor().to_i64() * a.cell, a.z(k) + (z + 0.5).floor().to_i64() * a.cell)
-        path[s] = at
-        x -= a.wind_x[at] * stride
-        z -= a.wind_z[at] * stride
+    let path = [[0u64; 28]; 8]
+    let start: u64 = 0
+    while start < row.len() {
+        let count = std.num.min(WALKS, row.len() - start)
+        let x = [0.0f32; 8]
+        let z = [0.0f32; 8]
+        for i in 0..count { path[i][0] = k * a.side + start + i }
+        // Every step lands on a whole cell. Rounding the offset once gives the same clamped point as Atlas.index.
+        for s in 1..STEPS {
+            for i in 0..count {
+                let at = path[i][s - 1]
+                x[i] -= a.wind_x[at] * stride
+                z[i] -= a.wind_z[at] * stride
+                let px = std.num.clamp((start + i).to_i64() + (x[i] + 0.5).floor().to_i64(), 0, last)
+                let pz = std.num.clamp(k.to_i64() + (z[i] + 0.5).floor().to_i64(), 0, last)
+                path[i][s] = pz.to_u64() * a.side + px.to_u64()
+            }
+        }
+        for i in 0..count {
+            row[start + i] = (rain_along(a, path[i]) * (1.0 + row[start + i] * 0.9) * wet).max(5.0)
+        }
+        start += count
     }
+}
+
+priv fn rain_along(a: vein.Atlas, path: [u64; 28]) -> f32 {
     let air: f32 = 0.55
     let fall: f32 = 0.0
     let before = a.height[path[STEPS - 1]].max(0.0)
