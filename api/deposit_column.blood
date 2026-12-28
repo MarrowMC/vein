@@ -1,0 +1,62 @@
+namespace vein
+
+/// One horizontal lattice cell shared by every depth in a column.
+@derive(Copy) pub struct DepositPillar { pub x: i64, pub z: i64, pub key: u64 }
+
+/// The grid and frequency of one formation of a catalog deposit.
+@derive(Copy) pub struct DepositLattice { pub stream: Stream, pub wide: i64, pub reach: i64, pub each: f32, pub half: Span }
+
+/// The horizontal cells and materials for a formation, in catalog order.
+pub struct DepositPlan {
+    /// Index in the world's catalog.
+    pub deposit: u64
+    /// Index in the providing stage's table of formations.
+    pub formation: u64
+    pub lattice: DepositLattice
+    pub ore: u16
+    pub single_host: Option<u16>
+    pub pillars: [DepositPillar; 9]
+    pub count: u64
+}
+
+/// A column's prepared deposits. Cubes at any depth may read them in any order.
+pub struct DepositColumn {
+    pub cx: i64
+    pub cz: i64
+    pub seed: u64
+    pub registry: DepositRegistry
+    pub amount: f32
+    pub size: f32
+    pub plans: Vec<DepositPlan>
+}
+
+/// Exact identity of the catalog fields held in deposit plans, including resolved material numbers.
+pub struct DepositRegistry { priv key: Vec<u8> }
+
+/// Whether a plan for one world has the same deposit inputs in another.
+pub fn DepositRegistry.matches(a: DepositRegistry, b: DepositRegistry) -> bool { std.bytes.eq(a.key, b.key) }
+
+// Height limits and multi-host lists are read at placement.
+priv fn deposit_registry(c: Catalog) -> DepositRegistry {
+    let b = std.bytes.Bytes.new()
+    for d in c.deposits {
+        b.push_u64_le(d.name.len())
+        b.push_str(d.name)
+        b.push_u64_le(d.formations.len())
+        for name in d.formations {
+            b.push_u64_le(name.len())
+            b.push_str(name)
+        }
+        b.push_u32_le(d.size.lo.to_bits())
+        b.push_u32_le(d.size.hi.to_bits())
+        b.push_u32_le(d.share.to_bits())
+        b.push_u32_le(material_number(c, d.block))
+        b.push_u32_le(if d.hosts.len() == 1 { material_number(c, d.hosts[0]) } else { 0 })
+    }
+    DepositRegistry { key: std.bytes.Bytes.into_vec(move b) }
+}
+
+priv fn material_number(c: Catalog, name: str) -> u32 {
+    if c.find_material(name) is .Some(id) { return id.to_u32() + 1 }
+    0
+}

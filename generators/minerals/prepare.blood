@@ -1,0 +1,71 @@
+namespace vein.minerals
+
+priv fn prepare(w: vein.World, mut c: vein.Column) {
+    c.deposits = .None
+    if c.step != 1 || w.catalog.deposits.is_empty() { return }
+    let amount = w.knob("minerals.amount")
+    if amount <= 0.0 { return }
+    let large = w.knob("minerals.vein_size")
+    let forms = formations()
+    let all = w.stream("minerals")
+    let capacity: u64 = 0
+    for d in w.catalog.deposits { capacity += std.num.max(d.formations.len(), 1) }
+    let plans = Vec.with_capacity<vein.DepositPlan>(capacity)
+    for i in 0..w.catalog.deposits.len() {
+        let d = w.catalog.deposits[i]
+        let own = vein.Stream.named(all.key, d.name)
+        let ways = std.num.max(d.formations.len(), 1)
+        for n in 0..ways {
+            let number = form_index(d, n)
+            let f = forms[number]
+            let l = lattice(d, f, own.fork(n), amount / ways.to_f32(), large)
+            if plan(w, i, number, l, c.cx, c.cz) is .Some(p) { plans.push(move p) }
+        }
+    }
+    c.deposits = .Some(vein.DepositColumn {
+        cx: c.cx, cz: c.cz, seed: w.seed
+        registry: w.deposit_registry.clone()
+        amount, size: large, plans: move plans
+    })
+}
+
+priv fn form_index(d: vein.Deposit, n: u64) -> u64 {
+    if d.formations.is_empty() { 0 } else { formation_number(d.formations[n]) }
+}
+
+/// Half the length of a body that holds `blocks` of ore.
+priv fn half_length(f: Formation, blocks: f32) -> f32 { std.f32.cbrt(blocks.max(1.0) / f.blocks(1.0)) }
+
+priv fn lattice(d: vein.Deposit, f: Formation, stream: vein.Stream, amount: f32, large: f32) -> vein.DepositLattice {
+    let half = vein.Span { lo: half_length(f, d.size.lo * large), hi: half_length(f, d.size.hi * large) }
+    let reach = (half.hi + f.wave * 2.0).ceil().to_i64()
+    let wide = std.num.max(reach * 2, 32)
+    let side = wide.to_f32()
+    // The mean cube of a half length drawn evenly from the span.
+    let cubed = (half.lo + half.hi) * (half.lo * half.lo + half.hi * half.hi) * 0.25
+    vein.DepositLattice { stream, wide, reach, each: d.share * amount * side * side * side / f.blocks(cubed), half }
+}
+
+priv fn plan(w: vein.World, deposit: u64, form: u64, l: vein.DepositLattice, cx: i64, cz: i64) -> Option<vein.DepositPlan> {
+    let d = w.catalog.deposits[deposit]
+    let .Some(ore) = w.catalog.find_material(d.block) else { return .None }
+    let host: Option<u16> = if d.hosts.len() == 1 { w.catalog.find_material(d.hosts[0]) } else { .None }
+    let p = vein.DepositPlan {
+        deposit, formation: form, lattice: l, ore, single_host: host
+        pillars: [vein.DepositPillar { x: 0, z: 0, key: 0 }; 9], count: 0
+    }
+    // The span is at most wide + 31 blocks, so it crosses at most three cells per axis.
+    let before = l.wide / 2 - l.reach
+    let after = l.wide / 2 + 31 + l.reach
+    for k in cell(cz * 32 + before, l.wide)..=cell(cz * 32 + after, l.wide) {
+        for i in cell(cx * 32 + before, l.wide)..=cell(cx * 32 + after, l.wide) {
+            p.pillars[p.count] = vein.DepositPillar {
+                x: i * l.wide - l.wide / 2
+                z: k * l.wide - l.wide / 2
+                key: l.stream.at2(i, k)
+            }
+            p.count += 1
+        }
+    }
+    .Some(move p)
+}

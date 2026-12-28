@@ -21,6 +21,8 @@ pub struct World {
     pub contenders: Vec<Contender>
     /// Names that covers, plants, deposits and biomes use and nobody declared. Tell the owner about them.
     pub missing: Vec<Missing>
+    /// Exact identity of the catalog entries used to prepare deposit columns.
+    pub deposit_registry: DepositRegistry
     priv settings: Map<str, f32>
 }
 
@@ -46,6 +48,7 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
         }
     }
     let contenders = line_up(catalog, values)
+    let registry = deposit_registry(catalog)
     World {
         id: id.clone()
         seed
@@ -59,6 +62,7 @@ pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f
         footing: move footing
         contenders: move contenders
         missing: move missing
+        deposit_registry: move registry
         settings: move values
     }
 }

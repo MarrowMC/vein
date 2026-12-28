@@ -1,0 +1,89 @@
+namespace vein.minerals
+
+// One buffer for the plans and one for the catalog key, including deposits with many formations.
+@budget(max_heap_allocs: 2)
+priv fn prepare_once(w: vein.World, mut c: vein.Column) { prepare(w, mut c) }
+
+/// Compare a column as supplied with one built by hand. Neither path may allocate in the cube loop.
+priv fn check_plans(w: vein.World, c: vein.Column, cx: i64, cz: i64) {
+    let bare = c.clone()
+    bare.deposits = .None
+    let a = vein.Atlas.near(w, vein.Realm { x: 0, z: 0 })
+    for s in mut a.stress { s = 0.25 }
+    a.extra.put("tectonics.volcano", std.Vec.filled<f32>(a.height.len(), 0.2))
+    a.extra.put("tectonics.age", std.Vec.filled<f32>(a.height.len(), 0.4))
+    let marble = w.catalog.find_material("mymod:marble") ?? 0
+    let got = vein.Cube.new(cx, 0, cz, 1)
+    let want = vein.Cube.new(cx, 0, cz, 1)
+    for y in [-4i64, 0, -31, 9, -4] {
+        got.move_to(cx, y, cz, 1)
+        want.move_to(cx, y, cz, 1)
+        for i in 0..got.blocks.len() {
+            got.blocks[i] = if i % 32 < 16 { vein.ROCK } else { marble }
+            want.blocks[i] = got.blocks[i]
+        }
+        place_in_place(w, a, bare, mut want)
+        place_in_place(w, a, c, mut got)
+        assert got.blocks == want.blocks
+    }
+}
+
+test "prepared deposits agree with hand-built columns across negative coordinates and shuffled depths" {
+    let absent = tin([])
+    absent.block = "missing"
+    let w = world([tin(["pocket", "unknown", "seam"]), absent])
+    let c = vein.Column.new(-3, -5, 1)
+    for h in mut c.height { h = 300.0 }
+    prepare_once(w, mut c)
+    assert c.deposits.is_some()
+    check_plans(w, c, -3, -5)
+    check_plans(w, c, -2, -5)
+    check_plans(w, c, -3, 5)
+    prepare(world([], 7, 0.0), mut c)
+    assert c.deposits.is_none()
+    prepare_once(w, mut c)
+    c.step = 2
+    prepare(w, mut c)
+    assert c.deposits.is_none()
+}
+
+test "a reused column respects seed, settings, formation, host and renumbered materials" {
+    let d = tin([])
+    d.hosts = ["rock"]
+    let w = world([d.clone()])
+    let c = vein.Column.new(-3, 5, 1)
+    for h in mut c.height { h = 300.0 }
+    prepare(w, mut c)
+    assert c.deposits.is_some()
+    check_plans(world([d.clone()], 17), c, -3, 5)
+    check_plans(world([d.clone()], 7, 2.0), c, -3, 5)
+    check_plans(world([d.clone()], 7, 1.0, 4.0), c, -3, 5)
+    check_plans(world([d.clone()], 7, 1.0, 1.0, true), c, -3, 5)
+    check_plans(world([]), c, -3, 5)
+    d.share = 0.02
+    check_plans(world([d.clone()]), c, -3, 5)
+    d.share = 0.01
+    d.size.hi = 120.0
+    check_plans(world([d.clone()]), c, -3, 5)
+    d.size.hi = 60.0
+    d.formations = ["seam"]
+    check_plans(world([d.clone()]), c, -3, 5)
+    d.formations = []
+    d.hosts = ["mymod:marble"]
+    check_plans(world([d.clone()]), c, -3, 5)
+    d.hosts = ["missing"]
+    check_plans(world([d]), c, -3, 5)
+}
+
+test "cached formation numbers keep the names used by mods" {
+    assert formation_of("deep").depth.lo == 40.0
+    assert formation_of("abyss").depth.lo == 90.0
+    assert formation_of("crest").ground == .Young
+    assert formation_of("seam").ground == .Lowland
+    assert formation_of("lode").ground == .Collision
+    assert formation_of("root").depth.lo == 200.0
+    assert formation_of("stock").ground == .Volcano
+    assert formation_of("pipe").ground == .Calm
+    assert formation_of("pocket").depth.hi == 0.0
+    assert formation_number("unknown") == formation_number("pocket")
+}

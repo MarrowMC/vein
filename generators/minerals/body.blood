@@ -71,16 +71,29 @@ pub fn Body.draw(b: Body, host: u16, ore: u16, c: vein.Column, mut cube: vein.Cu
     let rich_steep = all(b.rich * steep)
     let first = std.num.max(b.z - b.reach[2] - cube.z, 0).to_u64()
     let end = std.num.min(b.z + b.reach[2] - cube.z, 31).to_u64()
+    // The final eight rows can overlap an earlier batch or extend past the body.
+    let span = (1u64 << (end + 1).to_u32()) - (1u64 << first.to_u32())
     let sway = [0.0f32; 32]
     if b.wave > 0.0 { for z in first..=end { sway[z] = wave((cube.z + z.to_i64() - b.z).to_f32() * 0.1 - b.phase) * b.wave } }
     let rows = Rows { middle: [0.0; 32], square: [0.0; 32], from: [0.0; 32], to: [0.0; 32] }
     for y in std.num.max(b.y - b.reach[1] - cube.y, 0)..=std.num.min(b.y + b.reach[1] - cube.y, 31) {
         let dy = (cube.y + y - b.y).to_f32()
         let lift = if b.wave > 0.0 { wave(dy * 0.13 + b.phase) * b.wave } else { 0.0 }
-        for n in 0..=(end - first) / 8 { b.solve(flat, dy, lift, sway, cube, std.num.min(first + n * 8, 24), mut rows) }
+        let live: u64 = 0
+        for n in 0..=(end - first) / 8 {
+            let at = std.num.min(first + n * 8, 24)
+            b.solve(flat, dy, lift, sway, cube, at, mut rows)
+            let square = std.simd.f32x8.load_slice(rows.square, at)
+            let middle = std.simd.f32x8.load_slice(rows.middle, at)
+            // Even a solid body cannot reach this row if its closest x lies outside the radius.
+            let miss = std.simd.f32x8.clamp(middle, 0.0, 31.0) - middle
+            live |= std.simd.boolx8.bitmask((square > all(0.0)) & (square >= miss * miss)).to_u64() << at.to_u32()
+        }
+        live &= span
         let buried = all(b.cover + (cube.y + y).to_f32())
-        for z in first..=end {
-            if rows.square[z] <= 0.0 { continue }
+        while live != 0 {
+            let z = live.trailing_zeros()
+            live &= live - 1
             let grain = if b.solid { 0.0 } else { b.grain(cube.x, dy.to_i64(), cube.z + z.to_i64()) }
             let next = whole(rows.from[z])
             let last = whole(rows.to[z])

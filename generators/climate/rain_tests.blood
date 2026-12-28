@@ -1,0 +1,44 @@
+namespace vein.climate
+
+/// Original walk in world coordinates, one starting point at a time.
+priv fn single_rain(a: vein.Atlas, i: u64, k: u64) -> f32 {
+    let path = [0u64; 28]
+    let stride = (a.side / 256).to_f32() / 8.0
+    let x: f32 = 0.0
+    let z: f32 = 0.0
+    for s in 0..STEPS {
+        let at = a.index(a.x(i) + (x + 0.5).floor().to_i64() * a.cell, a.z(k) + (z + 0.5).floor().to_i64() * a.cell)
+        path[s] = at
+        x -= a.wind_x[at] * stride
+        z -= a.wind_z[at] * stride
+    }
+    rain_along(a, path)
+}
+
+test "interleaved wind paths preserve rain bits at half cells, clipped edges and short rows" {
+    let settings: Map<str, f32> = Map.new()
+    settings.insert("world.realm", 16384.0)
+    settings.insert("world.cell", 128.0)
+    let w = vein.World.new("wind", 17, vein.Catalog.new(17), settings)
+    let a = vein.Atlas.far(w, vein.Realm { x: -2, z: -3 })
+    assert a.side == 256
+    let winds = [-8.0f32, 4.0, 0.0, -4.0, 8.0, 1.75, -6.375, 3.125, 5.5]
+    for i in 0..a.height.len() {
+        a.height[i] = ((i * 73) % 601).to_f32() - 150.0
+        a.wind_x[i] = winds[(i / 7) % winds.len()]
+        a.wind_z[i] = winds[(i / 13 + 2) % winds.len()]
+        a.temperature[i] = (i % 76).to_f32() - 27.0
+    }
+    let wet: f32 = 1.25
+    let row = [0.0f32; 256]
+    for k in 0..a.side {
+        let n = a.side - k % WALKS
+        for i in 0..n { row[i] = (i % 21).to_f32() * 0.1 - 1.0 }
+        rain_row(a, k, wet, mut row[0..n])
+        for i in 0..n {
+            let noise = (i % 21).to_f32() * 0.1 - 1.0
+            let want = (single_rain(a, i, k) * (1.0 + noise * 0.9) * wet).max(5.0)
+            assert row[i].to_bits() == want.to_bits()
+        }
+    }
+}

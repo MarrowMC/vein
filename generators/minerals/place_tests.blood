@@ -1,17 +1,20 @@
 namespace vein.minerals
 
 /// A world of Vein's own deposits and the ones a mod adds.
-priv fn world(added: [vein.Deposit]) -> vein.World {
+priv fn world(added: [vein.Deposit], seed: u64 = 7, amount: f32 = 1.0, size: f32 = 1.0, shift: bool = false) -> vein.World {
     let c = vein.Catalog.new()
     c.knob("minerals.amount", 1.0, 0.0, 10.0, "")
     c.knob("minerals.vein_size", 1.0, 0.25, 4.0, "")
     declare_deposits(mut c)
+    if shift { c.material("other:shale", .Rock, 0) }
     c.material("mymod:marble", .Rock, 0)
     c.material("mymod:tin_ore", .Ore, 0)
     for d in added { c.deposits.push(d.clone()) }
     let s: Map<str, f32> = Map.new()
     s.insert("world.realm", 2048.0)
-    vein.World.new("bare", 7, move c, s)
+    s.insert("minerals.amount", amount)
+    s.insert("minerals.vein_size", size)
+    vein.World.new("bare", seed, move c, s)
 }
 
 priv fn tin(formations: Vec<str>) -> vein.Deposit {
@@ -65,4 +68,30 @@ test "another mod's deposit moves none of the ores already there" {
     let ore = w.catalog.find_material("mymod:tin_ore") ?? 0
     let both = dig(w, vein.ROCK)
     for i in 0..both.len() { assert both[i] == alone[i] || (both[i] == ore && alone[i] == vein.ROCK) }
+}
+
+test "ore rows include tangent blocks on both x faces and keep the first and last z rows" {
+    let c = vein.Column.new(-1, -1, 1)
+    let cube = vein.Cube.new(-1, -1, -1, 1)
+    let ore = 7u16
+    for x in [-8i64, -4, 16, 35, 39] {
+        for z in [0i64, 21, 31] {
+            let b = Body {
+                x: cube.x + x, y: cube.y + 16, z: cube.z + z, reach: [8, 8, 8]
+                along: Axis { x: 0.125, y: 0.0, z: 0.0 }
+                rise: Axis { x: 0.0, y: 0.125, z: 0.0 }
+                thick: Axis { x: 0.0, y: 0.0, z: 0.125 }
+                wave: 0.0, phase: 0.0, rich: 2.5, solid: true, cover: 0.0, key: 0
+            }
+            for block in mut cube.blocks { block = vein.ROCK }
+            b.draw(vein.ROCK, ore, c, mut cube)
+            for i in 0..cube.blocks.len() {
+                let dx = (i % 32).to_i64() - x
+                let dz = (i / 32 % 32).to_i64() - z
+                let dy = (i / 1024).to_i64() - 16
+                let square = 64 - dy * dy - dz * dz
+                assert (cube.blocks[i] == ore) == (square > 0 && dx * dx <= square)
+            }
+        }
+    }
 }

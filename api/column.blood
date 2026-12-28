@@ -35,6 +35,8 @@ pub struct Column {
     pub below: f32
     /// How far the small plants rise above the ground.
     pub grown: f32
+    /// The mineral stage may prepare the cells shared by all the cubes below this square.
+    pub deposits: Option<DepositColumn> = .None
     pub extra: Layers
 }
 

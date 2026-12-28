@@ -21,18 +21,30 @@ namespace vein.minerals
 }
 
 /// The formation of that name. Any other name is small lumps anywhere, so no mod's ore goes missing.
-pub fn formation_of(name: str) -> Formation {
-    match name {
-        "deep" => lump(.Anywhere, 40.0, 220.0)
-        "abyss" => lump(.Anywhere, 90.0, 400.0)
-        "crest" => Formation { along: 0.5, thick: 0.4, ..lump(.Young, 0.0, 0.0) }
-        "seam" => sheet(.Lowland, 1.5, 0.0, 0.0)
-        "lode" => Formation { rise: 0.7, thick: 0.08, lean: vein.Span { lo: -0.45, hi: 0.45 }, rich: 0.65, wave: 3.0, ..sheet(.Collision, 0.0, 0.0, 0.0) }
-        "root" => Formation { rise: 0.7, thick: 0.08, lean: vein.Span { lo: -0.3, hi: 0.3 }, rich: 0.65, wave: 3.0, ..sheet(.Anywhere, 0.0, 200.0, 700.0) }
-        "stock" => Formation { thick: 0.8, rich: 0.3, ..lump(.Volcano, 0.0, 0.0) }
-        "pipe" => Formation { along: 0.05, thick: 0.05, rise: 1.0, lean: vein.Span { lo: -0.12, hi: 0.12 }, rich: 0.05, ..lump(.Calm, 0.0, 0.0) }
-        _ => lump(.Anywhere, 0.0, 0.0)
+pub fn formation_of(name: str) -> Formation { formations()[formation_number(name)] }
+
+// Plans index the shapes below by name. An unknown name always selects the first shape.
+const NAMES: [str; 9] = ["pocket", "deep", "abyss", "crest", "seam", "lode", "root", "stock", "pipe"]
+
+priv fn formation_number(name: str) -> u64 {
+    for i in 1..NAMES.len() {
+        if NAMES[i] == name { return i }
     }
+    0
+}
+
+priv fn formations() -> [Formation; 9] {
+    [
+        lump(.Anywhere, 0.0, 0.0)
+        lump(.Anywhere, 40.0, 220.0)
+        lump(.Anywhere, 90.0, 400.0)
+        Formation { along: 0.5, thick: 0.4, ..lump(.Young, 0.0, 0.0) }
+        sheet(.Lowland, 1.5, 0.0, 0.0)
+        Formation { rise: 0.7, thick: 0.08, lean: vein.Span { lo: -0.45, hi: 0.45 }, rich: 0.65, wave: 3.0, ..sheet(.Collision, 0.0, 0.0, 0.0) }
+        Formation { rise: 0.7, thick: 0.08, lean: vein.Span { lo: -0.3, hi: 0.3 }, rich: 0.65, wave: 3.0, ..sheet(.Anywhere, 0.0, 200.0, 700.0) }
+        Formation { thick: 0.8, rich: 0.3, ..lump(.Volcano, 0.0, 0.0) }
+        Formation { along: 0.05, thick: 0.05, rise: 1.0, lean: vein.Span { lo: -0.12, hi: 0.12 }, rich: 0.05, ..lump(.Calm, 0.0, 0.0) }
+    ]
 }
 
 priv fn lump(ground: Ground, lo: f32, hi: f32) -> Formation {
