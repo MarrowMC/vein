@@ -1,0 +1,147 @@
+namespace vein.horizon
+
+/// One tree rooted in this square. X and Z are local blocks, heights are absolute with an exclusive top.
+@derive(Copy, Eq) pub struct Canopy {
+    pub x: i64
+    pub z: i64
+    pub low: f32
+    pub high: f32
+    /// Approximate height of the first leaves, averaged across the species' shapes.
+    pub crown_y: f32
+    /// The crown may reach beyond this square and must not be clipped to its edge.
+    pub reach: i64
+    /// Untinted leaf and trunk colours as 0xRRGGBB.
+    pub leaf: u32
+    pub wood: u32
+    pub conical: bool
+}
+
+@derive(Copy) priv struct TreeForm { wood: u32, start: u8, conical: bool, woody: bool }
+
+/// Requests individual trees on detailed sheets. Dense groves retain the painted canopy.
+pub fn Horizon.with_canopies(mut h: Horizon) {
+    if !h.brush.forms.is_empty() { return }
+    let catalog = h.world.catalog
+    h.brush.forms = [tree_form(h.brush, catalog, p) for p in catalog.plants]
+}
+
+/// Measure wood and the vertical distribution of leaves once, never while making a sheet.
+priv fn tree_form(b: Brush, catalog: vein.Catalog, plant: vein.Plant) -> TreeForm {
+    let wood: u32 = 0
+    let trunk = false
+    let weight: f32 = 0.0
+    let start: f32 = 0.0
+    let center: f32 = 0.0
+    for look in plant.looks {
+        let shape = catalog.shapes[look.shape.to_u64()]
+        let height = (shape.high + 1).to_f32().max(1.0)
+        let bottom = height
+        let sum: f32 = 0.0
+        let leaves: f32 = 0.0
+        for part in shape.parts {
+            let kind = catalog.materials[part.material.to_u64()].kind
+            if kind is .Wood && !trunk {
+                wood = brush_color(b, part.material)
+                trunk = true
+            }
+            if kind is .Leaf {
+                let y = part.y.to_f32().max(0.0)
+                bottom = bottom.min(y)
+                sum += y + 0.5
+                leaves += 1.0
+            }
+        }
+        if leaves > 0.0 {
+            start += look.weight * bottom / height
+            center += look.weight * (sum / leaves - bottom) / (height - bottom).max(1.0)
+            weight += look.weight
+        }
+    }
+    // A cone's leaves concentrate toward the base, a rounded crown's toward the middle.
+    TreeForm {
+        wood, start: (255.0 * start / weight.max(0.001) + 0.5).max(0.0).min(254.0).to_u8()
+        conical: center < 0.4 * weight, woody: trunk && weight > 0.0
+    }
+}
+
+// "VTR1", count (u32), then 16 bytes each. An oversized list falls back to the complete painted canopy.
+const TREE_MAGIC: u32 = 0x31525456
+const TREE_HEAD: u64 = 8
+const TREE_BYTES: u64 = 16
+/// Maximum trees returned for a single sheet. A denser square uses its painted canopy instead.
+pub const MAX_TREES: u64 = 256
+
+fn canopy_bytes(count: u64) -> u64 { if count == 0 { 0 } else { TREE_HEAD + count * TREE_BYTES } }
+
+/// Half-open ownership keeps a tree at a seam on one sheet only, at its real root.
+priv fn owned(b: Brush, c: vein.Column, f: vein.Feature) -> bool {
+    if !(f.kind is .Plant) || f.item.to_u64() >= b.forms.len() || !b.forms[f.item.to_u64()].woody { return false }
+    let width = 32 * c.step
+    f.reach > 0 && f.reach <= 127 && f.reach <= vein.SHAPE_REACH && f.y >= -32768 && f.y <= 32767 && f.high >= f.y && f.high < f.y + 65535 &&
+        f.x.div_floor(width) == c.cx && f.z.div_floor(width) == c.cz
+}
+
+@budget(max_heap_allocs: 0)
+fn canopy_count(b: Brush, c: vein.Column) -> u64 {
+    if b.forms.is_empty() || c.step > 4 || c.step < 1 { return 0 }
+    let count: u64 = 0
+    for f in c.features {
+        if owned(b, c, f) {
+            count += 1
+            if count > MAX_TREES { return 0 }
+        }
+    }
+    count
+}
+
+@budget(max_heap_allocs: 0)
+fn write_canopies(b: Brush, c: vein.Column, count: u64, mut out: std.bytes.Bytes) {
+    out.push_u32_le(TREE_MAGIC)
+    out.push_u32_le(count.to_u32())
+    for f in c.features {
+        if !owned(b, c, f) { continue }
+        let form = b.forms[f.item.to_u64()]
+        let reach = f.reach.to_u8() | if form.conical { 128u8 } else { 0u8 }
+        out.push_byte((f.x - c.cx * 32 * c.step).to_u8())
+        out.push_byte((f.z - c.cz * 32 * c.step).to_u8())
+        out.push_byte(reach)
+        out.push_byte(form.start)
+        out.push_u32_le(f.y.to_u32())
+        out.push_u16_le((f.high + 1 - f.y).to_u16())
+        out.push_u24_le(b.crowns[f.item.to_u64()].leaf)
+        out.push_u24_le(form.wood)
+    }
+}
+
+/// Number of individual trees, or zero for a plain, truncated or unsupported sheet.
+@budget(max_heap_allocs: 0)
+pub fn Sheet.trees(s: Sheet) -> u64 {
+    if s.data.len() < HEAD || s.at.step < 1 || s.at.step > 4 { return 0 }
+    let layers = s.layers()
+    if layers < 1 || layers > 2 || (s.word(28) & 65535).to_u64() != SIDE || s.word(16).to_i64() != s.at.step { return 0 }
+    let at = HEAD + layers * SIDE * SIDE * POINT
+    if s.data.len() < at + TREE_HEAD || s.word(at) != TREE_MAGIC { return 0 }
+    let count = s.word(at + 4).to_u64()
+    if count > MAX_TREES || s.data.len() != at + canopy_bytes(count) { return 0 }
+    count
+}
+
+/// Reads one tree without allocating. Invalid records and indices give nothing.
+@budget(max_heap_allocs: 0)
+pub fn Sheet.tree(s: Sheet, i: u64) -> Option<Canopy> {
+    if i >= s.trees() { return .None }
+    let at = HEAD + s.layers() * SIDE * SIDE * POINT + TREE_HEAD + i * TREE_BYTES
+    let x = s.data[at].to_i64()
+    let z = s.data[at + 1].to_i64()
+    let reach = (s.data[at + 2] & 127).to_i64()
+    let low = s.word(at + 4).to_i32().to_f32()
+    let height = (s.word(at + 8) & 65535).to_f32()
+    if x >= s.at.wide() || z >= s.at.wide() || reach == 0 || reach > vein.SHAPE_REACH ||
+        low < -32768.0 || low > 32767.0 || height == 0.0 || s.data[at + 3] == 255 {
+        return .None
+    }
+    .Some(Canopy {
+        x, z, low, high: low + height, reach, crown_y: low + height * s.data[at + 3].to_f32() / 255.0
+        leaf: s.word(at + 10) & 0xffffff, wood: s.word(at + 12) >> 8, conical: s.data[at + 2] & 128 != 0
+    })
+}

@@ -1,0 +1,131 @@
+namespace vein_marrow
+
+// A dense forest still has one vertex buffer, one region and one draw with its ground.
+const FOREST_PAD: u16 = (vein.SHAPE_REACH * 2 + 2).to_u16()
+// At step 1: a trunk without its buried bottom face (5), plus an inner spire and up to six pairs of boughs (13 * 6).
+const FOREST_QUADS: u64 = vein.horizon.MAX_TREES * (5 + 6 * 13)
+
+@derive(Copy)
+priv struct Faces {
+    up: (i8, i8)
+    down: (i8, i8)
+    west: (i8, i8)
+    east: (i8, i8)
+    north: (i8, i8)
+    south: (i8, i8)
+}
+
+fn Mold.forest(mut m: Mold, s: vein.horizon.Sheet, count: u64) {
+    let faces = Faces {
+        up: marrow.lod_oct_encode(0.0, 1.0, 0.0)
+        down: marrow.lod_oct_encode(0.0, -1.0, 0.0)
+        west: marrow.lod_oct_encode(-1.0, 0.0, 0.0)
+        east: marrow.lod_oct_encode(1.0, 0.0, 0.0)
+        north: marrow.lod_oct_encode(0.0, 0.0, -1.0)
+        south: marrow.lod_oct_encode(0.0, 0.0, 1.0)
+    }
+    for i in 0..count {
+        let .Some(t) = s.tree(i) else { continue }
+        let x = s.at.cx * s.at.wide() + t.x
+        let z = s.at.cz * s.at.wide() + t.z
+        m.tree(t, faces, s.at.step, world_hash(x, z), world_hash(z ^ 131, x))
+    }
+}
+
+// Half-block coordinates keep a one-block trunk centered on its root even across coarse neighbours.
+priv fn Mold.tree(mut m: Mold, t: vein.horizon.Canopy, faces: Faces, step: i64, j: f32, k: f32) {
+    let x = FOREST_PAD.to_f32() + 2.0 * t.x.to_f32() + 1.0
+    let z = FOREST_PAD.to_f32() + 2.0 * t.z.to_f32() + 1.0
+    let height = t.high - t.low
+    let radius = (t.reach * 2 + 1).to_f32()
+    let stem = (height * 0.063).max(1.0).min(radius * 0.45).round()
+    let low = t.crown_y.max(t.low).min(t.high - 1.0)
+    let depth = t.high - low
+    let wood = vein.look.shade(t.wood, 0.82 + j * 0.18)
+    let leaf = marrow.LOD_MAT_FOLIAGE
+    let trunk_top = if t.conical { 0.15 } else { 0.46 }
+    m.box(faces, x, z, stem, stem, t.low - step.to_f32(), low + depth * trunk_top, wood, marrow.LOD_MAT_SOLID, false)
+    let light = 0.96 + 0.24 * k
+    if t.conical {
+        if step <= 2 {
+            let tip = (radius * 0.13).max(1.0)
+            m.box(faces, x, z, tip, tip, low + depth * 0.08, low + depth * 0.94, vein.look.shade(t.leaf, 0.83), leaf, true)
+        }
+        let layers: u64 = if step == 1 {
+            if height >= 34.0 { 6 } else if height >= 16.0 { 4 } else { 3 }
+        } else if step == 2 {
+            if height >= 34.0 { 4 } else if height >= 16.0 { 3 } else { 2 }
+        } else {
+            2
+        }
+        let band = depth / layers.to_f32()
+        for n in 0..layers {
+            let f = n.to_f32() / layers.to_f32()
+            let r = (radius * (0.92 - 0.82 * f)).max(1.0)
+            let offset = if n % 2 == 0 { j - 0.5 } else { k - 0.5 }
+            let a = low + n.to_f32() * band
+            let b = if n + 1 == layers { t.high } else if step == 1 { a + band * (0.92 + offset * 0.14) } else { a + band }
+            let col = vein.look.shade(t.leaf, light * (0.88 + f * 0.38))
+            if step > 1 || r < 2.5 {
+                m.box(faces, x, z, r, r, a, b, col, leaf, true)
+            } else {
+                m.box(faces, x + r * offset * 0.16, z, r, r * 0.50, a, b - band * 0.15, col, leaf, true)
+                m.box(faces, x, z - r * offset * 0.16, r * 0.56, r * 0.96, a + band * 0.12, b, vein.look.shade(col, 1.09), leaf, true)
+            }
+        }
+    } else {
+        let core = vein.look.shade(t.leaf, light * 1.12)
+        let large = height >= 22.0 && radius >= 11.0
+        if step >= 4 {
+            let lower = vein.look.shade(t.leaf, light * 0.90)
+            if large {
+                m.box(faces, x, z, radius * 0.86, radius * 0.86, low, low + depth * 0.68, lower, leaf, true)
+                m.box(faces, x, z, radius * 0.54, radius * 0.54, low + depth * 0.58, t.high, core, leaf, true)
+            } else {
+                m.box(faces, x, z, radius * 0.80, radius * 0.80, low, t.high, lower, leaf, true)
+            }
+            return
+        }
+        if step == 2 && !large {
+            m.box(faces, x, z, radius * 0.86, radius * 0.86, low, low + depth * 0.68, vein.look.shade(t.leaf, light * 0.90), leaf, true)
+            m.box(faces, x, z, radius * 0.54, radius * 0.54, low + depth * 0.58, t.high, core, leaf, true)
+            return
+        }
+        m.box(faces, x, z, radius * 0.49, radius * 0.53, low + depth * 0.16, t.high, core, leaf, true)
+        let limbs: u64 = if step == 1 && large { 8 } else { 4 }
+        for n in 0..limbs {
+            let p = world_hash((j * 65536.0).to_i64(), n.to_i64())
+            let q = world_hash((k * 65536.0).to_i64(), n.to_i64())
+            let sign: f32 = if n % 2 == 0 { -1.0 } else { 1.0 }
+            let reach = radius * (0.50 + 0.13 * p)
+            let side = radius * if n < 4 { 0.48 * (q - 0.5) } else if n == 4 || n == 7 { 0.45 } else { -0.45 }
+            let dx = if n < 2 || n >= 4 { sign * reach } else { side }
+            let dz = if n < 2 || n >= 4 { side } else { sign * reach }
+            let a = low + depth * (0.40 * q)
+            let b = low + depth * (0.57 + 0.32 * q + 0.08 * p)
+            let col = vein.look.shade(t.leaf, light * (0.76 + 0.36 * q))
+            let spread = radius * if n < 4 { 0.46 } else { 0.31 }
+            m.box(faces, x + dx, z + dz, spread.min(radius - dx.abs()), spread.min(radius - dz.abs()), a, b, col, leaf, true)
+        }
+    }
+}
+
+priv fn Mold.box(mut m: Mold, f: Faces, x: f32, z: f32, rx: f32, rz: f32, a: f32, b: f32, rgb: u32, mat: u8, bottom: bool) {
+    let x0 = (x - rx.max(1.0)).round().to_u16()
+    let x1 = (x + rx.max(1.0)).round().to_u16()
+    let z0 = (z - rz.max(1.0)).round().to_u16()
+    let z1 = (z + rz.max(1.0)).round().to_u16()
+    let color = pack_rgb(rgb, 255)
+    let y = m.origin_y
+    let unit = m.scale_y
+    if (b - a) < unit { return }
+    // Keep face color untinted because the LOD vertex shader and G-buffer light from normals; apply gentle AO only.
+    push_quad(mut m.opaque, y, unit, f.up, color, 255, mat, x0,b,z0, x0,b,z1, x1,b,z1, x1,b,z0)
+    if bottom {
+        push_quad(mut m.opaque, y, unit, f.down, color, 190, mat, x0,a,z0, x1,a,z0, x1,a,z1, x0,a,z1)
+    }
+    push_quad(mut m.opaque, y, unit, f.north, color, 235, mat, x0,b,z0, x1,b,z0, x1,a,z0, x0,a,z0)
+    push_quad(mut m.opaque, y, unit, f.south, color, 235, mat, x1,b,z1, x0,b,z1, x0,a,z1, x1,a,z1)
+    push_quad(mut m.opaque, y, unit, f.west, color, 235, mat, x0,b,z1, x0,b,z0, x0,a,z0, x0,a,z1)
+    push_quad(mut m.opaque, y, unit, f.east, color, 235, mat, x1,b,z0, x1,b,z1, x1,a,z1, x1,a,z0)
+}

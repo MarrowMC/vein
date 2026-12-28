@@ -1,5 +1,6 @@
 namespace vein_marrow
 
+
 priv fn horizon_greeting() -> Greeting {
     Greeting { land: vein.horizon.LAND, seed: 11, settings: settings("", FLOOR, CEILING) }
 }
@@ -27,7 +28,7 @@ test "pending horizon keeps resident sheets and fog, then uses the latest eye" {
         assert distance > 0.0 && epoch > 0
         let sq = vein.horizon.Square { step: 4, cx: 2, cz: 2 }
         c.far.shown.change.add.push(make_sheet(sq, { _i, _k => 80.0 }, { _i, _k => 0.0 }))
-        assert c.far.shown.send(64, pose)
+        assert c.far.shown.send(64, pose, mask_at(pose))
         // Transient submit failure restores the active horizon and allows an immediate retry.
         marrow.sim_set_jobs_enabled(sim, false)
         assert !c.far.step(1)

@@ -1,0 +1,64 @@
+namespace vein.horizon
+
+priv fn visible_step(shown: Map<u64, Square>, x: i64, z: i64) -> i64 {
+    for q in shown.values_view() {
+        if x.div_floor(q.wide()) == q.cx && z.div_floor(q.wide()) == q.cz { return q.step }
+    }
+    0
+}
+
+test "a stepped view keeps trees under and ahead of a moving eye without outrunning handoff" {
+    provide { std.tasks.PoolTasks, vein.standard.SerialStages } {
+        let settings: Map<str, f32> = Map.new()
+        settings.insert("horizon.distance", 2048.0)
+        settings.insert("horizon.memory", 76.0)
+        let w = small(settings)?
+        let paint = Paint.Look { colors: vein.look.colors(w.catalog) }
+        let h = Horizon.open(move w, move paint)?
+        h.with_canopies()
+        let r = h.runner()
+        let change = Change.new(6)
+        let shown: Map<u64, Square> = Map.new()
+        let fingerprints: Map<Square, u64> = Map.new()
+        let revisited = false
+        // Six blocks between handoffs, across a realm boundary and back. Let the view settle at the end.
+        for tick in 0i64..900 {
+            let leg = std.num.clamp(tick - 48, 0i64, 384i64)
+            let x = -8544 + 6 * std.num.min(leg, 384 - leg)
+            let sign = if leg <= 192 { 1i64 } else { -1i64 }
+            let e = Eye { x: x & -16, z: 9328, up: 128.0, look: sign.to_f32() * std.f32.PI * 0.5, half: 1.45 }
+            r.look(e, mut change)
+            for s in change.add {
+                assert !shown.contains(s.id)
+                shown.insert(s.id, s.at)
+                let got = std.hash.xxh64(s.data, 0)
+                if fingerprints.lookup(s.at) is .Some(before) {
+                    assert got == before
+                    revisited = true
+                } else { fingerprints.insert(s.at, got) }
+            }
+            for id in change.drop { assert shown.remove(id).is_some() }
+            if tick >= 48 {
+                if tick == 48 { assert change.covered }
+                for dx in [0i64, 100, 250] {
+                    let step = visible_step(shown, x + sign * dx, e.z)
+                    assert step > 0 && step <= (if dx == 0 { 2 } else { 4 })
+                }
+                // A new outer ring may already be requested even though every square in range is present.
+                whole(shown.values_view(), h.range, Eye { x, ..e }, true)
+            }
+            if change.settled {
+                if leg < 384 { continue }
+                assert revisited && change.covered && change.pending == 0
+                whole(shown.values_view(), h.range, e, true)
+                for q in shown.values_view() { assert q.step == 1 || h.range.rest(e, q) >= 1.0 }
+                assert r.board.tally.peak <= h.limit
+                return
+            }
+            // One indivisible batch per slice keeps the test independent of machine speed.
+            let _ = r.step(h, 1)
+            assert r.board.adds.len() <= 2 * (change.most + 3)
+        }
+        assert false
+    }
+}
