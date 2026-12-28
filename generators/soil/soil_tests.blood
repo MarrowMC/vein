@@ -67,3 +67,73 @@ test "a wall that bulges far out shows no stripe" {
         assert soil <= 4
     }
 }
+
+@budget(max_heap_allocs: 0)
+priv fn rate_column(mut c: vein.Column) { fill_column_fertility(mut c) }
+
+@budget(max_heap_allocs: 0)
+priv fn rate_atlas(mut a: vein.Atlas, lapse: f32) { fill_atlas_fertility(mut a, lapse) }
+
+test "fertility ranks floodplains above plains, deserts, steep peaks and water" {
+    let floodplain = fertility_at(12.0, vein.DRY, 16.0, 1000.0, 0.02, 10.0, 2.5, 0.4)
+    let plain = fertility_at(20.0, vein.DRY, 15.0, 900.0, 0.05, 0.0, 2.0, 0.5)
+    let oasis = fertility_at(10.0, vein.DRY, 32.0, 120.0, 0.02, 8.0, 2.0, 0.5)
+    let desert = fertility_at(20.0, vein.DRY, 32.0, 120.0, 0.05, 0.0, 2.0, 0.5)
+    let peak = fertility_at(900.0, vein.DRY, -2.0, 1200.0, 1.0, 0.0, 2.0, 0.9)
+    let cliff = fertility_at(80.0, vein.DRY, 16.0, 1000.0, 1.5, 0.0, 2.0, 0.5)
+    let frozen = fertility_at(10.0, vein.DRY, -15.0, 800.0, 0.0, 5.0, 3.0, 0.3)
+    let bare = fertility_at(10.0, vein.DRY, 16.0, 1000.0, 0.0, 0.0, 0.0, 0.5)
+    let sea = fertility_at(-10.0, 0.0, 16.0, 1000.0, 0.0, 10.0, 4.0, 0.2)
+    let lake = fertility_at(40.0, 45.0, 16.0, 1000.0, 0.0, 10.0, 4.0, 0.2)
+
+    assert floodplain > 0.85 && floodplain <= 1.0
+    assert plain > 0.4 && plain < floodplain
+    assert oasis > desert + 0.25
+    assert desert < 0.05
+    assert peak < 0.05 && peak < plain
+    assert cliff == 0.0 && frozen == 0.0 && bare == 0.0
+    assert sea == 0.0 && lake == 0.0
+
+    // Extreme inputs stay clamped to [0, 1].
+    for v in [
+        fertility_at(5.0, vein.DRY, 20.0, 1500.0, 0.0, 100.0, 50.0, -5.0),
+        fertility_at(5.0, vein.DRY, 100.0, 10000.0, 10.0, -5.0, -1.0, 5.0),
+        fertility_at(5.0, vein.DRY, -100.0, -50.0, -1.0, 0.0, 2.0, 0.5),
+    ] {
+        assert v >= 0.0 && v <= 1.0
+    }
+}
+
+test "atlas and column fertility fill with zero allocations and cool far peaks" {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 1024.0)
+    s.insert("world.cell", 64.0)
+    let w = vein.World.new("soil", 1, vein.Catalog.new(), s)
+    let a = vein.Atlas.near(w, vein.Realm { x: 0, z: 0 })
+    let mid = (a.side / 2) * a.side + (a.side / 2)
+    for i in 0..a.height.len() {
+        a.height[i] = 10.0
+        a.temperature[i] = 16.0
+        a.rain[i] = 1000.0
+    }
+    a.sediment[mid] = 10.0
+    a.height[mid + 2] = -5.0
+    a.water[mid + 2] = 0.0
+    rate_atlas(mut a, 0.0)
+    assert a.fertility[mid] > a.fertility[mid - 2]
+    assert a.fertility[mid + 2] == 0.0
+
+    // Far-atlas lapse cools high plateaus without changing a.temperature.
+    for i in 0..a.height.len() { a.height[i] = 2000.0; a.water[i] = vein.DRY }
+    rate_atlas(mut a, 0.014)
+    assert a.temperature[mid] == 16.0
+    assert a.fertility[mid] == 0.0
+
+    let c = hillside()
+    for i in 0..c.fertility.len() {
+        c.temperature[i] = 16.0
+        c.rain[i] = 1000.0
+    }
+    rate_column(mut c)
+    assert c.fertility[c.at(0, 0)] > c.fertility[c.at(30, 0)]
+}
