@@ -132,6 +132,7 @@ pub fn Far.show(mut f: Far) needs { marrow.Core, marrow.Gpu, marrow.WorldRead } 
         f.clear_atmosphere()
         return
     }
+    f.shown.begin_frame(pose)
     if std.mem.take(mut f.active) is .Some(act) {
         let a = move act
         f.distance = a.horizon.range.far.to_f32().min(marrow.FAR_PLANE_MAX_BLOCKS)

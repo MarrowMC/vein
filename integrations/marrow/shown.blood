@@ -13,6 +13,7 @@ pub struct Shown {
     priv retry_drop: Vec<u64>
     priv mold: Mold
     priv sink: Sink
+    priv mask: marrow.RenderedSectionsMeta
     /// The tile whose vanilla chunk coverage is checked next.
     priv next: u64
     /// The world turn these regions belong to.
@@ -56,10 +57,25 @@ pub fn Shown.new() -> Shown {
         retry_drop: []
         mold: Mold.new()
         sink: Sink.new()
+        mask: marrow.rendered_sections_meta_empty()
         next: 0
         of: 0
         warned_budget: false
     }
+}
+
+// Minecraft looks south at zero yaw. Quantize the heading so small mouse movements
+// do not repeatedly reorder the work. A steep view can see in every compass direction.
+@budget(max_heap_allocs: 0)
+fn horizon_eye(pose: marrow.CameraPose) -> vein.horizon.Eye {
+    let x = pose.x.floor().to_i64() & -16
+    let z = pose.z.floor().to_i64() & -16
+    if pose.pitch.abs() >= 55.0 || !std.f32.is_finite(pose.yaw) {
+        return vein.horizon.Eye { x, z, up: LEAST_GAP }
+    }
+    let turns = pose.yaw / 360.0 + 0.5
+    let sector = ((turns - turns.floor()) * 16.0 + 0.5).floor().to_i32() % 16
+    vein.horizon.Eye { x, z, up: LEAST_GAP, look: sector.to_f32() * (std.f32.TAU / 16.0), half: 1.45 }
 }
 
 /// Updates the horizon eye and uploads ready sheets via `Gpu.lod_upsert`.
@@ -73,8 +89,7 @@ pub fn Shown.take(mut s: Shown, turn: u64, mut runner: vein.horizon.Runner, cell
     s.of = turn
     let from = std.perf.now_ns()
     if !s.flush_retries(cell, pose) { return }
-    // Snap to whole chunks so the horizon does not rescan on tiny camera motion.
-    let e = vein.horizon.Eye { x: pose.x.floor().to_i64() & -16, z: pose.z.floor().to_i64() & -16, up: LEAST_GAP }
+    let e = horizon_eye(pose)
     loop {
         runner.look(e, mut s.change)
         if s.change.add.is_empty() && s.change.drop.is_empty() { return }
@@ -128,7 +143,7 @@ priv fn Shown.upload_one(mut s: Shown, sheet: vein.horizon.Sheet, cell: i64, pos
     let min_y = s.mold.origin_y
     let max_y = s.mold.origin_y + s.mold.max_local_y
     let surf_min_y = s.mold.surf_min_y
-    let (hide, gpu_masked) = coverage_of(sheet.at, min_y, max_y, surf_min_y, pose)
+    let (hide, gpu_masked) = coverage_in(s.mask, sheet.at, min_y, max_y, surf_min_y, pose)
     let wide_sink = if wide { s.sink.depth(pose.x.floor().to_i64(), pose.y.to_f32(), pose.z.floor().to_i64()) } else { 0.0 }
     let sink_y = wide_sink + (if gpu_masked { 0.0 } else { OVERLAP_BIAS_Y })
     let water_sink_y = wide_sink + (if gpu_masked { 0.0 } else { WATER_OVERLAP_BIAS_Y })
@@ -183,7 +198,7 @@ pub fn Shown.refresh(mut s: Shown, pose: marrow.CameraPose) needs { marrow.Gpu, 
     for _ in 0..std.num.min(CHECKS, s.tiles.len()) {
         s.next = (s.next + 1) % s.tiles.len()
         let t = s.tiles[s.next]
-        let (now, _gpu_masked) = coverage_of(t.at, t.min_y, t.max_y, t.surf_min_y, pose)
+        let (now, _gpu_masked) = coverage_in(s.mask, t.at, t.min_y, t.max_y, t.surf_min_y, pose)
         if now != t.covered {
             s.tiles[s.next].covered = now
             let oid = t.id & (~WATER_ID_BIT)
@@ -202,15 +217,21 @@ fn Shown.is_hidden(s: Shown, id: u64) -> bool {
     false
 }
 
-/// Returns `(hide_whole_tile, gpu_seam_mask_covers_y)` using the client's compiled `Gpu.rendered_sections`
-/// snapshot rather than `WorldRead.is_loaded` (which mirrors the wider server chunk cache and leaves void gaps).
-///
-/// When Marrow's 64-section GPU seam mask spans `[min_y, max_y]`, the tile stays visible and
-/// `LOD_FLAG_AUTO_SEAM_MASK` discards exact compiled 16x16x16 sections. On taller dimensions (such as
-/// `-2032..2032` where `MRS2` only covers the lowest 64 buried sections, which stay uncompiled from the
-/// surface), a tile is hidden only once every chunk inside it lies strictly within `radius - 1` of the
-/// client `ViewArea` center and is loaded in `WorldRead.is_loaded`.
-fn coverage_of(q: vein.horizon.Square, min_y: f32, max_y: f32, surf_min_y: f32, pose: marrow.CameraPose) -> (bool, bool) needs { marrow.Gpu, marrow.WorldRead } {
+// The shader consumes the bits. All tile decisions for this frame use the same header.
+fn mask_at(pose: marrow.CameraPose) -> marrow.RenderedSectionsMeta needs { marrow.Gpu } {
+    let probe = [0u64; 1]
+    let x = (pose.x.floor().to_i64() >> 4).to_i32()
+    let z = (pose.z.floor().to_i64() >> 4).to_i32()
+    marrow.Gpu.rendered_sections(x, z, 1, 1, mut probe)
+}
+
+fn Shown.begin_frame(mut s: Shown, pose: marrow.CameraPose) needs { marrow.Gpu } {
+    s.mask = mask_at(pose)
+}
+
+// Keep the tile available to the shader when it can mask individual sections.
+// Else require a full inner ring and keep a one-chunk overlap.
+fn coverage_in(meta: marrow.RenderedSectionsMeta, q: vein.horizon.Square, min_y: f32, max_y: f32, surf_min_y: f32, pose: marrow.CameraPose) -> (bool, bool) needs { marrow.WorldRead } {
     if q.gap(pose.x.to_i64(), pose.z.to_i64()) > CHUNKS_REACH { return (false, false) }
     let wide = q.wide()
     let x0 = q.cx * wide
@@ -222,8 +243,6 @@ fn coverage_of(q: vein.horizon.Square, min_y: f32, max_y: f32, surf_min_y: f32, 
     let sx = (cx1 - cx0 + 1).to_u64()
     let sz = (cz1 - cz0 + 1).to_u64()
     if sx == 0 || sz == 0 || sx > 16 || sz > 16 { return (false, false) }
-    let probe = [0u64; 1]
-    let meta = marrow.Gpu.rendered_sections(cx0, cz0, 1, 1, mut probe)
     if meta.epoch == 0 || meta.dim != OVERWORLD || meta.section_count == 0 {
         return (false, false)
     }

@@ -35,6 +35,7 @@ priv fn HorizonTask.advance(mut t: HorizonTask) needs { vein.Pipeline, std.tasks
             return
         }
     }
+    opened.with_canopies()
     let runner = opened.runner()
     t.active = .Some(ActiveHorizon { horizon: move opened, runner: move runner })
 }

@@ -76,6 +76,54 @@ test "mold emits valid zero-alloc LodVertex16 quads facing up with outward skirt
     }
 }
 
+test "trees keep trunks and air under crowns and cross a sheet edge without moving ground or water" {
+    let m = Mold.new()
+    for step in [1i64, 2, 4] {
+        let at = vein.horizon.Square { step, cx: -1, cz: 1 }
+        let tile = make_sheet(at, { _, _ => 30.0 }, { _, _ => 32.0 })
+        let b = std.bytes.Bytes.from_vec(move tile.data)
+        b.push_u32_le(0x31525456)
+        b.push_u32_le(2)
+        for i in 0..2 {
+            b.push_byte(if i == 0 { 0 } else { (at.wide() - 1).to_u8() })
+            b.push_byte(14)
+            b.push_byte(if i == 0 { 27 } else { 138 })
+            b.push_byte(130)
+            b.push_u32_le(30)
+            b.push_u16_le(92)
+            for c in [0x22u8, 0x60, 0x2a, 0x30, 0x47, 0x54] { b.push_byte(c) }
+        }
+        let sheet = vein.horizon.Sheet { id: 33, at, data: std.bytes.Bytes.into_vec(move b) }
+        assert sheet.trees() == 2
+        cast_zero_alloc(mut m, sheet)
+        let desc = m.desc(33, at, marrow.LOD_PASS_OPAQUE, false, 0.0)
+        assert marrow.lod_upsert_args_ok(desc, m.opaque.len())
+        assert m.opaque.len() <= (BASE_QUADS + FOREST_QUADS) * marrow.LOD_QUAD_BYTES
+        let .Some(g) = marrow.lod_vertex16_unpack(m.opaque, 0) else { assert false; return }
+        let .Some(w) = marrow.lod_vertex16_unpack(m.water, 0) else { assert false; return }
+        assert g.x == w.x && g.z == w.z
+        assert desc.origin_x + (g.x.to_f32() * desc.scale_xz).to_f64() == (0 - at.wide()).to_f64()
+        assert desc.origin_z + (g.z.to_f32() * desc.scale_xz).to_f64() == at.wide().to_f64()
+        let over_left = false
+        let over_right = false
+        let trunk = false
+        for i in BASE_QUADS * 4..m.opaque.len() / 16 {
+            let .Some(v) = marrow.lod_vertex16_unpack(m.opaque, i * 16) else { assert false; return }
+            let x = v.x.to_f32() * desc.scale_xz
+            let y = v.y.to_f32() * desc.scale_y
+            assert x <= desc.aabb_max[0] && y <= desc.aabb_max[1] + m.scale_y
+            assert v.z.to_f32() * desc.scale_xz <= desc.aabb_max[2]
+            let wx = desc.origin_x + x.to_f64()
+            if v.mat_kind == marrow.LOD_MAT_FOLIAGE {
+                assert y + m.origin_y >= 76.0
+                if wx < (0 - at.wide()).to_f64() { over_left = true }
+                if wx > 0.0 { over_right = true }
+            } else if y + m.origin_y <= 30.0 { trunk = true }
+        }
+        assert over_left && over_right && trunk
+    }
+}
+
 test "mold splits water into translucent LOD_MAT_WATER quads darker with depth" {
     let m = Mold.new()
     let sq = vein.horizon.Square { step: 1, cx: 0, cz: 0 }
@@ -291,6 +339,10 @@ test "shown uploads, hides, removes, and clears persistent GPU LOD regions" {
         shown.clear()
         assert marrow.sim_lod_region_count(sim) == 0
     }
+}
+
+priv fn coverage_of(q: vein.horizon.Square, min_y: f32, max_y: f32, surf_min_y: f32, pose: marrow.CameraPose) -> (bool, bool) needs { marrow.Gpu, marrow.WorldRead } {
+    coverage_in(mask_at(pose), q, min_y, max_y, surf_min_y, pose)
 }
 
 test "coverage_of defers to GPU seam mask when Y fits and guards tall-dimension bounds" {

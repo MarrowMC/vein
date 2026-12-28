@@ -14,6 +14,8 @@ priv struct Maker {
     /// No move was ready, all sheets were taken, and nothing has changed since.
     idle: bool
     next: u64
+    /// Two handoffs at most: one to upload, one in reserve. Zero for continuous workers.
+    delivery: u64 = 0
 }
 
 /// Sheets waiting to be taken before the work pauses.
@@ -58,7 +60,7 @@ priv fn empty_board(top: i64) -> Board {
     let nobody = Eye { x: 0, z: 0 }
     Board {
         top, eye: nobody, seen: false, epoch: 0, scanned: nobody, scanned_epoch: 0
-        holes: true, pending: 0, calm: false, stop: false, held: 0
+        holes: true, pending: 0, calm: false, stop: false, held: 0, tree_bytes: 0, tree_sizes: Map.new()
         adds: std.VecDeque.new(), drops: std.VecDeque.new(), steps: std.VecDeque.new(), plants: 0
         tally: Tally { peak: 0, made: 0, sheets: 0, sheets_ns: 0 }
     }
@@ -66,6 +68,7 @@ priv fn empty_board(top: i64) -> Board {
 
 /// Updates the eye and pulls ready sheet changes into `change` without waiting.
 pub fn Runner.look(mut r: Runner, e: Eye, mut change: Change) {
+    r.maker.delivery = 2 * std.num.max(4u64, change.most + 3)
     let top = r.board.top
     let link = Mutex.new(std.mem.replace(mut r.board, empty_board(top)))
     look(link, e, mut change)
@@ -80,6 +83,7 @@ pub fn Runner.step(mut r: Runner, h: Horizon, budget_ns: u64) -> bool needs { ve
     let start = std.perf.now_ns()
     let progressed = false
     loop {
+        if link.with({ mut b => b.adds.len() + 4 > r.maker.delivery }) { break }
         let did = r.maker.tick(h, link, r.land, 0)
         if did { progressed = true }
         if !did || std.perf.now_ns() - start < budget_ns {
@@ -88,7 +92,7 @@ pub fn Runner.step(mut r: Runner, h: Horizon, budget_ns: u64) -> bool needs { ve
                 let one = asks[0]
                 let coming = r.maker.shelf.size(r.land, one)
                 let taken = load(r.land) + coming
-                link.with { mut b => b.tally.grow(taken + b.held * SHEET, coming) }
+                link.with { mut b => b.tally.grow(taken + b.held * SHEET + b.tree_bytes, coming) }
                 if simulate_one(r.land, one) is .Some(a) {
                     r.maker.shelf.grain = std.num.max(r.maker.shelf.grain, weigh(a) / (a.side * a.side) + 1)
                     if a.far { r.land.far.push(move a) } else { r.land.near.push(move a) }
@@ -151,7 +155,7 @@ priv fn Maker.round(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, 
     let coming: u64 = 0
     for a in asks { coming += m.shelf.size(l, a) }
     let taken = load(l) + coming
-    link.with { mut b => b.tally.grow(taken + b.held * SHEET, coming) }
+    link.with { mut b => b.tally.grow(taken + b.held * SHEET + b.tree_bytes, coming) }
     let done = Atomic.new(false)
     scope {
         let job = fork { simulate(l, asks, done) }
@@ -180,7 +184,7 @@ priv fn simulate_one(l: vein.Land, a: Ask) -> Option<vein.Atlas> needs { vein.Pi
 /// Finds which atlases to work out next and makes room for them.
 priv fn Maker.choose(mut m: Maker, h: Horizon, link: Mutex<Board>, mut l: vein.Land) -> Vec<Ask> {
     if m.stale || m.moves.is_empty() { return [] }
-    let held = link.with { mut b => b.held }
+    let held = link.with { mut b => b.slots() }
     let room = h.limit.saturating_sub(held * SHEET + LEAST_SHEETS)
     let spare = std.num.min(h.limit / 8, h.most.saturating_sub(held) * SHEET)
     let c = m.shelf.choose(l, m.tree, m.moves, room, spare)
@@ -195,7 +199,7 @@ priv fn Maker.choose(mut m: Maker, h: Horizon, link: Mutex<Board>, mut l: vein.L
 
 /// Makes the best few hundred sheets that can be made now. `coming` bytes are taken by atlases in the making.
 priv fn Maker.tick(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, coming: u64) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
-    let (e, epoch, held, waiting, taken_all) = link.with { mut b => (b.eye, b.epoch, b.held, b.adds.len(), b.steps.is_empty()) }
+    let (e, epoch, held, waiting, taken_all) = link.with { mut b => (b.eye, b.epoch, b.slots(), b.adds.len(), b.steps.is_empty()) }
     if epoch != m.epoch || e != m.eye || m.full && held + 4 <= h.most { m.stale = true }
     m.eye = e
     m.epoch = epoch
@@ -206,8 +210,14 @@ priv fn Maker.tick(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, c
     let batch: Vec<Move> = []
     let jobs: Vec<Job> = []
     if !m.idle {
-        let room = std.num.min(h.limit.saturating_sub(taken) / SHEET, h.most.saturating_sub(held) + 64)
-        m.pick(l, room, std.tasks.Tasks.width() * 12, mut batch, mut jobs)
+        // Reserve a full list for each in-flight sheet; charge only the lists we get back.
+        let largest = if h.brush.forms.is_empty() { SHEET } else { SHEET + canopy_bytes(MAX_TREES) }
+        let room = std.num.min(h.limit.saturating_sub(taken) / largest, h.most.saturating_sub(held) + 64)
+        let available = if m.delivery == 0 { room } else { std.num.min(room, m.delivery.saturating_sub(waiting)) }
+        // A split is indivisible. Check the time between ordinary splits in a stepped view.
+        let ordinary = m.delivery > 0 && !m.moves.is_empty() && !m.moves[0].urgent()
+        let group = if ordinary { 4u64 } else { std.tasks.Tasks.width() * 12 }
+        m.pick(l, available, group, mut batch, mut jobs)
     }
     // Sheets on their way out still take room, so a lack of it may pass.
     m.idle = jobs.is_empty() && taken_all
@@ -219,7 +229,11 @@ priv fn Maker.tick(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, c
         spent = std.perf.now_ns() - from
     }
     if out.steps.is_empty() { return false }
+    // A final root can consume the entire slice. The board already tracks roots waiting for handoff.
+    let filled = m.delivery > 0 && !m.moves.is_empty() && m.moves[0].kind is .Plant &&
+        m.moves.all { v => !(v.kind is .Plant) || m.tree.roots.contains(v.at) }
     link.with { mut b => 
+        if filled { b.holes = false }
         b.tally.sheets_ns += spent
         post(mut b, mut out, taken)
     }
@@ -233,7 +247,7 @@ priv fn Maker.scan(mut m: Maker, h: Horizon, link: Mutex<Board>, held: u64, mut 
         m.tree.uproot(q, mut gone)
         for id in gone { out.drop_one(id) }
     }
-    m.tree.moves(h.range, m.eye, mut m.moves)
+    m.tree.ranked(h.range, m.eye, m.delivery > 0, mut m.moves)
     m.full = held + 4 > h.most
     if m.full { m.moves.retain() { v => v.kind != .Split } }
     m.shelf.study(h.world, m.moves)
@@ -265,6 +279,8 @@ priv fn Maker.pick(mut m: Maker, l: vein.Land, room: u64, most: u64, mut batch: 
         for q in shown { m.shelf.needs(l.world, q, mut need) }
         let ready = true
         for a in need { if !has(l, a) { ready = false } }
+        // Give the nearest missing atlas a turn before ready but distant work consumes another slice.
+        if !ready && jobs.is_empty() && v.kind is .Split && v.urgent() { return }
         if ready {
             for q in shown { jobs.push(Job { of: batch.len(), at: q }) }
             batch.push(v)
@@ -318,13 +334,22 @@ priv fn Outbox.drop_one(mut o: Outbox, id: u64) {
 priv fn post(mut b: Board, mut o: Outbox, taken: u64) {
     let adds = std.mem.take(mut o.adds)
     b.held += adds.len()
-    b.tally.grow(taken + adds.len() * SHEET, adds.len() * SHEET)
+    let bytes = adds.len() * SHEET
     b.tally.sheets += adds.len()
     b.calm = false
     for s in o.steps {
         if s.drops == 0 { b.plants += 1 }
         b.steps.push_back(s)
     }
-    for s in move adds { b.adds.push_back(move s) }
+    for s in move adds {
+        let extra = canopy_bytes(s.trees())
+        if extra > 0 {
+            b.tree_sizes.insert(s.id, extra)
+            b.tree_bytes += extra
+            bytes += extra
+        }
+        b.adds.push_back(move s)
+    }
+    b.tally.grow(taken + bytes, bytes)
     for id in o.drops { b.drops.push_back(id) }
 }

@@ -15,6 +15,8 @@ pub struct Mold {
     pub max_local_y: f32
     /// Lowest visible surface Y (`max(ground, water)`, excluding skirt overhang and submerged seabed).
     pub surf_min_y: f32
+    /// Half-block units per ground sample on tiles carrying individual trees, zero otherwise.
+    priv grid_step: u16
     /// Ground-plus-canopy height at each point of the sheet.
     priv land: Vec<f32>
     /// Bare ground height at each point of the sheet.
@@ -59,12 +61,13 @@ const MIN_SCALE_Y: f32 = 0.0625
 pub fn Mold.new() -> Mold {
     let pts = vein.horizon.SIDE * vein.horizon.SIDE
     Mold {
-        opaque: Vec.with_capacity(BASE_QUADS * marrow.LOD_QUAD_BYTES)
+        opaque: Vec.with_capacity((BASE_QUADS + FOREST_QUADS) * marrow.LOD_QUAD_BYTES)
         water: Vec.with_capacity(ACROSS * ACROSS * marrow.LOD_QUAD_BYTES)
         origin_y: 0.0
         scale_y: MIN_SCALE_Y
         max_local_y: 0.0
         surf_min_y: 0.0
+        grid_step: 0
         land: std.Vec.filled<f32>(pts, 0.0)
         ground: std.Vec.filled<f32>(pts, 0.0)
         norm_x: std.Vec.filled<i8>(pts, 0)
@@ -80,6 +83,9 @@ pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
     let side = vein.horizon.SIDE
     let pad = vein.horizon.PAD
     let step = s.at.step.to_f32()
+    let trees = s.trees()
+    let instances = trees > 0 && trees <= FOREST_LIMIT
+    m.grid_step = if instances { (2 * s.at.step).to_u16() } else { 0 }
     let base_wx = s.at.cx * s.at.wide()
     let base_wz = s.at.cz * s.at.wide()
     let hang = step * 2.0 + 4.0
@@ -91,12 +97,12 @@ pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
         for i in 0..side {
             let idx = k * side + i
             let g = s.height(i, k)
-            let rise = s.rise(i, k)
+            let rise = if instances { 0.0 } else { s.rise(i, k) }
             let wx = base_wx + (i.to_i64() - pad.to_i64()) * s.at.step
             // Break up smooth canopy domes with deterministic world-space bough jitter.
             let h = if rise > 1.0 {
                 let j = world_hash(wx, wz)
-                g + rise * (0.86 + 0.24 * j)
+                g + rise + (j - 0.5) * (0.24 * rise).min(1.2 * step)
             } else {
                 g + rise
             }
@@ -114,6 +120,14 @@ pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
         }
     }
     lo_y -= hang
+    if instances {
+        for n in 0..trees {
+            if s.tree(n) is .Some(tree) {
+                lo_y = lo_y.min(tree.low - step)
+                hi_y = hi_y.max(tree.high)
+            }
+        }
+    }
     let has_spans = s.layers() >= 2
     if has_spans {
         for k in 0..ACROSS {
@@ -151,7 +165,7 @@ pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
             let hd = m.land[idx + side]
             let nx = (hl - hr) / run
             let nz = (hu - hd) / run
-            let rise = s.rise(x, z)
+            let rise = if instances { 0.0 } else { s.rise(x, z) }
             let norm = if rise > 0.0 {
                 // Soften steep canopy-dome normals slightly toward the hillside so crowns read leafy, not plastic.
                 let gnx = (m.ground[idx - 1] - m.ground[idx + 1]) / run
@@ -214,10 +228,10 @@ pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
             let i01 = (z + 1) * side + x
             let i11 = (z + 1) * side + x + 1
             let i10 = z * side + x + 1
-            let x0 = i.to_u16()
-            let x1 = (i + 1).to_u16()
-            let z0 = k.to_u16()
-            let z1 = (k + 1).to_u16()
+            let x0 = m.grid(i)
+            let x1 = m.grid(i + 1)
+            let z0 = m.grid(k)
+            let z1 = m.grid(k + 1)
             // Split each quad along its flatter diagonal while keeping CCW (+Y) winding for (0,1,2 / 2,3,0).
             if (m.land[i00] - m.land[i11]).abs() > (m.land[i01] - m.land[i10]).abs() {
                 m.push_surface_quad(x0, z1, i01, x1, z1, i11, x1, z0, i10, x0, z0, i00)
@@ -265,6 +279,13 @@ pub fn Mold.cast(mut m: Mold, s: vein.horizon.Sheet) {
     if has_spans {
         m.cast_spans(s, up, n_neg_z, n_pos_z, n_neg_x, n_pos_x)
     }
+    if instances { m.forest(s, trees) }
+}
+
+// The same grid is used for water, ground and all features. Make room for overhanging crowns.
+@inline
+priv fn Mold.grid(m: Mold, n: u64) -> u16 {
+    if m.grid_step == 0 { n.to_u16() } else { n.to_u16() * m.grid_step + FOREST_PAD }
 }
 
 /// Emits top, bottom, and exposed vertical side quads for elevated `.Structure` spans (`layers >= 2`).
@@ -287,10 +308,10 @@ priv fn Mold.cast_spans(
             if sp.high <= sp.low { continue }
             let rgba = pack_rgb(sp.color, 255)
             let mat = classify_mat(sp.color, 0.0)
-            let x0 = i.to_u16()
-            let x1 = (i + 1).to_u16()
-            let z0 = k.to_u16()
-            let z1 = (k + 1).to_u16()
+            let x0 = m.grid(i)
+            let x1 = m.grid(i + 1)
+            let z0 = m.grid(k)
+            let z1 = m.grid(k + 1)
             push_quad(mut m.opaque, m.origin_y, m.scale_y, n_up, rgba, 250, mat,
                 x0, sp.high, z0, x0, sp.high, z1, x1, sp.high, z1, x1, sp.high, z0)
             push_quad(mut m.opaque, m.origin_y, m.scale_y, n_down, rgba, 175, mat,
@@ -346,10 +367,10 @@ priv fn Mold.skirt(mut m: Mold, i0: u64, k0: u64, i1: u64, k1: u64, hang: f32, n
     let b = (k1 + pad) * side + i1 + pad
     let y0 = m.land[a]
     let y1 = m.land[b]
-    let x0 = i0.to_u16()
-    let z0 = k0.to_u16()
-    let x1 = i1.to_u16()
-    let z1 = k1.to_u16()
+    let x0 = m.grid(i0)
+    let z0 = m.grid(k0)
+    let x1 = m.grid(i1)
+    let z1 = m.grid(k1)
     let buf = [0u8; 64]
     pack_vert(mut buf, 0, x0, pack_y(y0, m.origin_y, m.scale_y), z0, norm.0, norm.1, m.v_rgba[a], 180, m.v_mat[a])
     pack_vert(mut buf, 16, x1, pack_y(y1, m.origin_y, m.scale_y), z1, norm.0, norm.1, m.v_rgba[b], 180, m.v_mat[b])
@@ -376,7 +397,8 @@ priv fn Mold.push_surface_quad(
 
 /// Builds the `LodRegionDesc` for the most recently cast sheet and render pass.
 pub fn Mold.desc(m: Mold, id: u64, at: vein.horizon.Square, pass: u8, hidden: bool, sink_y: f32) -> marrow.LodRegionDesc {
-    let wide = at.wide().to_f32()
+    let pad = if m.grid_step > 0 { (FOREST_PAD / 2).to_i64() } else { 0 }
+    let wide = (at.wide() + 2 * pad).to_f32()
     let flags = marrow.LOD_FLAG_AUTO_SEAM_MASK | (if hidden { marrow.LOD_FLAG_HIDDEN } else { 0u8 })
     marrow.LodRegionDesc {
         id
@@ -385,10 +407,10 @@ pub fn Mold.desc(m: Mold, id: u64, at: vein.horizon.Square, pass: u8, hidden: bo
         format: marrow.LOD_FMT_QUAD_V16
         lod_level: lod_level_of(at.step)
         flags
-        origin_x: (at.cx * at.wide()).to_f64()
+        origin_x: (at.cx * at.wide() - pad).to_f64()
         origin_y: (m.origin_y - sink_y).to_f64()
-        origin_z: (at.cz * at.wide()).to_f64()
-        scale_xz: at.step.to_f32()
+        origin_z: (at.cz * at.wide() - pad).to_f64()
+        scale_xz: if m.grid_step > 0 { 0.5 } else { at.step.to_f32() }
         scale_y: m.scale_y
         aabb_min: [0.0, 0.0, 0.0]
         aabb_max: [wide, m.max_local_y, wide]
@@ -399,7 +421,7 @@ pub fn Mold.desc(m: Mold, id: u64, at: vein.horizon.Square, pass: u8, hidden: bo
 
 /// Deterministic `0.0..1.0` hash keyed by world block coordinate so shared sheet edges agree.
 @inline
-priv fn world_hash(wx: i64, wz: i64) -> f32 {
+fn world_hash(wx: i64, wz: i64) -> f32 {
     vein.unit(vein.mix(vein.mix(wx.to_u64()) ^ wz.to_u64()))
 }
 
@@ -445,7 +467,7 @@ priv fn lod_level_of(step: i64) -> u8 {
 }
 
 @inline
-priv fn pack_rgb(rgb: u32, alpha: u8) -> u32 {
+fn pack_rgb(rgb: u32, alpha: u8) -> u32 {
     marrow.lod_pack_rgba8(((rgb >> 16) & 255).to_u8(), ((rgb >> 8) & 255).to_u8(), (rgb & 255).to_u8(), alpha)
 }
 
@@ -499,7 +521,7 @@ priv fn push_water_quad(
 }
 
 @inline
-priv fn push_quad(
+fn push_quad(
     mut out: Vec<u8>,
     origin_y: f32,
     scale_y: f32,
