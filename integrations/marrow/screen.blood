@@ -35,12 +35,11 @@ struct Screen {
     key: bool = false
     /// Set by the button that finishes the screen.
     leaving: bool = false
-    /// Minecraft's Create New World page is there, and the pointer is on the button that Vein puts on it.
-    page: bool = false
-    over: bool = false
-    /// The screen was opened from that page, and somebody wants the world made.
+    registered: bool = false
+    /// Only the More tab may apply terrain to a new world.
     making: bool = false
-    create: bool = false
+    apply: bool = false
+    applied: Option<Order> = .None
     /// The seed that is looked at, and the one of the world the player is in.
     seed: Option<u64> = .None
     /// The seed as it is written, and whether somebody is writing it.
@@ -94,6 +93,13 @@ struct Screen {
 
 fn Screen.show(mut s: Screen, me: Place) {
     s.open = true
+    s.wide = 0
+    s.flat = true
+    s.step = FIRST_STEP
+    s.eye = vein.setup.Eye {}
+    s.layer = "relief"
+    s.shot = .None
+    s.ask = .None
     s.ticks = 0
     s.typed = 0
     s.seed = .None
@@ -109,7 +115,7 @@ fn Screen.hide(mut s: Screen) {
     s.open = false
     s.leaving = false
     s.making = false
-    s.create = false
+    s.apply = false
     s.typing = false
     s.grab = .None
     s.hover = .None

@@ -78,7 +78,7 @@ priv fn Screen.starts(mut s: Screen, r: marrow.Rect, low: bool) -> f32 needs { m
     let own = s.presets[s.preset]
     label("", "Land", r.x, r.y, FAINT)
     label_before("vein.preset", if s.changed.is_empty() { own.name.clone() } else { "${own.name}, changed" }, r.x + r.w, r.y, INK)
-    let across: u64 = if low { 4 } else { 2 }
+    let across: u64 = std.num.max(1u64, if low { s.presets.len() } else { 3 })
     let w = ((r.w + 3.0) / across.to_f32()).floor() - 3.0
     let h = (w * SAMPLE_HIGH.to_f32() / SAMPLE_WIDE.to_f32()).floor()
     let picked: Option<u64> = .None

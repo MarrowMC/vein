@@ -1,0 +1,63 @@
+namespace vein_marrow
+
+test "only a matching first player may consume the validated start after world load" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let at = vein.Spot { x: -48, y: 84, z: 16 }
+        let ev = marrow.WorldSpawnEvent { kind: marrow.WORLD_SPAWN_FIND, flags: 0, seed: 17, dim: 0, x: -48, y: 84, z: 16 }
+        let .Some(lease) = marrow.state_claim_server<ServerState>() { ServerState {} } else { assert false; return }
+        let l = move lease
+        l.value.begin(true)
+        l.value.has_world = true
+        l.value.seed = 17
+        l.value.first_player = .Some(at)
+        marrow.state_release<ServerState>(move l)
+        on_world_load()
+        let .Ready { lease: next } = marrow.state_try_claim_server<ServerState>() else { assert false; return }
+        let n = move next
+        assert !n.value.initializing && n.value.take_start(ev)
+        assert !n.value.take_start(ev)
+        n.value.first_player = .Some(at)
+        assert !n.value.take_start(marrow.WorldSpawnEvent { seed: 3, ..ev }) && !n.value.take_start(ev)
+        n.value.first_player = .Some(at)
+        assert !n.value.take_start(marrow.WorldSpawnEvent { y: 85, ..ev }) && !n.value.take_start(ev)
+        marrow.state_release<ServerState>(move n)
+        server_drop()
+    }
+}
+
+test "spawn validation keeps coastal y = 1 spots and rejects the origin sentinel" {
+    assert !valid_spawn(vein.Spot { x: 0, y: 1, z: 0 }, FLOOR, CEILING - FLOOR)
+    assert !valid_spawn(vein.Spot { x: 12, y: 0, z: -4 }, FLOOR, CEILING - FLOOR)
+    assert !valid_spawn(vein.Spot { x: 12, y: -5, z: -4 }, FLOOR, CEILING - FLOOR)
+    assert valid_spawn(vein.Spot { x: 12, y: 1, z: 0 }, FLOOR, CEILING - FLOOR)
+    assert valid_spawn(vein.Spot { x: 0, y: 1, z: -8 }, FLOOR, CEILING - FLOOR)
+    assert valid_spawn(vein.Spot { x: 0, y: 2, z: 0 }, FLOOR, CEILING - FLOOR)
+    assert !valid_spawn(vein.Spot { x: 4, y: 319, z: 4 }, -64, 384)
+    assert valid_spawn(vein.Spot { x: 4, y: 318, z: 4 }, -64, 384)
+}
+
+test "bonus chest and debug starts keep vanilla placement and drop unconsumed preview on load" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let raw = "# Vein\nhydrology.width = 5\n"
+        marrow.Save.cfg_set(NEXT_SETTINGS, raw)
+        let .Some(slot) = marrow.state_init<Prepared>(Prepared { order: Order { seed: 7, turn: 1 } }) else { assert false; return }
+        marrow.state_release<Prepared>(move slot)
+        for flags in [marrow.WORLD_SPAWN_FLAG_BONUS_CHEST, marrow.WORLD_SPAWN_FLAG_DEBUG_WORLD] {
+            on_world_spawn(marrow.WorldSpawnEvent { kind: marrow.WORLD_SPAWN_INITIAL, flags, dim: 0, seed: 7, x: 8, y: 64, z: 8 })
+            let .Ready { lease } = marrow.state_try_claim_server<ServerState>() else { assert false; return }
+            let l = move lease
+            assert l.value.initializing && !l.value.choose_start && !l.value.has_world
+            assert l.value.first_player.is_none() && l.value.raw_settings == std.bytes.of_str(raw)
+            marrow.state_release<ServerState>(move l)
+            assert marrow.Save.cfg_get(NEXT_SETTINGS, "") == raw
+        }
+        on_world_load()
+        assert marrow.Save.cfg_get(NEXT_SETTINGS, "").is_empty()
+        assert marrow.state_try_claim<Prepared>() is .Missing
+        server_drop()
+    }
+}

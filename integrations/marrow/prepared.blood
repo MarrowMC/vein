@@ -1,0 +1,45 @@
+namespace vein_marrow
+
+/// A single-use transfer from an integrated client's preview to the server's initial spawn.
+struct Prepared { order: Order, ready: Option<SeedLand> = .None }
+
+struct SeedLand { land: vein.Land, spawn: Option<vein.Spot> }
+
+fn PreviewWorker.prepare_start(mut p: PreviewWorker, order: Order) needs { marrow.Core } {
+    marrow.state_drop<Prepared>()
+    let .Some(slot) = marrow.state_claim<Prepared>() { Prepared { order } } else { return }
+    marrow.state_release<Prepared>(move slot)
+    if std.mem.take(mut p.cache) is .Some(task) { send_land(move task, order) }
+    p.finishing = p.job != 0 && p.sent == .Some(order)
+}
+
+/// A late job cannot recreate a transfer cancelled by changing menus or starting a different world.
+fn send_land(move task: PreviewTask, order: Order) needs { marrow.Core } {
+    let t = move task
+    if marrow.state_try_claim<Prepared>() is .Ready { lease } {
+        let l = move lease
+        if l.value.order == order { l.value.ready = t.build.detach(order) }
+        marrow.state_release<Prepared>(move l)
+    }
+}
+
+/// Compare all effective controls, including bounds supplied by the game and seed-dependent defaults.
+fn compatible(a: vein.World, b: vein.World) -> bool {
+    if a.seed != b.seed || a.id != b.id || a.catalog.knobs.len() != b.catalog.knobs.len() { return false }
+    for i in 0..a.catalog.knobs.len() {
+        let name = a.catalog.knobs[i].name
+        if name != b.catalog.knobs[i].name || a.knob(name) != b.knob(name) { return false }
+    }
+    true
+}
+
+fn consume_preview(w: vein.World) -> Option<SeedLand> needs { marrow.Core } {
+    let .Ready { lease } = marrow.state_try_claim<Prepared>() else { return .None }
+    let l = move lease
+    let ready = std.mem.take(mut l.value.ready)
+    marrow.state_release<Prepared>(move l)
+    marrow.state_drop<Prepared>()
+    let .Some(r) = move ready else { return .None }
+    if !compatible(w, r.land.world) { return .None }
+    .Some(move r)
+}

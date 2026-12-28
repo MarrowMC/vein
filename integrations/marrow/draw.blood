@@ -21,7 +21,7 @@ fn Screen.draw(mut s: Screen) needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow
     s.buttons(marrow.rect(left, vh - foot - MARGIN, stage.w - done - MARGIN, foot), low)
     let end = marrow.rect(vw - MARGIN - done, vh - MARGIN - 20.0, done, 20.0)
     if s.making {
-        if finish("vein.create", "Create world", end) { s.create = true }
+        if finish("vein.apply", "Use terrain", end) { s.apply = true }
         if button("vein.options", "Game options", false, marrow.rect(end.x, end.y - 18.0, end.w, 14.0)) { s.leaving = true }
     } else if finish("vein.done", "Done", end) {
         s.leaving = true
