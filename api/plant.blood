@@ -1,0 +1,121 @@
+namespace vein
+
+/// One block of a shape. `y` 0 is the first block above the ground, below 0 lies in it.
+@derive(Copy) pub struct Part { pub x: i8, pub y: i16, pub z: i8, pub material: u16 }
+
+/// One look of a plant, standing on `x` 0, `z` 0. `turns` lets it stand turned and mirrored, so a shape whose blocks
+/// have a direction of their own must not. One that `floats` stands on the water where there is some, so its part at `y` 0
+/// is the first block above the surface.
+pub struct Shape {
+    /// From the lowest layer up.
+    pub parts: Vec<Part>
+    pub turns: bool
+    pub floats: bool = false
+    pub reach: i64
+    pub low: i64
+    pub high: i64
+    /// Where each layer from `low` starts in `parts`, with the end of the last.
+    pub layers: Vec<u32>
+}
+
+/// How far sideways a shape may reach.
+pub const SHAPE_REACH: i64 = 32
+
+/// `weight` says how common this look is among those of its plant.
+@derive(Copy) pub struct Look { pub shape: u16, pub weight: f32 = 1.0 }
+
+/// Something that grows. Where several fit, each gets its share. One whose looks are a single stalk is small and can stand on
+/// every block, a larger one keeps `room` blocks to itself.
+pub struct Plant {
+    pub name: str
+    pub looks: Vec<Look>
+    /// Names of biomes, or tags written as `#cold`. None means every biome.
+    pub biomes: Vec<str> = []
+    /// Names of the materials it stands on. None means any soil.
+    pub ground: Vec<str> = []
+    pub temperature: Span = Span { lo: -1000.0, hi: 1000.0 }
+    pub rain: Span = Span { lo: 0.0, hi: 100000.0 }
+    pub slope: Span = Span { lo: 0.0, hi: 0.8 }
+    /// Blocks above the water, or above the sea where there is none. Below 0 it stands in water.
+    pub over_water: Span = Span { lo: 0.6, hi: 100000.0 }
+    /// How many grow in a 32 by 32 area at its best.
+    pub cover: f32
+    /// The part of the land its groves take. 1 spreads it evenly, 0.02 makes it rare but as thick where it grows.
+    pub share: f32 = 1.0
+    pub room: f32 = 1.0
+    pub tags: Vec<str> = []
+}
+
+/// The plants of one biome, by their numbers in the catalog. `most` is the greatest `cover` the small ones can add up to.
+pub struct Flora { pub large: Vec<u16>, pub small: Vec<u16>, pub most: f32 }
+
+/// Adds a shape and gives its number. No part may lie farther than `SHAPE_REACH` sideways.
+pub fn Catalog.shape(mut c: Catalog, move parts: Vec<Part>, turns: bool) -> u16 {
+    assert !parts.is_empty()
+    parts.sort_by() { a, b => a.y.cmp(b.y) }
+    let low = parts[0].y.to_i64()
+    let high = parts[parts.len() - 1].y.to_i64()
+    let reach: i64 = 0
+    let layers: Vec<u32> = []
+    for i in 0..parts.len() {
+        let p = parts[i]
+        reach = std.num.max(reach, std.num.max(p.x.to_i64().abs(), p.z.to_i64().abs()))
+        while low + layers.len().to_i64() <= p.y.to_i64() { layers.push(i.to_u32()) }
+    }
+    layers.push(parts.len().to_u32())
+    assert reach <= SHAPE_REACH
+    c.shapes.push(Shape { parts: move parts, turns, reach, low, high, layers })
+    (c.shapes.len() - 1).to_u16()
+}
+
+/// Which plants can grow in each biome.
+priv fn lay_flora(c: Catalog, mut missing: Vec<Missing>) -> Vec<Flora> {
+    for p in c.plants {
+        for want in p.biomes {
+            if !(c.biomes.any { b => names(want, b) }) { missing.push(Missing { name: want.clone(), by: "plant ${p.name}" }) }
+        }
+    }
+    let out: Vec<Flora> = []
+    for b in c.biomes {
+        let f = Flora { large: [], small: [], most: 0.0 }
+        for i in 0..c.plants.len() {
+            let p = c.plants[i]
+            if p.biomes.is_empty() || p.biomes.any({ n => names(n, b) }) {
+                if c.is_small(p) {
+                    f.small.push(i.to_u16())
+                    f.most += p.cover
+                } else {
+                    f.large.push(i.to_u16())
+                }
+            }
+        }
+        out.push(move f)
+    }
+    out
+}
+
+/// The materials each plant stands on, by the plant's number.
+priv fn lay_footing(c: Catalog, mut missing: Vec<Missing>) -> Vec<Vec<u16>> {
+    let out: Vec<Vec<u16>> = []
+    for p in c.plants {
+        let mine: Vec<u16> = []
+        if p.ground.is_empty() {
+            for i in 0..c.materials.len() { if c.materials[i].kind is .Soil { mine.push(i.to_u16()) } }
+        }
+        for n in p.ground {
+            if c.find_material(n) is .Some(m) { mine.push(m) } else { missing.push(Missing { name: n.clone(), by: "plant ${p.name}" }) }
+        }
+        out.push(move mine)
+    }
+    out
+}
+
+/// The same as `shape`, for a plant that lies on the water.
+pub fn Catalog.raft(mut c: Catalog, move parts: Vec<Part>, turns: bool) -> u16 {
+    let n = c.shape(move parts, turns)
+    c.shapes[n.to_u64()].floats = true
+    n
+}
+
+/// Whether every look of a plant is a single stalk.
+pub fn Catalog.is_small(c: Catalog, p: Plant) -> bool { p.looks.all { l => c.shapes[l.shape.to_u64()].reach == 0 } }

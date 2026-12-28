@@ -1,0 +1,14 @@
+namespace vein.render
+
+/// A top-down picture of `nx` x `nz` squares, one pixel for every `step` blocks.
+pub fn map(l: vein.Land, what: vein.look.Layer, cx: i64, cz: i64, nx: u64, nz: u64, step: i64) -> image.Image
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let made = vein.engine.columns(l, cx, cz, nx, nz, step)?
+    let colors = vein.look.colors(l.world.catalog)
+    let wide = nx * 32
+    let out = std.Vec.filled<u8>(wide * nz * 32 * 4, 255)
+    std.tasks.par_for_chunks_mut(mut out, wide * 32 * 4) { row, mut px =>
+        for i in 0..nx { vein.look.paint(l, made[row * nx + i], what, colors, mut px, i * 32, 0, wide) }
+    }
+    image.Image { w: wide.to_u32(), h: (nz * 32).to_u32(), pixels: move out }
+}

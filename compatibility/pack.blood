@@ -1,0 +1,104 @@
+namespace vein.compatibility
+
+/// The files of one or more mods. A file of a later mod replaces an earlier one of the same name, and tags add up.
+pub struct Pack {
+    priv files: Map<str, Vec<u8>>
+    priv tags: Map<str, Vec<str>>
+    /// What could not be read or used, and why. Show these to the owner.
+    pub notes: Vec<Note>
+}
+
+/// Something of a mod that Vein left out or had to guess.
+pub struct Note { pub what: str, pub why: str }
+
+/// A jar or zip that cannot be read.
+pub struct BadMod { pub path: str }
+
+pub fn Pack.new() -> Pack { Pack { files: Map.new(), tags: Map.new(), notes: [] } }
+
+/// Adds a mod: a jar, a zip or the folder either unpacks to.
+pub fn Pack.add(mut p: Pack, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadMod } {
+    if path.ends_with(".jar") || path.ends_with(".zip") {
+        let a = zip.Archive.from_bytes(std.sys.Fs.read(path)?) catch { _ => fail BadMod { path: path.clone() } }
+        let names = [e.path.clone() for e in a.entries()]
+        for i in 0..names.len() { if wanted(names[i]) {
+            p.put(names[i], a.bytes_at(i, zip.Options {}) catch { _ => fail BadMod { path: path.clone() } })
+        } }
+    } else {
+        for top in ["data", "assets"] { if std.sys.Fs.exists("$path/$top")? { p.add_folder(path, top)? } }
+    }
+}
+
+priv fn Pack.add_folder(mut p: Pack, root: str, at: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let inside = std.sys.Fs.list("$root/$at")?
+    for e in inside {
+        let name = "$at/${e.name}"
+        if e.kind is .Dir { p.add_folder(root, name)? } else if wanted(name) { p.put(name, std.sys.Fs.read("$root/$name")?) }
+    }
+}
+
+priv fn wanted(name: str) -> bool {
+    if name.starts_with("assets/") { return name.contains("/blockstates/") || name.contains("/models/block/") || name.contains("/textures/block/") }
+    name.starts_with("data/") && name.ends_with(".json") && (name.contains("/worldgen/") || name.contains("/surface_rule/") || name.contains("/tags/"))
+}
+
+/// Adds one file by the name it has in a jar.
+pub fn Pack.put(mut p: Pack, name: str, move bytes: Vec<u8>) {
+    if !name.contains("/tags/") {
+        p.files.insert(name.clone(), move bytes)
+        return
+    }
+    let more = read_tag(std.json.Cursor.new(bytes)) catch { std.json.Bad { .. } => {
+        p.note(name, "it is not a tag")
+        return
+    } }
+    let all = p.tags.remove(name) ?? []
+    for v in more { all.push(v.clone()) }
+    p.tags.insert(name.clone(), move all)
+}
+
+priv fn read_tag(c: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let values = c.field("values")?
+    while values.next_elem()? is .Some(v) { out.push(if v.kind()? is .Str { v.as_str()? } else { v.field("id")?.as_str()? }) }
+    out
+}
+
+pub fn Pack.note(mut p: Pack, what: str, why: str) {
+    if !(p.notes.any { n => n.what == what && n.why == why }) { p.notes.push(Note { what: what.clone(), why: why.clone() }) }
+}
+
+/// The JSON file that `id`, such as `mod:tree/oak`, names among those of a `kind`, such as `worldgen/placed_feature`.
+priv fn file_of(p: Pack, kind: str, id: str) -> Option<Vec<u8>> {
+    let (space, name) = split_id(id)
+    p.files.lookup("data/$space/$kind/$name.json")
+}
+
+/// The ids of every file of a kind, in order of name.
+priv fn ids_of(p: Pack, kind: str) -> Vec<str> {
+    let middle = "/$kind/"
+    let out: Vec<str> = []
+    for name in p.files.keys_view() {
+        if name.starts_with("data/") {
+            let at = name.find(middle) catch { NotFound => continue }
+            out.push("${name[5..at]}:${name[at + middle.len()..name.len() - 5]}")
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Whether the tag, written without `#`, holds this id, itself or through another tag.
+priv fn tagged(p: Pack, kind: str, tag: str, id: str) -> bool { p.tag_holds(kind, tag, id, 0) }
+
+priv fn Pack.tag_holds(p: Pack, kind: str, tag: str, id: str, depth: u64) -> bool {
+    let (space, name) = split_id(tag)
+    let .Some(values) = p.tags.get_view("data/$space/tags/$kind/$name.json") else { return false }
+    values.any { v => v == id || depth < 16 && v.starts_with("#") && p.tag_holds(kind, v[1..], id, depth + 1) }
+}
+
+/// Splits `mod:name`. A name without a mod belongs to the game.
+priv fn split_id(id: str) -> (str, str) {
+    let at = id.find(":") catch { NotFound => return ("minecraft", id.clone()) }
+    (id[..at].clone(), id[at + 1..].clone())
+}

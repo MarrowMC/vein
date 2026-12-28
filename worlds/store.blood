@@ -1,0 +1,4 @@
+namespace vein.worlds
+
+/// The vein.Worlds service, kept in a folder. Not written yet.
+pub const READY: bool = false

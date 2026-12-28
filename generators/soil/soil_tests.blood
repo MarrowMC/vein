@@ -1,0 +1,69 @@
+namespace vein.soil
+
+const TURF: u16 = 100
+const DIRT: u16 = 101
+
+/// Ground that climbs from 10 to 100 along x, crossing the borders of the cubes stacked on it.
+priv fn hillside() -> vein.Column {
+    let c = vein.Column.new(0, 0, 1)
+    for i in 0..1600 {
+        let x = (i % 40).to_f32() - 4.0
+        c.height[i] = 10.0 + x * x * 0.09 + (i / 40).to_f32() * 0.13
+        c.slope[i] = x.max(0.0) * 0.05
+        c.soil[i] = 4.0
+        c.top[i] = TURF
+        c.under[i] = DIRT
+    }
+    c
+}
+
+/// One cube of that ground, with rock pushed out up to `bulge` blocks over it wherever it is steep.
+priv fn cut(c: vein.Column, cy: i64, bulge: f32) -> vein.Cube {
+    let cube = vein.Cube.new(0, cy, 0, 1)
+    for i in 0..cube.density.len() {
+        let at = c.at(i % 32, i / 32 % 32)
+        let out = if c.slope[at] > 0.6 { bulge * ((i / 32 % 32) % 5).to_f32() / 4.0 } else { 0.0 }
+        cube.density[i] = c.height[at] + out - (cube.y + (i / 1024).to_i64()).to_f32() - 0.5
+        if i < vein.CUBE_VOLUME && cube.density[i] > 0.0 { cube.blocks[i] = vein.ROCK }
+    }
+    lay(c, mut cube)
+    cube
+}
+
+@budget(max_heap_allocs: 0)
+priv fn lay(c: vein.Column, mut cube: vein.Cube) { lay_soil(c, mut cube) }
+
+/// The blocks of four cubes, one on top of the other.
+priv fn stack(c: vein.Column, bulge: f32) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for cy in 0..4i64 { out.append_copy(cut(c, cy, bulge).blocks) }
+    out
+}
+
+test "no soil has rock right above it" {
+    let c = hillside()
+    for bulge in [0.0f32, 1.0, 3.0, 9.0, 40.0] {
+        let blocks = stack(c, bulge)
+        for at in 0..blocks.len() - 1024 { assert blocks[at] < TURF || blocks[at + 1024] != vein.ROCK }
+    }
+}
+
+test "all open ground wears its top, with soil under it" {
+    let c = hillside()
+    let blocks = stack(c, 0.0)
+    for at in 1024..blocks.len() - 1024 {
+        if blocks[at] == vein.AIR || blocks[at + 1024] != vein.AIR { continue }
+        assert blocks[at] == TURF
+        if c.slope[c.at(at % 32, at / 32 % 32)] < 0.5 { assert blocks[at - 1024] == DIRT }
+    }
+}
+
+test "a wall that bulges far out shows no stripe" {
+    let c = hillside()
+    let blocks = stack(c, 40.0)
+    for i in 0..1024 {
+        let soil: u64 = 0
+        for y in 0..128 { if blocks[y * 1024 + i] >= TURF { soil += 1 } }
+        assert soil <= 4
+    }
+}

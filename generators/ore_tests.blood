@@ -1,0 +1,71 @@
+namespace vein.standard
+
+/// Every deposit a player needs to finish the game, and the most blocks of ground over it.
+const NEEDED: [(str, i64); 7] = [("coal_ore", 32), ("iron_ore", 32), ("copper_ore", 32), ("gold_ore", 320), ("redstone_ore", 320), ("lapis_ore", 320), ("diamond_ore", 480)]
+
+/// Dry land near (`x`, `z`), as a column number.
+priv fn landing(mut l: vein.Land, x: i64, z: i64) -> (i64, i64) needs { vein.Pipeline } fails { vein.Unloaded } {
+    for n in 0..200i64 {
+        let cx = x + n * 12
+        vein.engine.reach(mut l, cx, z, 1, 1, 1)
+        let c = vein.engine.column(l, cx, z, 1)?
+        let i = c.at(16, 16)
+        if c.height[i] > c.water[i].max(2.0) { return (cx, z) }
+    }
+    assert false
+    (x, z)
+}
+
+test "every ore a player needs lies within 80 blocks of any place on land" {
+    provide { std.tasks.PoolTasks, Stages } {
+        for start in [(1u64, 0i64, 0i64), (2, -150, 90), (3, 0, 0), (4, -150, 90)] {
+            let l = small_world(start.0)?
+            let (cx, cz) = landing(mut l, start.1, start.2)?
+            vein.engine.reach(mut l, cx - 2, cz - 2, 5, 5, 1)
+            let ids = [l.world.catalog.find_material(n.0) ?? 0 for n in NEEDED]
+            let found = [0u64; 7]
+            for i in 0..25i64 {
+                let c = vein.engine.column(l, cx - 2 + i % 5, cz - 2 + i / 5, 1)?
+                let top = c.height[c.at(16, 16)].to_i64()
+                for cy in (top - 480).div_floor(32)..=top.div_floor(32) {
+                    let cube = vein.Cube.new(c.cx, cy, c.cz, 1)
+                    if !vein.engine.cube(l, c, c.features, cy, mut cube)? { continue }
+                    for at in 0..cube.blocks.len() {
+                        let b = cube.blocks[at]
+                        if b <= vein.WATER { continue }
+                        for k in 0..7 {
+                            if ids[k] != b { continue }
+                            let ground = c.height[c.at(at % 32, at / 32 % 32)].to_i64()
+                            if ground - (cube.y + (at / 1024).to_i64()) <= NEEDED[k].1 { found[k] += 1 }
+                        }
+                    }
+                }
+            }
+            for n in found { assert n >= 200 }
+        }
+    }
+}
+
+test "deposits go on from one cube into the next" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let l = small()?
+        let (cx, cz) = landing(mut l, 0, 0)?
+        let c = vein.engine.column(l, cx, cz, 1)?
+        let top = c.height[c.at(16, 16)].to_i64().div_floor(32) - 2
+        let ore: u64 = 0
+        let joined: u64 = 0
+        let above = vein.Cube.new(cx, top, cz, 1)
+        let below = vein.Cube.new(cx, top, cz, 1)
+        for n in 0..40i64 {
+            assert vein.engine.cube(l, c, c.features, top - n, mut above)?
+            assert vein.engine.cube(l, c, c.features, top - n - 1, mut below)?
+            for at in 0..1024 {
+                let b = above.blocks[at]
+                if b == vein.AIR || l.world.catalog.materials[b.to_u64()].kind != .Ore { continue }
+                ore += 1
+                if below.blocks[31 * 1024 + at] == b { joined += 1 }
+            }
+        }
+        assert ore > 50 && joined * 3 > ore
+    }
+}

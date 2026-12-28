@@ -1,0 +1,79 @@
+namespace vein.render
+
+const REFERENCE: str = "tools/render/look.png"
+
+/// A bay, a round hill with an overhang and a white peak behind them.
+layer Shape: vein.Terrain {
+    fn declare(mut c: vein.Catalog) {
+        let turf = c.material("turf", .Soil, 0x6f8f43)
+        c.materials[turf.to_u64()].tint = true
+        c.biomes.push(vein.Biome { name: "field", color: 0x7da050, temperature: vein.Span { lo: 0.0, hi: 20.0 }, rain: vein.Span { lo: 0.0, hi: 2000.0 }, surface: "turf", filler: "turf" })
+    }
+    fn column(_: vein.World, _: vein.Atlas, mut c: vein.Column) {
+        for i in 0..c.height.len() {
+            let x = (c.x0 + (i % vein.COLUMN_SIDE).to_i64() * c.step).to_f32()
+            let z = (c.z0 + (i / vein.COLUMN_SIDE).to_i64() * c.step).to_f32()
+            let hill = 70.0 - (x - 40.0).abs().max((z + 120.0).abs()) * 0.8
+            let peak = 1500.0 - (x * x + (z + 3000.0) * (z + 3000.0)).sqrt()
+            c.height[i] = (x * 0.15).max(-30.0).min(12.0).max(hill).max(peak)
+            c.water[i] = 0.0
+            c.temperature[i] = 14.0 - c.height[i].max(0.0) * 0.015
+            c.rain[i] = 900.0
+        }
+        c.below = 40.0
+    }
+    fn density(_: vein.World, _: vein.Atlas, _: vein.Column, mut c: vein.Cube) {
+        for i in 0..c.density.len() {
+            let x = (c.x + (i % 32).to_i64() * c.step).to_f32() - 40.0
+            let y = (c.y + (i / 1024).to_i64() * c.step).to_f32() - 22.0
+            if x * x + y * y < 144.0 { c.density[i] = -1.0 }
+        }
+    }
+}
+layer NoPlanet: vein.Planet {}
+layer NoTectonics: vein.Tectonics {}
+layer NoGeology: vein.Geology {}
+layer NoClimate: vein.Climate {}
+layer NoErosion: vein.Erosion {}
+layer NoHydrology: vein.Hydrology {}
+layer NoSoil: vein.Soil {}
+layer NoBiomes: vein.Biomes {}
+layer NoCaves: vein.Caves {}
+layer NoMinerals: vein.Minerals {}
+layer NoVegetation: vein.Vegetation {}
+layer NoEcosystems: vein.Ecosystems {}
+layer NoCivilizations: vein.Civilizations {}
+layer NoStructures: vein.Structures {}
+bundle Plain = {
+    NoPlanet, NoTectonics, NoGeology, Shape, NoClimate, NoErosion, NoHydrology, NoSoil, NoBiomes, NoCaves,
+    NoMinerals, NoVegetation, NoEcosystems, NoCivilizations, NoStructures,
+}
+
+priv fn sample() -> image.Image needs { std.tasks.Tasks, vein.Pipeline } fails { vein.engine.BadSetting, vein.Unloaded } {
+    let small: Map<str, f32> = Map.new()
+    small.insert("world.realm", 4096.0)
+    let land = vein.Land.new(vein.engine.open("look", 3, small)?)
+    let eye = Camera { x: 10, z: 60, up: 12.0, look: 5.0, tilt: 4.0, far: 6000.0, detail: 200.0 }
+    draw(prepare(mut land, eye, 9.0 / 16.0)?, 256, 144, 2)
+}
+
+// After a change that is meant to be seen: VEIN_NEW_LOOK=1 blood test tools/render/look_tests.blood
+test "a camera picture looks as it did" {
+    provide { std.tasks.PoolTasks, std.sys.Host, Plain } {
+        let now = sample()?
+        if std.sys.Env.var("VEIN_NEW_LOOK").is_some() { std.sys.Fs.write(REFERENCE, image.png_encode(now)?)? }
+        let was = image.png_decode(std.sys.Fs.read(REFERENCE)?, image.Caps.default(), .Libpng)?
+        assert was.w == now.w && was.h == now.h
+        let changed: u64 = 0
+        for i in 0..now.pixels.len() { if (now.pixels[i].to_i64() - was.pixels[i].to_i64()).abs() > 6 { changed += 1 } }
+        assert changed * 200 < now.pixels.len()
+    }
+}
+
+test "a picture is the same on one thread and many" {
+    provide { Plain } {
+        let one = provide { std.tasks.Tasks.Deterministic } { sample()? }
+        let many = provide { std.tasks.PoolTasks } { sample()? }
+        assert one.pixels == many.pixels
+    }
+}

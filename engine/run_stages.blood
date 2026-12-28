@@ -1,0 +1,116 @@
+namespace vein.engine
+
+// Every stage at one scale, in the order of vein.Pipeline.
+
+priv fn declare_all(mut c: vein.Catalog) needs { vein.Pipeline } {
+    vein.Planet.declare(mut c)
+    vein.Tectonics.declare(mut c)
+    vein.Geology.declare(mut c)
+    vein.Terrain.declare(mut c)
+    vein.Climate.declare(mut c)
+    vein.Erosion.declare(mut c)
+    vein.Hydrology.declare(mut c)
+    vein.Soil.declare(mut c)
+    vein.Biomes.declare(mut c)
+    vein.Caves.declare(mut c)
+    vein.Minerals.declare(mut c)
+    vein.Vegetation.declare(mut c)
+    vein.Ecosystems.declare(mut c)
+    vein.Civilizations.declare(mut c)
+    vein.Structures.declare(mut c)
+}
+
+priv fn far_all(w: vein.World, mut a: vein.Atlas) needs { vein.Pipeline } {
+    vein.Planet.far(w, mut a)
+    vein.Tectonics.far(w, mut a)
+    vein.Geology.far(w, mut a)
+    vein.Terrain.far(w, mut a)
+    vein.Climate.far(w, mut a)
+    vein.Erosion.far(w, mut a)
+    vein.Hydrology.far(w, mut a)
+    vein.Soil.far(w, mut a)
+    vein.Biomes.far(w, mut a)
+    vein.Caves.far(w, mut a)
+    vein.Minerals.far(w, mut a)
+    vein.Vegetation.far(w, mut a)
+    vein.Ecosystems.far(w, mut a)
+    vein.Civilizations.far(w, mut a)
+    vein.Structures.far(w, mut a)
+}
+
+priv fn atlas_all(w: vein.World, mut a: vein.Atlas) needs { vein.Pipeline } {
+    vein.Planet.atlas(w, mut a)
+    vein.Tectonics.atlas(w, mut a)
+    vein.Geology.atlas(w, mut a)
+    vein.Terrain.atlas(w, mut a)
+    vein.Climate.atlas(w, mut a)
+    vein.Erosion.atlas(w, mut a)
+    vein.Hydrology.atlas(w, mut a)
+    vein.Soil.atlas(w, mut a)
+    vein.Biomes.atlas(w, mut a)
+    vein.Caves.atlas(w, mut a)
+    vein.Minerals.atlas(w, mut a)
+    vein.Vegetation.atlas(w, mut a)
+    vein.Ecosystems.atlas(w, mut a)
+    vein.Civilizations.atlas(w, mut a)
+    vein.Structures.atlas(w, mut a)
+}
+
+/// Stages up to Hydrology move the ground, so slope is measured after them.
+priv fn ground_all(w: vein.World, a: vein.Atlas, mut c: vein.Column) needs { vein.Pipeline } {
+    vein.Planet.column(w, a, mut c)
+    vein.Tectonics.column(w, a, mut c)
+    vein.Geology.column(w, a, mut c)
+    vein.Terrain.column(w, a, mut c)
+    vein.Climate.column(w, a, mut c)
+    vein.Erosion.column(w, a, mut c)
+    vein.Hydrology.column(w, a, mut c)
+}
+
+priv fn cover_all(w: vein.World, a: vein.Atlas, mut c: vein.Column) needs { vein.Pipeline } {
+    vein.Soil.column(w, a, mut c)
+    vein.Biomes.column(w, a, mut c)
+    cover_ground(w, mut c)
+    vein.Caves.column(w, a, mut c)
+    vein.Minerals.column(w, a, mut c)
+    vein.Vegetation.column(w, a, mut c)
+    vein.Ecosystems.column(w, a, mut c)
+    vein.Civilizations.column(w, a, mut c)
+    vein.Structures.column(w, a, mut c)
+}
+
+priv fn density_all(w: vein.World, a: vein.Atlas, c: vein.Column, mut cube: vein.Cube) needs { vein.Pipeline } {
+    vein.Planet.density(w, a, c, mut cube)
+    vein.Tectonics.density(w, a, c, mut cube)
+    vein.Geology.density(w, a, c, mut cube)
+    vein.Terrain.density(w, a, c, mut cube)
+    vein.Climate.density(w, a, c, mut cube)
+    vein.Erosion.density(w, a, c, mut cube)
+    vein.Hydrology.density(w, a, c, mut cube)
+    vein.Soil.density(w, a, c, mut cube)
+    vein.Biomes.density(w, a, c, mut cube)
+    vein.Caves.density(w, a, c, mut cube)
+    vein.Minerals.density(w, a, c, mut cube)
+    vein.Vegetation.density(w, a, c, mut cube)
+    vein.Ecosystems.density(w, a, c, mut cube)
+    vein.Civilizations.density(w, a, c, mut cube)
+    vein.Structures.density(w, a, c, mut cube)
+}
+
+priv fn blocks_all(w: vein.World, a: vein.Atlas, c: vein.Column, near: [vein.Feature], mut cube: vein.Cube) needs { vein.Pipeline } {
+    vein.Planet.blocks(w, a, c, near, mut cube)
+    vein.Tectonics.blocks(w, a, c, near, mut cube)
+    vein.Geology.blocks(w, a, c, near, mut cube)
+    vein.Terrain.blocks(w, a, c, near, mut cube)
+    vein.Climate.blocks(w, a, c, near, mut cube)
+    vein.Erosion.blocks(w, a, c, near, mut cube)
+    vein.Hydrology.blocks(w, a, c, near, mut cube)
+    vein.Soil.blocks(w, a, c, near, mut cube)
+    vein.Biomes.blocks(w, a, c, near, mut cube)
+    vein.Caves.blocks(w, a, c, near, mut cube)
+    vein.Minerals.blocks(w, a, c, near, mut cube)
+    vein.Vegetation.blocks(w, a, c, near, mut cube)
+    vein.Ecosystems.blocks(w, a, c, near, mut cube)
+    vein.Civilizations.blocks(w, a, c, near, mut cube)
+    vein.Structures.blocks(w, a, c, near, mut cube)
+}

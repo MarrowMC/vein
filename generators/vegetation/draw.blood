@@ -1,0 +1,76 @@
+namespace vein.vegetation
+
+@budget(max_heap_allocs: 0)
+priv fn draw(w: vein.World, c: vein.Column, near: [vein.Feature], mut cube: vein.Cube) {
+    for f in near {
+        if f.kind is .Plant { draw_large(w, w.catalog.shapes[look_of(w.catalog.plants[f.item.to_u64()], f.key).to_u64()], f, mut cube) }
+    }
+    if c.step == 1 && c.grown > 0.0 { draw_small(w, c, mut cube) }
+}
+
+priv fn draw_large(w: vein.World, s: vein.Shape, f: vein.Feature, mut cube: vein.Cube) {
+    let wide = 32 * cube.step
+    let from = std.num.max(cube.y - f.low, 0)
+    let to = std.num.min(cube.y + wide - f.low, s.layers.len().to_i64() - 1)
+    let way = if s.turns { f.key >> 8 } else { 0 }
+    if from >= to { return }
+    for i in s.layers[from.to_u64()].to_u64()..s.layers[to.to_u64()].to_u64() {
+        let p = s.parts[i]
+        let a = if way & 1 != 0 { 0 - p.x.to_i64() } else { p.x.to_i64() }
+        let b = if way & 2 != 0 { 0 - p.z.to_i64() } else { p.z.to_i64() }
+        let x = f.x + (if way & 4 != 0 { b } else { a }) - cube.x
+        let z = f.z + (if way & 4 != 0 { a } else { b }) - cube.z
+        if x < 0 || x >= wide || z < 0 || z >= wide { continue }
+        let y = f.y + p.y.to_i64() - cube.y
+        let at = cube.at((x / cube.step).to_u64(), (y / cube.step).to_u64(), (z / cube.step).to_u64())
+        let there = cube.blocks[at]
+        let free = match w.catalog.materials[p.material.to_u64()].kind {
+            .Leaf | .Plant | .Loose => there == vein.AIR
+            _ => gives_way(w, there, p.y < 0)
+        }
+        if free { cube.blocks[at] = p.material }
+    }
+}
+
+/// Wood and stone push aside what is soft. Only below the ground they stand on do they push into soil.
+@inline
+priv fn gives_way(w: vein.World, there: u16, sunk: bool) -> bool {
+    if there == vein.AIR || there == vein.WATER { return true }
+    match w.catalog.materials[there.to_u64()].kind {
+        .Leaf | .Plant => true
+        .Soil | .Loose => sunk
+        _ => false
+    }
+}
+
+/// One stalk on each point that has one. Under water it fills only water, on land only air.
+priv fn draw_small(w: vein.World, c: vein.Column, mut cube: vein.Cube) {
+    for z in 0..32 {
+        for x in 0..32 {
+            let at = c.at(x, z)
+            if c.small[at] == 0 { continue }
+            let shape = c.small[at].to_u64() - 1
+            let floats = w.catalog.shapes[shape].floats
+            let foot = c.stand(at, floats) - cube.y
+            if foot >= 32 { continue }
+            let into = if (foot + cube.y).to_f32() + 0.5 < c.water[at] { vein.WATER } else { vein.AIR }
+            // Where a cave opens in the ground there is nothing to stand on.
+            if foot > 0 {
+                let under = cube.blocks[cube.at(x, (foot - 1).to_u64(), z)]
+                if under == vein.AIR || (under == vein.WATER && !floats) { continue }
+            }
+            stalk(w.catalog.shapes[shape], x, foot, z, into, mut cube)
+        }
+    }
+}
+
+priv fn stalk(s: vein.Shape, x: u64, foot: i64, z: u64, into: u16, mut cube: vein.Cube) {
+    for p in s.parts {
+        let y = foot + p.y.to_i64()
+        if y < 0 { continue }
+        if y >= 32 { return }
+        let i = cube.at(x, y.to_u64(), z)
+        if cube.blocks[i] != into { return }
+        cube.blocks[i] = p.material
+    }
+}

@@ -1,0 +1,217 @@
+namespace vein.compatibility
+
+/// Ground that a mod's surface rules put somewhere. In a list of them, the first that fits wins.
+priv struct Layer { block: str, at: Place }
+
+/// Where a rule holds. `known` is what the rules around it already say about each noise.
+priv struct Place {
+    patch: vein.Span = vein.Span { lo: 0.0, hi: 1.0 }
+    slope: vein.Span = vein.Span { lo: 0.0, hi: 0.75 }
+    over_water: vein.Span = vein.Span { lo: -100000.0, hi: 100000.0 }
+    temperature: vein.Span = vein.Span { lo: -2.0, hi: 1000.0 }
+    known: Map<str, vein.Span> = Map.new()
+}
+
+/// A condition cuts a place in two. A part that is `.None` is empty.
+priv struct Cut { yes: Option<Place>, no: Option<Place> }
+
+/// One reading of the rules: for one biome, at one depth in blocks below the top.
+priv struct Reading { biome: str, depth: i64, layers: Vec<Layer> = [] }
+
+/// Further from the water than any ground.
+const HIGH: f32 = 100000.0
+/// Blocks from the bottom of a Minecraft world to its sea.
+const SEA: f32 = 63.0
+/// Usual depth of soil in Minecraft, in blocks.
+const SOIL_DEPTH: i64 = 3
+/// Usual spread of a Minecraft noise whose octaves have an amplitude of 1.
+const NOISE_SPREAD: f32 = 0.3
+/// Rules only ask for the difference to a neighbour, so this is where a slope counts as steep.
+const STEEP: f32 = 0.75
+
+/// What the rules put on this biome at a depth, first choice first.
+priv fn layers_of(mut p: Pack, roots: [str], biome: str, depth: i64) -> Reading {
+    let r = Reading { biome: biome.clone(), depth }
+    let at = Place {}
+    for root in roots { if p.follow(root, mut r, mut at) { break } }
+    r
+}
+
+/// The layer that leaves no dry ground open together with those before it: the usual ground of the biome.
+priv fn usual_of(layers: [Layer]) -> Option<u64> {
+    for i in 0..layers.len() {
+        let open: f32 = 1.0
+        for _ in 0..=i { for l in layers[..i + 1] { if l.at.is_usual() && l.at.patch.hi >= open { open = open.min(l.at.patch.lo) } } }
+        if open <= 0.0 { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether nothing but a noise keeps this place from all dry land.
+priv fn Place.is_usual(at: Place) -> bool {
+    at.slope.lo <= 0.0 && at.over_water.lo <= 1.0 && at.over_water.hi >= HIGH && at.temperature.hi >= 1000.0
+}
+
+/// Follows a rule by its id. True when nothing of the place is left for the next rule.
+priv fn Pack.follow(mut p: Pack, id: str, mut r: Reading, mut at: Place) -> bool {
+    let .Some(file) = file_of(p, "lithostitched/surface_rule", id) else {
+        p.note(id, "no such surface rule")
+        return false
+    }
+    p.lay(std.json.Cursor.new(file), mut r, mut at) catch { std.json.Bad { .. } => {
+        p.note(id, "a surface rule Vein cannot read")
+        false
+    } }
+}
+
+/// Reads one rule and takes what it covers out of the place.
+priv fn Pack.lay(mut p: Pack, c: std.json.Cursor, mut r: Reading, mut at: Place) -> bool fails { std.json.Bad } {
+    let kind = c.str_or("type", "")?
+    match kind {
+        "minecraft:block" => {
+            r.layers.push(Layer { block: state_name(c.field("result_state")?)?, at: at.clone() })
+            true
+        }
+        "minecraft:sequence" => {
+            let all = c.field("sequence")?
+            while all.next_elem()? is .Some(one) { if p.lay(one, mut r, mut at)? { return true } }
+            false
+        }
+        "lithostitched:reference" => {
+            for id in strings(c.field("rules")?)? { if p.follow(id, mut r, mut at) { return true } }
+            false
+        }
+        "minecraft:condition" => {
+            let question = c.field("if_true")?
+            if question.str_or("type", "")? != "lithostitched:any_of" { return p.lay_if(question, c.field("then_run")?, mut r, mut at)? }
+            let all = question.field("conditions")?
+            while all.next_elem()? is .Some(one) { if p.lay_if(one, c.field("then_run")?, mut r, mut at)? { return true } }
+            false
+        }
+        _ => {
+            if c.opt_field("on_enabled")? is .Some(on) { return p.lay(on, mut r, mut at)? }
+            p.note(kind, "a kind of surface rule Vein does not know")
+            false
+        }
+    }
+}
+
+priv fn Pack.lay_if(mut p: Pack, question: std.json.Cursor, then: std.json.Cursor, mut r: Reading, mut at: Place) -> bool fails { std.json.Bad } {
+    let cut = p.cut(question, r, at)?
+    let .Some(inside) = cut.yes else { return false }
+    if !p.lay(then, mut r, mut inside)? { return false }
+    let .Some(rest) = cut.no else { return true }
+    at = rest
+    false
+}
+
+priv fn Pack.cut(mut p: Pack, c: std.json.Cursor, r: Reading, at: Place) -> Cut fails { std.json.Bad } {
+    let kind = c.str_or("type", "")?
+    match kind {
+        "minecraft:biome" => all_or_none(p.has_biome(c.field("biome_is")?, r.biome)?, at)
+        "lithostitched:biome" => all_or_none(p.has_biome(c.field("biomes")?, r.biome)?, at)
+        "minecraft:above_preliminary_surface" => all_or_none(true, at)
+        "minecraft:vertical_gradient" => all_or_none(false, at)
+        "minecraft:hole" => all_or_none(false, at)
+        "minecraft:stone_depth" => {
+            let soil = if c.bool_or("add_surface_depth", false)? { SOIL_DEPTH } else { 0 }
+            let deepest = c.i64_or("offset", 0)? + soil + c.i64_or("secondary_depth_range", 0)?
+            all_or_none(c.str_or("surface_type", "floor")? == "floor" && r.depth <= deepest, at)
+        }
+        "minecraft:not" => {
+            let cut = p.cut(c.field("invert")?, r, at)?
+            Cut { yes: cut.no, no: cut.yes }
+        }
+        "lithostitched:all_of" => p.cut_all(c.field("conditions")?, r, at)?
+        "minecraft:noise_threshold" => at.by_noise(c.field("noise")?.as_str()?, c.field("min_threshold")?.as_f64()?, c.field("max_threshold")?.as_f64()?)
+        "minecraft:water" => at.above_water(c.i64_or("offset", 0)?.to_f32())
+        "minecraft:y_above" => {
+            if c.field("anchor")?.opt_f64("absolute")? is .Some(y) { return at.above_water(y.to_f32() - SEA) }
+            all_or_none(true, at)
+        }
+        "minecraft:steep" => at.steep()
+        "lithostitched:slope" => at.steep()
+        "minecraft:temperature" => {
+            let cold = at.clone()
+            cold.temperature = vein.Span { lo: -1000.0, hi: 0.0 }
+            Cut { yes: .Some(cold), no: .Some(at.clone()) }
+        }
+        _ => {
+            p.note(kind, "a condition in surface rules that Vein does not know, taken as never true")
+            all_or_none(false, at)
+        }
+    }
+}
+
+/// When several conditions cut, what they leave is not one place. The whole then stays, which is right because the first
+/// ground that fits wins.
+priv fn Pack.cut_all(mut p: Pack, all: std.json.Cursor, r: Reading, at: Place) -> Cut fails { std.json.Bad } {
+    let inside = at.clone()
+    let no: Option<Place> = .None
+    let cuts: u64 = 0
+    let rest = all
+    while rest.next_elem()? is .Some(one) {
+        let cut = p.cut(one, r, inside)?
+        let .Some(yes) = cut.yes else { return all_or_none(false, at) }
+        if cut.no is .Some(outside) {
+            cuts += 1
+            no = .Some(outside)
+        }
+        inside = yes
+    }
+    Cut { yes: .Some(inside), no: if cuts > 1 { .Some(at.clone()) } else { no } }
+}
+
+priv fn Pack.has_biome(p: Pack, c: std.json.Cursor, biome: str) -> bool fails { std.json.Bad } {
+    let want = strings(c)?
+    want.any { w => w == biome || w.starts_with("#") && tagged(p, "worldgen/biome", w[1..], biome) }
+}
+
+priv fn all_or_none(yes: bool, at: Place) -> Cut {
+    if yes { Cut { yes: .Some(at.clone()), no: .None } } else { Cut { yes: .None, no: .Some(at.clone()) } }
+}
+
+/// Gives the part of a noise above a threshold the upper part of the patches, by how much ground it usually takes.
+priv fn Place.by_noise(at: Place, noise: str, min: f64, max: f64) -> Cut {
+    let known = at.known.lookup(noise) ?? vein.Span { lo: -100.0, hi: 100.0 }
+    let lo = min.max(-100.0).to_f32().max(known.lo)
+    let hi = max.min(100.0).to_f32().min(known.hi)
+    if lo >= hi { return all_or_none(false, at) }
+    if lo <= known.lo && hi >= known.hi { return all_or_none(true, at) }
+    let share = ((under(hi) - under(lo)) / (under(known.hi) - under(known.lo)).max(0.0001)).min(1.0)
+    let middle = at.patch.hi - (at.patch.hi - at.patch.lo) * share
+    let yes = at.clone()
+    yes.patch.lo = middle
+    yes.known.insert(noise.clone(), vein.Span { lo, hi })
+    let no = at.clone()
+    no.patch.hi = middle
+    if hi >= known.hi { no.known.insert(noise.clone(), vein.Span { lo: known.lo, hi: lo }) }
+    Cut { yes: .Some(yes), no: .Some(no) }
+}
+
+/// The part of a noise that lies below `v`, close to that of a bell curve.
+priv fn under(v: f32) -> f32 {
+    let x = v / NOISE_SPREAD * 0.8
+    0.5 + 0.5 * x / (1.0 + x * x).sqrt()
+}
+
+priv fn Place.above_water(at: Place, y: f32) -> Cut {
+    if y <= at.over_water.lo { return all_or_none(true, at) }
+    if y >= at.over_water.hi { return all_or_none(false, at) }
+    let yes = at.clone()
+    yes.over_water.lo = y
+    let no = at.clone()
+    no.over_water.hi = y
+    Cut { yes: .Some(yes), no: .Some(no) }
+}
+
+priv fn Place.steep(at: Place) -> Cut {
+    let yes = at.clone()
+    yes.slope = vein.Span { lo: STEEP, hi: 100.0 }
+    Cut { yes: .Some(yes), no: .Some(at.clone()) }
+}
+
+/// Whether the middle of this place lies in that one.
+priv fn lies_within(at: Place, other: Place) -> bool {
+    other.patch.holds((at.patch.lo + at.patch.hi) * 0.5) && other.over_water.holds(at.over_water.lo.max(0.0).min(at.over_water.hi))
+}

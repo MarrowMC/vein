@@ -1,0 +1,32 @@
+namespace vein.engine
+
+/// Picks what lies on top of each point. One patchy pattern, grainy from block to block, roughens every edge, so slopes
+/// and snow lines do not follow clean contours.
+@budget(max_heap_allocs: 0)
+priv fn cover_ground(w: vein.World, mut c: vein.Column) {
+    if w.grounds.is_empty() { return }
+    let patch = [0.0f32; 1600]
+    vein.Noise { stream: w.stream("ground.patch"), period: w.knob("world.patch_size"), octaves: 3 }
+        .fill_smooth(mut patch, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    let grain = w.stream("ground.grain")
+    for i in 0..vein.COLUMN_AREA {
+        let x = c.x0 + (i % vein.COLUMN_SIDE).to_i64() * c.step
+        let z = c.z0 + (i / vein.COLUMN_SIDE).to_i64() * c.step
+        let p = share_of(patch[i] + vein.between(grain.at2(x, z), -0.09, 0.09))
+        let rough = p - 0.5
+        let over = c.height[i] - c.water[i].max(0.0) + rough * 2.0
+        for g in w.grounds[c.biome[i].to_u64()] {
+            if g.fits(c.slope[i] + rough * 0.4, c.temperature[i] + rough * 2.0, over, p) {
+                c.top[i] = g.top
+                c.under[i] = g.under
+                break
+            }
+        }
+    }
+}
+
+/// Turns noise into a number from 0 to 1 that is about as likely to be anywhere in that range.
+priv fn share_of(v: f32) -> f32 {
+    let x = v * 5.0
+    0.5 + 0.5 * x / (1.0 + x * x).sqrt()
+}

@@ -1,0 +1,4 @@
+namespace vein.civilizations
+
+/// Does nothing yet.
+pub layer Stage: vein.Civilizations {}

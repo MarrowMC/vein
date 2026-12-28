@@ -1,0 +1,96 @@
+namespace vein.terrain
+
+/// The noise one row of land is built from, one value for each point. Kept from row to row.
+pub struct Fields {
+    pub dx: Vec<f32>
+    pub dz: Vec<f32>
+    pub valley: Vec<f32>
+    pub crest: Vec<f32>
+    pub spur: Vec<f32>
+    pub rib: Vec<f32>
+    pub tall: Vec<f32>
+    pub hill: Vec<f32>
+    pub step: Vec<f32>
+    pub broad: Vec<f32>
+    pub canyon: Vec<f32>
+    pub side: Vec<f32>
+    pub odd: Vec<f32>
+    pub abyss: Vec<f32>
+    pub country: Vec<Country>
+    priv regions: Countries
+}
+
+/// Room for rows of `wide` points.
+pub fn Fields.new(w: vein.World, wide: u64) -> Fields {
+    Fields {
+        dx: std.Vec.filled<f32>(wide, 0.0)
+        dz: std.Vec.filled<f32>(wide, 0.0)
+        valley: std.Vec.filled<f32>(wide, 0.0)
+        crest: std.Vec.filled<f32>(wide, 0.0)
+        spur: std.Vec.filled<f32>(wide, 0.0)
+        rib: std.Vec.filled<f32>(wide, 0.0)
+        tall: std.Vec.filled<f32>(wide, 0.0)
+        hill: std.Vec.filled<f32>(wide, 0.0)
+        step: std.Vec.filled<f32>(wide, 0.0)
+        broad: std.Vec.filled<f32>(wide, 0.0)
+        canyon: std.Vec.filled<f32>(wide, 0.0)
+        side: std.Vec.filled<f32>(wide, 0.0)
+        odd: std.Vec.filled<f32>(wide, 0.0)
+        abyss: std.Vec.filled<f32>(wide, 0.0)
+        country: std.Vec.filled<Country>(wide, Country {})
+        regions: Countries.new(w)
+    }
+}
+
+/// How far borders between regions wander, in blocks.
+const WIND: f32 = 34000.0
+
+/// Works out what `row` can use of the row that starts at (`x`, `z`), and leaves the rest as it was.
+pub fn Fields.fill(mut f: Fields, w: vein.World, p: Plan, row: [Place], x: i64, z: i64, step: i64) {
+    let s = p.scale
+    let wide = row.len()
+    vein.Noise { stream: w.stream("terrain.bend_x"), period: 9000.0 * s, octaves: 5, gain: 0.5 }.fill2(mut f.dx, wide, x, z, step)
+    vein.Noise { stream: w.stream("terrain.bend_z"), period: 9000.0 * s, octaves: 5, gain: 0.5 }.fill2(mut f.dz, wide, x, z, step)
+    vein.Noise { stream: w.stream("terrain.tallness"), period: 26000.0 * s, octaves: 2 }.fill2(mut f.tall, wide, x, z, step)
+    vein.Noise { stream: w.stream("terrain.broad"), period: 44000.0, octaves: 3 }.fill2(mut f.broad, wide, x, z, step)
+    let land = false
+    let belt = false
+    let vent = false
+    let coast = false
+    let deep = false
+    let stepped = false
+    let dry = false
+    for i in 0..wide {
+        f.dx[i] *= 5600.0 * s
+        f.dz[i] *= 5600.0 * s
+        let g = row[i]
+        if g.land > -0.2 {
+            // Broad noise winds the borders between regions.
+            let east = (f.dx[i] + f.tall[i] * WIND).to_f64()
+            let south = (f.dz[i] + f.broad[i] * WIND).to_f64()
+            f.country[i] = f.regions.at((x + i.to_i64() * step).to_f64() + east, z.to_f64() + south)
+        }
+        let c = f.country[i]
+        land = land || g.land > 0.0
+        belt = belt || (g.land > -0.12 && g.push.max(c.range) > 0.1)
+        vent = vent || g.vent > 0.0
+        coast = coast || g.land > -0.2
+        deep = deep || g.land < -0.3
+        stepped = stepped || (g.land > 0.0 && c.steps > 0.0)
+        dry = dry || (g.land > 0.0 && c.dry > 0.0)
+    }
+    if belt {
+        vein.Noise { stream: w.stream("terrain.valleys"), period: 15000.0 * s, octaves: 3, gain: 0.3 }.bend2(mut f.valley, wide, f.dx, f.dz, x, z, step)
+        vein.Noise { stream: w.stream("terrain.crests"), period: 4800.0 * s }.bend2(mut f.crest, wide, f.dx, f.dz, x, z, step)
+        vein.Noise { stream: w.stream("terrain.spurs"), period: 2200.0 * s }.bend2(mut f.spur, wide, f.dx, f.dz, x, z, step)
+        vein.Noise { stream: w.stream("terrain.ribs"), period: 1050.0 * s }.bend2(mut f.rib, wide, f.dx, f.dz, x, z, step)
+    }
+    if land { vein.Noise { stream: w.stream("terrain.hills"), period: 3600.0, octaves: 5, gain: 0.42 }.fill2(mut f.hill, wide, x, z, step) }
+    if coast || vent { vein.Noise { stream: w.stream("terrain.odd"), period: 21000.0, octaves: 5, gain: 0.45 }.fill2(mut f.odd, wide, x, z, step) }
+    if deep { vein.Noise { stream: w.stream("terrain.abyss"), period: 7000.0, octaves: 5 }.bend2(mut f.abyss, wide, f.dx, f.dz, x, z, step) }
+    if stepped { vein.Noise { stream: w.stream("terrain.steps"), period: 24000.0 * s, octaves: 7, gain: 0.45 }.bend2(mut f.step, wide, f.dx, f.dz, x, z, step) }
+    if dry {
+        vein.Noise { stream: w.stream("terrain.canyons"), period: 19000.0 * s, octaves: 5, gain: 0.42 }.bend2(mut f.canyon, wide, f.dx, f.dz, x, z, step)
+        vein.Noise { stream: w.stream("terrain.side_canyons"), period: 6200.0 * s, octaves: 4, gain: 0.42 }.bend2(mut f.side, wide, f.dx, f.dz, x, z, step)
+    }
+}

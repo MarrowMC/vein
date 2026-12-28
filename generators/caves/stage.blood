@@ -1,0 +1,4 @@
+namespace vein.caves
+
+/// Does nothing yet.
+pub layer Stage: vein.Caves {}

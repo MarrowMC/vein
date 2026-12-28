@@ -1,0 +1,130 @@
+namespace vein.compatibility
+
+/// Draws a tree from its settings. None, with a note, when a part of it is of a kind nobody knows.
+priv fn grow_tree(mut p: Pack, c: std.json.Cursor, dice: Dice) -> Option<Drawing> needs { Growth } fails { std.json.Bad } {
+    let d = Drawing { dice: Dice { stream: dice.stream } }
+    d.wood = palette_of(mut p, c.field("trunk_provider")?)?
+    d.leaves = palette_of(mut p, c.field("foliage_provider")?)?
+    let trunk = c.field("trunk_placer")?
+    d.tall = if trunk.opt_field("height")? is .Some(h) { d.dice.sample(h)? } else {
+        trunk.i64_or("base_height", 5)? + d.dice.below(trunk.i64_or("height_rand_a", 0)? + 1) + d.dice.below(trunk.i64_or("height_rand_b", 0)? + 1)
+    }
+    let kind = trunk.str_or("type", "")?
+    if !draw_trunk(kind, mut d) && !Growth.draw(.Trunk, kind, trunk, mut d)? {
+        p.note(kind, "a kind of trunk Vein does not draw yet, its trees are left out")
+        return .None
+    }
+    let crown = c.field("foliage_placer")?
+    let kind = crown.str_or("type", "")?
+    if !draw_crown(kind, crown, mut d)? && !Growth.draw(.Crown, kind, crown, mut d)? {
+        p.note(kind, "a kind of tree crown Vein does not draw yet, its trees are left out")
+        return .None
+    }
+    if c.opt_field("decorators")? is .Some(all) {
+        while all.next_elem()? is .Some(one) {
+            let kind = one.str_or("type", "")?
+            if !Growth.draw(.Extra, kind, one, mut d)? { p.note(kind, "a detail of trees Vein does not draw yet, the trees stand without it") }
+        }
+    }
+    .Some(d)
+}
+
+priv fn draw_trunk(kind: str, mut d: Drawing) -> bool {
+    match kind {
+        "minecraft:straight_trunk_placer" => {
+            for y in 0..d.tall { d.log(0, y, 0, "y") }
+            d.ends.push(End { x: 0, y: d.tall, z: 0 })
+        }
+        "minecraft:fancy_trunk_placer" => d.spread_trunk()
+        "minecraft:forking_trunk_placer" => d.forked_trunk()
+        _ => return false
+    }
+    true
+}
+
+/// A trunk with a limb to a cloud of leaves on nearly every height, longest in the middle.
+priv fn Drawing.spread_trunk(mut d: Drawing) {
+    let h = d.tall + 2
+    let top = (h.to_f32() * 0.618).to_i64()
+    d.limb(End { x: 0, y: 0, z: 0 }, End { x: 0, y: top, z: 0 })
+    d.ends.push(End { x: 0, y: h - 5, z: 0 })
+    let half = h.to_f32() * 0.5
+    for y in (h.to_f32() * 0.3).ceil().to_i64()..=h - 5 {
+        let off = half - y.to_f32()
+        let far = (half * half - off * off).max(0.0).sqrt() * 0.5 * (d.dice.next() + 0.328)
+        let way = d.dice.next() * 6.283
+        let end = End { x: (far * way.sin() + 0.5).floor().to_i64(), y: y - 1, z: (far * way.cos() + 0.5).floor().to_i64() }
+        let from = std.num.min((end.y.to_f32() - (end.x * end.x + end.z * end.z).to_f32().sqrt() * 0.381).to_i64(), top)
+        if from.to_f32() < h.to_f32() * 0.2 { continue }
+        d.limb(End { x: 0, y: from, z: 0 }, end)
+        d.ends.push(end)
+    }
+}
+
+/// A trunk that bends one way near its top, often with a second limb the other way.
+priv fn Drawing.forked_trunk(mut d: Drawing) {
+    let ways = [(1i64, 0i64), (0i64, 1i64), (-1i64, 0i64), (0i64, -1i64)]
+    let first = d.dice.below(4)
+    let second = d.dice.below(4)
+    let bend = d.tall - d.dice.below(4) - 1
+    let steps = 3 - d.dice.below(3)
+    let x: i64 = 0
+    let z: i64 = 0
+    for y in 0..d.tall {
+        if y >= bend && y < bend + steps {
+            x += ways[first.to_u64()].0
+            z += ways[first.to_u64()].1
+        }
+        d.log(x, y, z, "y")
+    }
+    d.ends.push(End { x, y: d.tall, z, wide: 1 })
+    if first == second { return }
+    let from = std.num.max(bend - d.dice.below(2) - 1, 1)
+    let n = 1 + d.dice.below(3)
+    for i in 1..=n { d.log(ways[second.to_u64()].0 * i, from + i, ways[second.to_u64()].1 * i, "y") }
+    d.ends.push(End { x: ways[second.to_u64()].0 * n, y: from + n + 1, z: ways[second.to_u64()].1 * n })
+}
+
+priv fn draw_crown(kind: str, c: std.json.Cursor, mut d: Drawing) -> bool fails { std.json.Bad } {
+    let ends = d.ends.clone()
+    for e in ends {
+        let r = if c.opt_field("radius")? is .Some(v) { d.dice.sample(v)? + e.wide } else { e.wide }
+        let top = if c.opt_field("offset")? is .Some(v) { d.dice.sample(v)? } else { 0 }
+        let deep = if c.opt_field("height")? is .Some(v) { d.dice.sample(v)? } else { 0 }
+        match kind {
+            "minecraft:blob_foliage_placer" => {
+                for i in 0..=deep { d.square(e, top - i, std.num.max(r - 1 - (top - i) / 2, 0), if top == i { 0.0 } else { 0.5 }) }
+            }
+            "minecraft:bush_foliage_placer" => { for i in 0..=deep { d.square(e, top - i, std.num.max(r - 1 - top + i, 0), 0.5) } }
+            "minecraft:fancy_foliage_placer" => { for i in 0..=deep { d.disc(e, top - i, (r + if i == 0 || i == deep { 0 } else { 1 }).to_f32()) } }
+            "minecraft:acacia_foliage_placer" => {
+                d.square(e, top - 1, r, 0.0)
+                d.diamond(e, top, r)
+            }
+            "minecraft:pine_foliage_placer" => {
+                let most = r + d.dice.below(d.tall - deep + 1)
+                let now: i64 = 0
+                for i in 0..=deep {
+                    d.square(e, top - i, now, 0.0)
+                    if now >= 1 && i + 1 == deep { now -= 1 } else if now < most { now += 1 }
+                }
+            }
+            "minecraft:spruce_foliage_placer" => {
+                let bare = d.dice.sample(c.field("trunk_height")?)?
+                let now = d.dice.below(2)
+                let most: i64 = 1
+                let least: i64 = 0
+                for i in 0..=top + std.num.max(d.tall - bare, 4) {
+                    d.square(e, top - i, now, 0.0)
+                    if now < most { now += 1 } else {
+                        now = least
+                        least = 1
+                        most = std.num.min(most + 1, r)
+                    }
+                }
+            }
+            _ => return false
+        }
+    }
+    true
+}

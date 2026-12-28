@@ -1,0 +1,140 @@
+namespace vein.terrain
+
+/// How many layers a cube has with its head.
+const LAYERS: u64 = 48
+
+/// Blocks a face may bulge out or be hollowed in.
+const LEAN: i64 = 4
+
+/// The rings around each point, one after the other: how much higher the highest ground on each is than on the ring before
+/// it, and how much lower the lowest. 0 wherever it is not steep. A face that moves `n` rings sideways takes on the first
+/// `n` of them, so nothing floats and no slit opens.
+@derive(Copy) priv struct Hang { up: [f32; 6400], down: [f32; 6400], rings: u64 }
+
+/// Circles of up to `LEAN` blocks around each point a cube can hold.
+priv fn hang_of(c: vein.Column) -> Hang {
+    let out = Hang { up: [0.0f32; 6400], down: [0.0f32; 6400], rings: (LEAN / c.step).to_u64() }
+    let side = vein.COLUMN_SIDE
+    let high = [0.0f32; 1600]
+    for i in 0..1600 { high[i] = c.height[i] }
+    let low = high
+    for n in 0..out.rings {
+        let higher = reach_out(high, n + 1, 1.0)
+        let lower = reach_out(low, n + 1, -1.0)
+        for i in 0..200 {
+            std.simd.f32x8.store_slice(at8(higher, i * 8) - at8(high, i * 8), mut out.up, n * 1600 + i * 8)
+            std.simd.f32x8.store_slice(at8(low, i * 8) - at8(lower, i * 8), mut out.down, n * 1600 + i * 8)
+        }
+        high = higher
+        low = lower
+    }
+    let run = f8(1.0 / (2 * LEAN).to_f32())
+    for k in 4..side - 4 {
+        for from in [4u64, 12, 20, 28] {
+            let much = ease8(0.7, 1.3, (at8(high, k * side + from) - at8(low, k * side + from)) * run)
+            for n in 0..out.rings {
+                let at = n * 1600 + k * side + from
+                std.simd.f32x8.store_slice(at8(out.up, at) * much, mut out.up, at)
+                std.simd.f32x8.store_slice(at8(out.down, at) * much, mut out.down, at)
+            }
+        }
+    }
+    out
+}
+
+/// What the first `far` rings around 8 points add up to.
+@inline priv fn Hang.sum(h: Hang, grid: [f32; 6400], at: u64, far: simd<f32, 8>) -> simd<f32, 8> {
+    let all = f8(0.0)
+    for n in 0..h.rings { all = all + at8(grid, n * 1600 + at) * unit8(far - f8(n.to_f32())) }
+    all
+}
+
+/// The highest of each point and those beside it, or with `way` -1 the lowest. Every other ring takes in the corners too,
+/// which keeps the circles round. Right for points at least `ring` in from the edge.
+priv fn reach_out(grid: [f32; 1600], ring: u64, way: f32) -> [f32; 1600] {
+    let out = grid
+    let side = vein.COLUMN_SIDE
+    let w = f8(way)
+    for k in ring..side - ring {
+        let from = ring
+        while from < side - ring {
+            let at = k * side + std.num.min(from, side - ring - 8)
+            let best = std.simd.f32x8.max(at8(grid, at) * w, std.simd.f32x8.max(at8(grid, at - 1) * w, at8(grid, at + 1) * w))
+            best = std.simd.f32x8.max(best, std.simd.f32x8.max(at8(grid, at - side) * w, at8(grid, at + side) * w))
+            if ring % 2 == 0 {
+                best = std.simd.f32x8.max(best, std.simd.f32x8.max(at8(grid, at - side - 1) * w, at8(grid, at - side + 1) * w))
+                best = std.simd.f32x8.max(best, std.simd.f32x8.max(at8(grid, at + side - 1) * w, at8(grid, at + side + 1) * w))
+            }
+            std.simd.f32x8.store_slice(best * w, mut out, at)
+            from += 8
+        }
+    }
+    out
+}
+
+priv fn carves(w: vein.World, step: i64) -> bool { step * 2 <= LEAN && w.knob("terrain.overhangs") > 0.0 }
+
+/// Tells the engine how far this column's faces may lean out.
+pub fn allow_hang(w: vein.World, mut c: vein.Column) {
+    if !carves(w, c.step) { return }
+    let hang = hang_of(c)
+    for k in 4..vein.COLUMN_SIDE - 4 {
+        for from in [4u64, 12, 20, 28] {
+            let at = k * vein.COLUMN_SIDE + from
+            c.above = c.above.max(std.simd.f32x8.reduce_max(hang.sum(hang.up, at, f8(LEAN.to_f32()))))
+            c.below = c.below.max(std.simd.f32x8.reduce_max(hang.sum(hang.down, at, f8(LEAN.to_f32()))))
+        }
+    }
+}
+
+/// Bulges, hollows and beds of harder rock in every steep face. Nothing is hollowed out under water.
+pub fn carve_faces(w: vein.World, c: vein.Column, mut cube: vein.Cube) {
+    if !carves(w, c.step) || c.above + c.below <= 0.0 { return }
+    if !near_face(c, cube) { return }
+    let hang = hang_of(c)
+    let lumps = [0.0f32; 49152]
+    let s = vein.Noise { stream: w.stream("terrain.lumps"), period: 52.0, octaves: 2, gain: 0.4 }
+    s.fill_cube(mut lumps, cube)
+    let beds = [0.0f32; 48]
+    let b = vein.Noise { stream: w.stream("terrain.hard_beds"), period: 19.0, octaves: 2, gain: 0.6 }
+    b.fill2(mut beds, LAYERS, cube.y, 0, cube.step)
+    let much = f8(w.knob("terrain.overhangs") * hang.rings.to_f32())
+    let all = f8(hang.rings.to_f32())
+    let base = cube.y.to_f32() + 0.5
+    let run = cube.step.to_f32()
+    for z in 0..vein.CUBE_SIDE {
+        for part in 0..4 {
+            let at = c.at(part * 8, z)
+            let up = hang.sum(hang.up, at, all)
+            let down = hang.sum(hang.down, at, all)
+            if std.simd.f32x8.reduce_max(up + down) > 0.0 {
+                let top = at8(c.height, at)
+                let y0 = ((0.0 - std.simd.f32x8.reduce_max(down - top) - base) / run).ceil().max(0.0).min(LAYERS.to_f32()).to_u64()
+                let y1 = ((std.simd.f32x8.reduce_max(top + up) - base) / run).ceil().max(0.0).min(LAYERS.to_f32()).to_u64()
+                let water = at8(c.water, at)
+                for y in y0..y1 {
+                    let i = (y * vein.CUBE_SIDE + z) * vein.CUBE_SIDE + part * 8
+                    let t = much * (at8(lumps, i) * f8(1.6) + f8(1.1 * beds[y]))
+                    let dry = std.simd.f32x8.min(std.simd.f32x8.max(f8(base + y.to_f32() * run) - water, f8(0.0)), f8(1.0))
+                    let grown = hang.sum(hang.up, at, t)
+                    let lost = hang.sum(hang.down, at, f8(0.0) - t) * dry
+                    std.simd.f32x8.store_slice(at8(cube.density, i) + grown - lost, mut cube.density, i)
+                }
+            }
+        }
+    }
+}
+
+priv fn near_face(c: vein.Column, cube: vein.Cube) -> bool {
+    let low = cube.y.to_f32()
+    let high = low + (LAYERS.to_i64() * cube.step).to_f32()
+    for z in 0..vein.CUBE_SIDE {
+        for x in 0..vein.CUBE_SIDE {
+            let h = c.height[c.at(x, z)]
+            if h + c.above > low && h - c.below < high { return true }
+        }
+    }
+    false
+}
+
+@inline priv fn at8(grid: [f32], at: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(grid, at) }

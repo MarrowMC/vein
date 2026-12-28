@@ -1,0 +1,84 @@
+namespace vein.tool
+
+/// What the command line asked for. Anything of the form `name=value` that is not one of these sets a knob.
+pub struct Options {
+    pub verb: str
+    pub out: str
+    pub profile: str
+    pub view_as: str
+    pub seed: u64
+    pub x: i64
+    pub z: i64
+    pub size: u64
+    pub step: i64
+    pub tall: f32
+    pub camera: vein.render.Camera
+    pub settings: Map<str, f32>
+    /// Minecraft mods to take biomes from, and the guides that say where those belong.
+    pub mods: Vec<str>
+    pub guides: Vec<str>
+    pub only: str
+}
+
+pub struct BadOption { pub text: str }
+
+pub fn Options.read(args: [str]) -> Options fails { BadOption } {
+    let block = args.len() > 0 && args[0] == "block"
+    let o = Options {
+        verb: if args.len() > 0 { args[0].clone() } else { "help" }
+        out: "out/vein.png"
+        profile: "profiles/standard.toml"
+        view_as: "relief"
+        seed: 1
+        x: 0
+        z: 0
+        size: if args.len() > 0 && (args[0] == "view" || args[0] == "horizon") { 1280 } else { 1024 }
+        step: if block { 32 } else { 64 }
+        tall: 1.5
+        camera: if block { vein.render.Camera { x: 0, z: 0, look: 35.0, tilt: 30.0 } } else { vein.render.Camera { x: 0, z: 0 } }
+        settings: Map.new()
+        mods: []
+        guides: []
+        only: ""
+    }
+    for i in 1..args.len() { o.set(args[i])? }
+    o
+}
+
+priv fn Options.set(mut o: Options, text: str) fails { BadOption } {
+    let bad = BadOption { text: text.clone() }
+    let cut = text.find("=") catch { NotFound => fail bad }
+    let name = text[..cut].clone()
+    let v = text[cut + 1..].clone()
+    match name {
+        "out" => o.out = v
+        "mod" => o.mods.push(v)
+        "guide" => o.guides.push(v)
+        "only" => o.only = v
+        "profile" => o.profile = v
+        "view" => o.view_as = v
+        "seed" => o.seed = std.num.parse_u64(v) catch { _ => fail bad }
+        "x" => o.x = std.num.parse_i64(v) catch { _ => fail bad }
+        "z" => o.z = std.num.parse_i64(v) catch { _ => fail bad }
+        "size" => o.size = std.num.parse_u64(v) catch { _ => fail bad }
+        "step" => o.step = std.num.parse_i64(v) catch { _ => fail bad }
+        _ => {
+            let n = (std.num.parse_f64(v) catch { _ => fail bad }).to_f32()
+            match name {
+                "tall" => o.tall = n
+                "up" => o.camera.up = n
+                "look" => o.camera.look = n
+                "tilt" => o.camera.tilt = n
+                "fov" => o.camera.fov = n
+                "far" => o.camera.far = n
+                "sun" => o.camera.sun = .Some(n)
+                "sun_height" => o.camera.sun_height = n
+                "haze" => o.camera.haze = n
+                "detail" => o.camera.detail = n
+                "distance" => o.settings.insert("horizon.distance", n)
+                "smooth" => o.camera.smooth = n.max(1.0).to_u64()
+                _ => o.settings.insert(name, n)
+            }
+        }
+    }
+}

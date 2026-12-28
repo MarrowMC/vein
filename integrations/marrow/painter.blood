@@ -1,0 +1,91 @@
+namespace vein.marrow
+
+/// Paints one picture piece by piece, so that a newer wish never waits long.
+struct Painter { ask: Ask, what: vein.look.Layer, colors: Vec<u32>, px: Vec<u8>, next: i64 = 0, rough: bool = false }
+
+fn Painter.new(w: vein.World, ask: Ask) -> Painter {
+    let wide = (ask.side * 32).to_u64()
+    Painter {
+        ask: ask.clone()
+        what: vein.look.layer(w, ask.layer)
+        colors: vein.look.colors(w.catalog)
+        px: std.Vec.filled<u8>(wide * wide * 4, 255)
+    }
+}
+
+/// Does the next piece: a row of squares, or land that is still missing under them. False when the picture is done.
+fn Painter.carry_on(mut p: Painter, mut l: vein.Land, desk: std.sync.Shared<std.sync.Mutex<Screen>>) -> bool needs { vein.Pipeline } {
+    if p.next == p.ask.side { return false }
+    let missing: Option<vein.Realm> = try {
+        p.row(l)?
+        .None
+    } catch { vein.Unloaded { at } => .Some(at) }
+    let .Some(at) = missing else {
+        p.next += 1
+        if p.next == p.ask.side { hand_over(desk, p.ask, p.px, true) }
+        return true
+    }
+    if p.ask.step > l.world.cell {
+        if l.far.len() >= FAR_HELD { l.far.clear() }
+        vein.engine.open_far(mut l, at)
+        return true
+    }
+    if !p.rough {
+        let px = p.from_afar(l) catch { vein.Unloaded { at } => {
+            vein.engine.open_far(mut l, at)
+            return true
+        } }
+        p.rough = true
+        hand_over(desk, p.ask, px, false)
+        return true
+    }
+    vein.engine.trim(mut l, at.x * l.world.realm, at.z * l.world.realm, NEAR_HELD - 1)
+    vein.engine.open_near(mut l, at)
+    true
+}
+
+priv fn Painter.row(mut p: Painter, l: vein.Land) needs { vein.Pipeline } fails { vein.Unloaded } {
+    for i in 0..p.ask.side {
+        let c = vein.engine.column(l, p.ask.cx + i, p.ask.cz + p.next, p.ask.step)?
+        vein.look.paint(l, c, p.what, p.colors, mut p.px, i.to_u64() * 32, p.next.to_u64() * 32, p.ask.side.to_u64() * 32)
+    }
+}
+
+/// The same picture from the wide land alone, which is there at once but shows less.
+priv fn Painter.from_afar(p: Painter, l: vein.Land) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let step = l.world.cell * 2
+    let left = (p.ask.cx * p.ask.step).div_floor(step)
+    let top = (p.ask.cz * p.ask.step).div_floor(step)
+    let side = p.ask.side * p.ask.step / step + 2
+    let wide = (side * 32).to_u64()
+    let small = std.Vec.filled<u8>(wide * wide * 4, 255)
+    for k in 0..side {
+        for i in 0..side {
+            let c = vein.engine.column(l, left + i, top + k, step)?
+            vein.look.paint(l, c, p.what, p.colors, mut small, i.to_u64() * 32, k.to_u64() * 32, wide)
+        }
+    }
+    let points = p.ask.side * 32
+    let px = std.Vec.filled<u8>((points * points * 4).to_u64(), 255)
+    for z in 0..points {
+        for x in 0..points {
+            let sx = (p.ask.cx * 32 + x) * p.ask.step
+            let sz = (p.ask.cz * 32 + z) * p.ask.step
+            let from = ((sz.div_floor(step) - top * 32).to_u64() * wide + (sx.div_floor(step) - left * 32).to_u64()) * 4
+            let to = ((z * points + x) * 4).to_u64()
+            for b in 0..3 { px[to + b] = small[from + b] }
+        }
+    }
+    px
+}
+
+priv fn hand_over(desk: std.sync.Shared<std.sync.Mutex<Screen>>, ask: Ask, px: Vec<u8>, done: bool) {
+    let wide = (ask.side * 32).to_u64()
+    let p = Picture { key: MAP, wide, high: wide, px: px.clone() }
+    std.sync.Shared.with_mutex(desk) { mut s =>
+        s.map = move p
+        s.ask = .Some(ask.clone())
+        s.busy = !done
+        s.read = .None
+    }
+}

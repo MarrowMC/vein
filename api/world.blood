@@ -1,0 +1,90 @@
+namespace vein
+
+/// One world, ready to generate. There can be many at once: everything here is a value and nothing is global.
+pub struct World {
+    pub id: str
+    pub seed: u64
+    pub catalog: Catalog
+    /// Blocks between two points of a near atlas, a power of two.
+    pub cell: i64
+    /// Usual width of a realm in blocks, a multiple of 2048.
+    pub realm: i64
+    pub floor: i64
+    pub ceiling: i64
+    /// What the ground of each biome can be, first choice first, by the biome's number.
+    pub grounds: Vec<Vec<Ground>>
+    /// The plants that can grow in each biome, by its number.
+    pub flora: Vec<Flora>
+    /// The materials each plant stands on, by its number.
+    pub footing: Vec<Vec<u16>>
+    /// The biomes as they compete for land, those of one source together.
+    pub contenders: Vec<Contender>
+    /// Names that covers, plants, deposits and biomes use and nobody declared. Tell the owner about them.
+    pub missing: Vec<Missing>
+    priv settings: Map<str, f32>
+}
+
+/// `settings` holds what the owner changed. Every other knob keeps its default, or this world's own turn of it.
+pub fn World.new(id: str, seed: u64, move catalog: Catalog, settings: Map<str, f32>) -> World {
+    let values: Map<str, f32> = Map.new()
+    let variety = (settings.get("world.variety") ?? 1.0).max(0.0).min(1.0)
+    let character = Stream.named(seed, "character")
+    for k in catalog.knobs {
+        let turn = unit(Stream.named(character.key, k.name).key) * 2.0 - 1.0
+        let v = settings.get(k.name) ?? k.default * k.spread.pow(turn * variety)
+        values.insert(k.name.clone(), v.max(k.min).min(k.max))
+    }
+
+    let missing: Vec<Missing> = []
+    let grounds = lay_grounds(catalog, mut missing)
+    let flora = lay_flora(catalog, mut missing)
+    let footing = lay_footing(catalog, mut missing)
+    for d in catalog.deposits {
+        if catalog.find_material(d.block).is_none() { missing.push(Missing { name: d.block.clone(), by: "deposit ${d.name}" }) }
+        for h in d.hosts {
+            if catalog.find_material(h).is_none() { missing.push(Missing { name: h.clone(), by: "deposit ${d.name}" }) }
+        }
+    }
+    let contenders = line_up(catalog, values)
+    World {
+        id: id.clone()
+        seed
+        catalog: move catalog
+        cell: power_of_two_within(read(values, "world.cell").to_i64())
+        realm: std.num.max(read(values, "world.realm").to_i64() / 2048, 1) * 2048
+        floor: read(values, "world.floor").to_i64()
+        ceiling: read(values, "world.ceiling").to_i64()
+        grounds: move grounds
+        flora: move flora
+        footing: move footing
+        contenders: move contenders
+        missing: move missing
+        settings: move values
+    }
+}
+
+priv fn read(values: Map<str, f32>, name: str) -> f32 { values.get(name) ?? 0.0 }
+
+priv fn power_of_two_within(v: i64) -> i64 {
+    let p: i64 = 1
+    while p * 2 <= v { p *= 2 }
+    p
+}
+
+/// The value of a knob. Read it once at the top of a stage, not inside a loop.
+pub fn World.knob(w: World, name: str) -> f32 {
+    let v = w.settings.lookup(name)
+    assert v.is_some()
+    v ?? 0.0
+}
+
+/// Random numbers that belong to one use, such as `caves.shafts`.
+pub fn World.stream(w: World, name: str) -> Stream { Stream.named(w.seed, name) }
+
+/// The width in blocks of the square that one far atlas answers for.
+pub fn World.tile(w: World) -> i64 { w.realm * 16 }
+
+/// Which far atlas answers for a position.
+pub fn World.tile_at(w: World, x: i64, z: i64) -> Realm {
+    Realm { x: (x + w.realm * 8).div_floor(w.tile()), z: (z + w.realm * 8).div_floor(w.tile()) }
+}

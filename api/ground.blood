@@ -1,0 +1,88 @@
+namespace vein
+
+/// Ground that differs from its biome's own, such as snow, scree or a patch of moss. The last one that fits a point
+/// wins, so a mod's go over Vein's. One that names a missing material is left out and listed in `World.missing`.
+pub struct Cover {
+    /// The material on top. `rock` leaves the bare stone of the place.
+    pub top: str
+    /// The material below it, as deep as the soil goes.
+    pub under: str
+    /// Names of biomes, or tags written as `#cold`. None means every biome.
+    pub biomes: Vec<str> = []
+    pub slope: Span = Span { lo: 0.0, hi: 100.0 }
+    pub temperature: Span = Span { lo: -1000.0, hi: 1000.0 }
+    /// Blocks above the water, or above the sea where there is none. Below 0 is under water.
+    pub over_water: Span = Span { lo: -100000.0, hi: 100000.0 }
+    /// Which part of a patchy pattern from 0 to 1 it takes. 0 to 0.2 is about a fifth of the ground.
+    pub patch: Span = Span { lo: 0.0, hi: 1.0 }
+}
+
+/// A name nobody declared, and what asked for it.
+pub struct Missing { pub name: str, pub by: str }
+
+/// A cover ready to use, with numbers for names.
+@derive(Copy) pub struct Ground {
+    pub top: u16
+    pub under: u16
+    pub slope: Span
+    pub temperature: Span
+    pub over_water: Span
+    pub patch: Span
+}
+
+@inline
+pub fn Ground.fits(g: Ground, slope: f32, temperature: f32, over_water: f32, patch: f32) -> bool {
+    g.patch.holds(patch) && g.slope.holds(slope) && g.over_water.holds(over_water) && g.temperature.holds(temperature)
+}
+
+/// The grounds of each biome, first choice first. The last of each is the biome's own and fits everywhere.
+priv fn lay_grounds(c: Catalog, mut missing: Vec<Missing>) -> Vec<Vec<Ground>> {
+    let covers: Vec<Option<Ground>> = [laid(c, v, "cover ${v.top} over ${v.under}", mut missing) for v in c.covers]
+    for v in c.covers {
+        for want in v.biomes {
+            if !(c.biomes.any { b => names(want, b) }) { missing.push(Missing { name: want.clone(), by: "cover ${v.top}" }) }
+        }
+    }
+    let out: Vec<Vec<Ground>> = []
+    for b in c.biomes {
+        let mine: Vec<Ground> = []
+        for k in 0..covers.len() {
+            let i = covers.len() - 1 - k
+            let wanted = c.covers[i].biomes
+            if covers[i] is .Some(g) { if wanted.is_empty() || wanted.any({ n => names(n, b) }) { mine.push(g) } }
+        }
+        let own = laid(c, Cover { top: b.surface.clone(), under: b.filler.clone(), slope: ANY }, "biome ${b.name}", mut missing)
+        mine.push(own ?? EVERYWHERE)
+        out.push(move mine)
+    }
+    out
+}
+
+const EVERYWHERE: Ground = Ground {
+    top: ROCK
+    under: ROCK
+    slope: ANY
+    temperature: ANY
+    over_water: ANY
+    patch: ANY
+}
+
+const ANY: Span = Span { lo: -1000000.0, hi: 1000000.0 }
+
+priv fn names(want: str, b: Biome) -> bool {
+    if want.starts_with("#") { return b.tags.any { t => t == want[1..want.len()] } }
+    want == b.name
+}
+
+priv fn laid(c: Catalog, v: Cover, by: str, mut missing: Vec<Missing>) -> Option<Ground> {
+    let top = c.find_material(v.top)
+    let under = c.find_material(v.under)
+    if top.is_none() { missing.push(Missing { name: v.top.clone(), by: by.clone() }) }
+    if under.is_none() { missing.push(Missing { name: v.under.clone(), by: by.clone() }) }
+    if top is .Some(t) {
+        if under is .Some(u) {
+            return .Some(Ground { top: t, under: u, slope: v.slope, temperature: v.temperature, over_water: v.over_water, patch: v.patch })
+        }
+    }
+    .None
+}

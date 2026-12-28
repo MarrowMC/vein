@@ -1,0 +1,243 @@
+namespace vein.horizon
+
+/// The state of the working thread.
+priv struct Maker {
+    shelf: Shelf
+    tree: Tree
+    eye: Eye
+    moves: Vec<Move>
+    /// The moves have to be found again.
+    stale: bool
+    /// There were too many sheets to make land finer when the moves were found.
+    full: bool
+    /// No move was ready, all sheets were taken, and nothing has changed since.
+    idle: bool
+    next: u64
+}
+
+/// Sheets waiting to be taken before the work pauses.
+const BACKLOG: u64 = 1024
+/// Bytes of a sheet, with what the lists around it take.
+const SHEET: u64 = HEAD + LAYERS * SIDE * SIDE * POINT + 128
+/// Room that must be left for sheets before an atlas is made.
+const LEAST_SHEETS: u64 = 64 * SHEET
+
+/// Room for atlases that lets the work go on: a whole far one beside a realm, or a trimmed one and four realms that meet.
+priv fn least_atlases(w: vein.World) -> u64 {
+    let s = Shelf.new()
+    let l = vein.Land.new(w.clone())
+    let nowhere = vein.Realm { x: 0, z: 0 }
+    let far = s.size(l, Ask { far: true, at: nowhere })
+    let near = s.size(l, Ask { far: false, at: nowhere })
+    let kept = (w.tile() + 2 * margin(w)).to_f64() / (w.tile() * 2).to_f64()
+    std.num.max(far + near, (far.to_f64() * kept * kept).to_u64() + near * 4)
+}
+
+/// Makes the land that `look` hands over, from the first look until `stop`.
+pub fn Horizon.work(h: Horizon, link: Mutex<Board>) needs { vein.Pipeline, std.tasks.Tasks } {
+    let land = vein.Land.new(h.world.clone())
+    let m = Maker {
+        shelf: Shelf.new(), tree: Tree.new(h.range.top), eye: Eye { x: 0, z: 0 }
+        moves: [], stale: true, full: false, idle: false, next: 1
+    }
+    while !link.with({ mut b => b.seen || b.stop }) { if !nap() { return } }
+    while !link.with({ mut b => b.stop }) {
+        let did = m.tick(h, link, land, 0)
+        let asks = m.choose(h, link, mut land)
+        if asks.len() > 0 {
+            let made = m.round(h, link, land, asks)
+            for a in move made {
+                m.shelf.grain = std.num.max(m.shelf.grain, weigh(a) / (a.side * a.side) + 1)
+                if a.far { land.far.push(move a) } else { land.near.push(move a) }
+            }
+            m.idle = false
+        } else if !did && !m.stale {
+            if m.idle { link.with { mut b => b.calm = true } }
+            if !nap() { return }
+        }
+    }
+}
+
+/// Rests for a moment. False once the work is called off.
+priv fn nap() -> bool needs { std.tasks.Tasks } {
+    std.tasks.sleep(std.time.millis(1)) catch { std.tasks.Cancelled => return false }
+    true
+}
+
+/// Works out atlases while sheets go on being made from those there are.
+priv fn Maker.round(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, asks: [Ask]) -> Vec<vein.Atlas> needs { vein.Pipeline, std.tasks.Tasks } {
+    let coming: u64 = 0
+    for a in asks { coming += m.shelf.size(l, a) }
+    let taken = load(l) + coming
+    link.with { mut b => b.tally.grow(taken + b.held * SHEET, coming) }
+    let done = Atomic.new(false)
+    scope {
+        let job = fork { simulate(l, asks, done) }
+        while !done.load(.Acquire) { if !m.tick(h, link, l, coming) && !nap() { break } }
+        std.tasks.Task.join_ok(move job)
+    }
+}
+
+priv fn simulate(l: vein.Land, asks: [Ask], done: Atomic<bool>) -> Vec<vein.Atlas> needs { vein.Pipeline, std.tasks.Tasks } {
+    let made = std.tasks.par_map_dynamic(asks, 1) { a => simulate_one(l, a) }
+    done.store(true, .Release)
+    let out: Vec<vein.Atlas> = []
+    for a in move made { if move a is .Some(x) { out.push(move x) } }
+    out
+}
+
+priv fn simulate_one(l: vein.Land, a: Ask) -> Option<vein.Atlas> needs { vein.Pipeline } {
+    if a.far {
+        let whole = vein.engine.far_atlas(l.world, a.at)
+        return .Some(trimmed(whole, l.world, margin(l.world)))
+    }
+    let from = l.far_atlas(home(l.world, a).at) catch { vein.Unloaded { .. } => return .None }
+    .Some(vein.engine.near_atlas(l.world, from, a.at))
+}
+
+/// Finds which atlases to work out next and makes room for them.
+priv fn Maker.choose(mut m: Maker, h: Horizon, link: Mutex<Board>, mut l: vein.Land) -> Vec<Ask> {
+    if m.stale || m.moves.is_empty() { return [] }
+    let held = link.with { mut b => b.held }
+    let room = h.limit.saturating_sub(held * SHEET + LEAST_SHEETS)
+    let spare = std.num.min(h.limit / 8, h.most.saturating_sub(held) * SHEET)
+    let c = m.shelf.choose(l, m.tree, m.moves, room, spare)
+    let coming: u64 = 0
+    for a in c.make { coming += m.shelf.size(l, a) }
+    if shed(mut l, c.keep, room.saturating_sub(coming + spare)) { m.idle = false }
+    c.make
+}
+
+/// A square to work out for one of the moves of a batch.
+@derive(Copy) priv struct Job { of: u64, at: Square }
+
+/// Makes the best few hundred sheets that can be made now. `coming` bytes are taken by atlases in the making.
+priv fn Maker.tick(mut m: Maker, h: Horizon, link: Mutex<Board>, l: vein.Land, coming: u64) -> bool needs { vein.Pipeline, std.tasks.Tasks } {
+    let (e, held, waiting, taken_all) = link.with { mut b => (b.eye, b.held, b.adds.len(), b.steps.is_empty()) }
+    if e != m.eye || m.full && held + 4 <= h.most { m.stale = true }
+    m.eye = e
+    if waiting > BACKLOG { return false }
+    let out = Outbox { adds: [], drops: [], steps: [] }
+    if m.stale { m.scan(h, link, held, mut out) }
+    let taken = load(l) + coming + held * SHEET
+    let batch: Vec<Move> = []
+    let jobs: Vec<Job> = []
+    if !m.idle {
+        let room = std.num.min(h.limit.saturating_sub(taken) / SHEET, h.most.saturating_sub(held) + 64)
+        m.pick(l, room, std.tasks.Tasks.width() * 12, mut batch, mut jobs)
+    }
+    // Sheets on their way out still take room, so a lack of it may pass.
+    m.idle = jobs.is_empty() && taken_all
+    let spent: u64 = 0
+    if jobs.len() > 0 {
+        let from = std.perf.now_ns()
+        let made = std.tasks.par_map_dynamic(jobs, 4) { j => try make(l, h.brush, j.at) }
+        m.apply(l.world, batch, jobs, move made, mut out)
+        spent = std.perf.now_ns() - from
+    }
+    if out.steps.is_empty() { return false }
+    link.with { mut b => 
+        b.tally.sheets_ns += spent
+        post(mut b, mut out, taken)
+    }
+    true
+}
+
+/// Finds the moves again, and lets go of land the eye has left behind.
+priv fn Maker.scan(mut m: Maker, h: Horizon, link: Mutex<Board>, held: u64, mut out: Outbox) needs { std.tasks.Tasks } {
+    for q in m.tree.left(h.range, m.eye) {
+        let gone: Vec<u64> = []
+        m.tree.uproot(q, mut gone)
+        for id in gone { out.drop_one(id) }
+    }
+    m.tree.moves(h.range, m.eye, mut m.moves)
+    m.full = held + 4 > h.most
+    if m.full { m.moves.retain() { v => v.kind != .Split } }
+    m.shelf.study(h.world, m.moves)
+    m.stale = false
+    m.idle = false
+    let holes = m.moves.len() > 0 && m.moves[0].kind is .Plant
+    link.with { mut b =>
+        b.scanned = m.eye
+        b.holes = holes
+        b.calm = false
+    }
+}
+
+/// Takes the best moves that are ready, up to `most` sheets and no more than there is room for.
+priv fn Maker.pick(mut m: Maker, l: vein.Land, room: u64, most: u64, mut batch: Vec<Move>, mut jobs: Vec<Job>) {
+    let most = std.num.min(room, most)
+    let shown: Vec<Square> = []
+    let need: Vec<Ask> = []
+    for v in m.moves {
+        shown.clear()
+        v.shows(mut shown)
+        if jobs.len() + shown.len() > most { return }
+        if !m.tree.may(v) { continue }
+        need.clear()
+        for q in shown { m.shelf.needs(l.world, q, mut need) }
+        let ready = true
+        for a in need { if !has(l, a) { ready = false } }
+        if ready {
+            for q in shown { jobs.push(Job { of: batch.len(), at: q }) }
+            batch.push(v)
+        }
+    }
+}
+
+/// Puts finished moves into the tree. One that no longer fits beside its neighbours, or that met a realm nobody knew it
+/// needed, is left for the next round.
+priv fn Maker.apply(mut m: Maker, w: vein.World, batch: [Move], jobs: [Job], move made: Vec<Result<Sheet, vein.Unloaded>>, mut out: Outbox) {
+    let got: Vec<Sheet> = []
+    let at: u64 = 0
+    for r in move made {
+        match move r {
+            .Ok(s) => got.push(move s)
+            .Err(e) => m.shelf.learn(w, jobs[at].at, e.at)
+        }
+        at += 1
+        if at < jobs.len() && jobs[at].of == jobs[at - 1].of { continue }
+        let done = batch[jobs[at - 1].of]
+        if got.len() == done.adds() && m.tree.may(done) { m.show(done, mut got, mut out) }
+        got.clear()
+    }
+    m.stale = true
+}
+
+priv fn Maker.show(mut m: Maker, done: Move, mut got: Vec<Sheet>, mut out: Outbox) {
+    let gone: Vec<u64> = []
+    let first = m.next
+    m.next += got.len()
+    m.tree.play(done, first, mut gone)
+    out.steps.push(Step { adds: got.len(), drops: gone.len() })
+    let id = first
+    let sheets = std.mem.take(mut got)
+    for s in move sheets {
+        out.adds.push(Sheet { id, ..move s })
+        id += 1
+    }
+    out.drops.append_copy(gone)
+}
+
+/// Steps on their way to the board.
+priv struct Outbox { adds: Vec<Sheet>, drops: Vec<u64>, steps: Vec<Step> }
+
+priv fn Outbox.drop_one(mut o: Outbox, id: u64) {
+    o.drops.push(id)
+    o.steps.push(Step { adds: 0, drops: 1 })
+}
+
+/// `taken` is what atlases and sheets took before these.
+priv fn post(mut b: Board, mut o: Outbox, taken: u64) {
+    let adds = std.mem.take(mut o.adds)
+    b.held += adds.len()
+    b.tally.grow(taken + adds.len() * SHEET, adds.len() * SHEET)
+    b.tally.sheets += adds.len()
+    b.calm = false
+    for s in o.steps {
+        if s.drops == 0 { b.plants += 1 }
+        b.steps.push_back(s)
+    }
+    for s in move adds { b.adds.push_back(move s) }
+    for id in o.drops { b.drops.push_back(id) }
+}

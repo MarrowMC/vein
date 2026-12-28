@@ -1,0 +1,73 @@
+namespace vein.setup
+
+/// A straight line across the map.
+@derive(Copy) pub struct Line { pub ax: i64, pub az: i64, pub bx: i64, pub bz: i64 }
+
+/// The world cut open along a line, from its first end to its second: ground and water levels in blocks for each of
+/// `wide` places, and a picture from `top` down to `low` as red, green, blue and alpha.
+pub struct Side { pub wide: u64, pub high: u64, pub low: f32, pub top: f32, pub ground: Vec<f32>, pub water: Vec<f32>, pub px: Vec<u8> }
+
+const SKY: u32 = 0x9dbfd8
+const SEA: u32 = 0x2f6aa8
+
+/// Blocks between two points of the land a cut of `wide` places is made from, which says what land it needs.
+pub fn Line.step(line: Line, wide: u64) -> i64 {
+    let dx = (line.bx - line.ax).to_f64()
+    let dz = (line.bz - line.az).to_f64()
+    let apart = (dx * dx + dz * dz).sqrt() / wide.to_f64()
+    let step: i64 = 1
+    while step < 4096 && step.to_f64() * 1.5 < apart { step *= 2 }
+    step
+}
+
+/// Cuts the world open. Its picture is as much taller than the land as it must be to fill `high`.
+pub fn side(l: vein.Land, line: Line, wide: u64, high: u64) -> Side needs { vein.Pipeline } fails { vein.Unloaded } {
+    let step = line.step(wide)
+    let colors = vein.look.colors(l.world.catalog)
+    let out = Side { wide, high, low: 0.0, top: 0.0, ground: [], water: [], px: std.Vec.filled<u8>(wide * high * 4, 255) }
+    let skin: Vec<u32> = []
+    let rock: Vec<u32> = []
+    let held: Option<vein.Column> = .None
+    let cover: Vec<u32> = []
+    for i in 0..wide {
+        let t = i.to_f64() / (wide - 1).to_f64()
+        let x = (line.ax.to_f64() + (line.bx - line.ax).to_f64() * t).floor().to_i64().div_floor(step)
+        let z = (line.az.to_f64() + (line.bz - line.az).to_f64() * t).floor().to_i64().div_floor(step)
+        let cx = x.div_floor(32)
+        let cz = z.div_floor(32)
+        let same = if held is .Some(c) { c.cx == cx && c.cz == cz } else { false }
+        if !same {
+            let c = vein.engine.column(l, cx, cz, step)?
+            cover = vein.look.ground(l.world, colors, c, 0)
+            held = .Some(move c)
+        }
+        let .Some(c) = held else { continue }
+        let px = x.rem_floor(32).to_u64()
+        let pz = z.rem_floor(32).to_u64()
+        let at = c.at(px, pz)
+        out.ground.push(c.height[at])
+        out.water.push(c.water[at])
+        skin.push(cover[pz * 32 + px])
+        rock.push(colors[c.bedrock[at].to_u64()])
+        out.low = out.low.min(c.height[at])
+        out.top = out.top.max(c.height[at]).max(c.water[at])
+    }
+    let room = (out.top - out.low).max(40.0) * 0.12
+    out.top += room
+    out.low -= room
+    let tall = (out.top - out.low) / high.to_f32()
+    for i in 0..wide {
+        for k in 0..high {
+            let y = out.top - (k.to_f32() + 0.5) * tall
+            let color = if y > out.ground[i] {
+                if y < out.water[i] { SEA } else { SKY }
+            } else if y > out.ground[i] - tall * 3.0 {
+                skin[i]
+            } else {
+                vein.look.stone(rock[i], y)
+            }
+            for b in 0..3 { out.px[(k * wide + i) * 4 + b] = ((color >> (16 - b * 8).to_u32()) & 255).to_u8() }
+        }
+    }
+    out
+}

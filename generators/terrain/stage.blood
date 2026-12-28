@@ -1,0 +1,10 @@
+namespace vein.terrain
+
+/// The shape of the ground, from ranges and canyons down to ledges and overhangs.
+pub layer Stage: vein.Terrain needs { std.tasks.Tasks } {
+    fn declare(mut c: vein.Catalog) { add_knobs(mut c) }
+    fn far(w: vein.World, mut a: vein.Atlas) { raise_land(w, mut a) }
+    fn atlas(w: vein.World, mut a: vein.Atlas) { raise_land(w, mut a) }
+    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) { detail(w, a, mut c) }
+    fn density(w: vein.World, _: vein.Atlas, c: vein.Column, mut cube: vein.Cube) { carve_faces(w, c, mut cube) }
+}

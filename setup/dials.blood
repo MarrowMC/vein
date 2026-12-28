@@ -1,0 +1,60 @@
+namespace vein.setup
+
+/// One setting as a slider: at `t`, from 0 to 1, it stands at min + (max - min) * t ^ `curve`, which puts the default
+/// in the middle. `main` ones come first and the rest wait behind "More".
+pub struct Dial { pub knob: vein.Knob, pub title: str, pub value: f32, pub main: bool, pub curve: f32 }
+
+/// The settings that share the part of their name before the dot.
+pub struct Group { pub name: str, pub title: str, pub dials: Vec<Dial> }
+
+/// Every setting of a world, in the order the stages declared them and those of the core last. A setting that some
+/// preset changes is a main one.
+pub fn groups(w: vein.World, presets: [Preset]) -> Vec<Group> {
+    let core = [k.name.clone() for k in vein.Catalog.new().knobs]
+    let out: Vec<Group> = []
+    for last in [false, true] {
+        for k in w.catalog.knobs {
+            if core.contains(k.name) != last { continue }
+            let name = table_of(k.name).to_owned()
+            let at = out.len()
+            for i in 0..out.len() { if out[i].name == name { at = i } }
+            if at == out.len() { out.push(Group { name: name.clone(), title: titled(name), dials: [] }) }
+            out[at].dials.push(dial(w, k, presets))
+        }
+    }
+    out
+}
+
+/// Ends the slider at `most`, for a world that has no room for more.
+pub fn Dial.end_at(mut d: Dial, most: f32) {
+    d.knob.max = most
+    d.curve = curve_of(d.knob)
+}
+
+priv fn curve_of(k: vein.Knob) -> f32 {
+    let share = (k.default - k.min) / (k.max - k.min).max(0.000001)
+    if share > 0.0 && share < 1.0 { share.ln() / 0.5f32.ln() } else { 1.0 }
+}
+
+priv fn dial(w: vein.World, k: vein.Knob, presets: [Preset]) -> Dial {
+    let main = false
+    for p in presets { if p.settings.contains(k.name) { main = true } }
+    Dial {
+        knob: k.clone()
+        title: titled(k.name[std.num.min(table_of(k.name).len() + 1, k.name.len())..].clone())
+        value: w.knob(k.name)
+        main
+        curve: curve_of(k)
+    }
+}
+
+/// `peak_height` becomes `Peak height`.
+priv fn titled(name: str) -> str {
+    if name.is_empty() { return "Other" }
+    let text = name.replace("_", " ")
+    let first = text.byte(0)
+    if first < 97 || first > 122 { return text }
+    let out = std.bytes.of_str(text)
+    out[0] = first - 32
+    std.text.from_utf8(out) catch { std.Malformed { .. } => name.clone() }
+}

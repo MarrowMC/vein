@@ -1,0 +1,5 @@
+namespace vein.setup
+
+/// A named set of settings, kept as a TOML file whose first comment says what it is for. `wrong` says why one
+/// cannot be used, and is empty when it can.
+pub struct Preset { pub name: str, pub help: str, pub settings: Map<str, f32>, pub wrong: str = "" }

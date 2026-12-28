@@ -1,0 +1,94 @@
+namespace vein.terrain
+
+/// Rows one task works through, reusing its buffers.
+const ROWS: u64 = 16
+
+/// The shape of a point: its height, how tall the rock towers on it stand, and how strongly its slopes break into bands.
+@derive(Copy) pub struct Ground { pub height: f32, pub towers: f32, pub bands: f32 }
+
+/// What earlier stages say about a point.
+@derive(Copy) pub struct Place { pub land: f32, pub push: f32, pub uplift: f32, pub age: f32, pub vent: f32, pub edge: f32 }
+
+/// Height in blocks from land, plates and volcanoes, then spurs and gullies down every slope.
+pub fn raise_land(w: vein.World, mut a: vein.Atlas) needs { std.tasks.Tasks } {
+    let p = Plan.read(w)
+    let side = a.side
+    let n = side * side
+    let ages = layer_of(a, "tectonics.age")
+    let vents = layer_of(a, "tectonics.volcano")
+    let titans = find_titans(w, p, a)
+    let all = std.Vec.filled<Ground>(n, Ground { height: 0.0, towers: 0.0, bands: 0.0 })
+    std.tasks.par_for_chunks_mut(mut all, side * ROWS) { block, mut rows =>
+        let f = Fields.new(w, side)
+        let row = std.Vec.filled<Place>(side, Place { land: 0.0, push: 0.0, uplift: 0.0, age: 0.0, vent: 0.0, edge: 0.0 })
+        for r in 0..rows.len() / side {
+            let k = block * ROWS + r
+            for i in 0..side {
+                let at = k * side + i
+                row[i] = Place {
+                    land: a.land[at]
+                    push: a.stress[at]
+                    uplift: a.uplift[at]
+                    age: ages[at]
+                    vent: vents[at]
+                    edge: a.edge[at]
+                }
+            }
+            f.fill(w, p, row, a.x0, a.z(k), a.cell)
+            for i in 0..side { rows[r * side + i] = shape(p, row[i], f, i) }
+            raise_titans(p, titans, a, mut rows[r * side..r * side + side], f, k)
+        }
+    }
+    let base = std.Vec.filled<f32>(n, 0.0)
+    let towers = std.Vec.filled<f32>(n, 0.0)
+    let bands = std.Vec.filled<f32>(n, 0.0)
+    for i in 0..n {
+        base[i] = all[i].height
+        towers[i] = all[i].towers
+        bands[i] = all[i].bands
+    }
+    let height = std.mem.take(mut a.height)
+    std.tasks.par_for_chunks_mut(mut height, side * ROWS) { block, mut rows =>
+        let gx = std.Vec.filled<f32>(side, 0.0)
+        let gz = std.Vec.filled<f32>(side, 0.0)
+        for r in 0..rows.len() / side {
+            let k = block * ROWS + r
+            let at = r * side
+            for i in 0..side { rows[at + i] = base[k * side + i] }
+            lean(base, side, k, a.cell, mut gx, mut gz)
+            for n in 0..SIZES { cut_row(Gully.nth(w, p, n, a.cell, 0), mut rows[at..at + side], mut gx, mut gz, a.x0, a.z(k), a.cell) }
+            for i in at..at + side { rows[i] = keep_inside(p, rows[i]) }
+        }
+    }
+    a.height = move height
+    a.extra.put("terrain.towers", move towers)
+    a.extra.put("terrain.bands", move bands)
+}
+
+/// How steeply row `k` of a grid climbs along x and z.
+pub fn lean(grid: [f32], side: u64, k: u64, step: i64, mut gx: [f32], mut gz: [f32]) {
+    let up = if k > 0 { k - 1 } else { 0 }
+    let down = std.num.min(k + 1, grid.len() / side - 1)
+    let run_z = 1.0 / ((down - up).to_f32() * step.to_f32())
+    for i in 0..side {
+        let l = if i > 0 { i - 1 } else { 0 }
+        let r = std.num.min(i + 1, side - 1)
+        gx[i] = (grid[k * side + r] - grid[k * side + l]) / ((r - l).to_f32() * step.to_f32())
+        gz[i] = (grid[down * side + i] - grid[up * side + i]) * run_z
+    }
+}
+
+/// Bends the last tenth under the ceiling and over the floor, so no summit is cut flat.
+pub fn keep_inside(p: Plan, h: f32) -> f32 { keep_under(p.ceiling, h).max(p.floor + 24.0) }
+
+/// The height that land meant to stand at `h` gets in a world with this ceiling.
+pub fn keep_under(ceiling: f32, h: f32) -> f32 {
+    let top = ceiling - 24.0
+    let soft = top * 0.12
+    if h > top - soft { top - soft * soft / (h - top + 2.0 * soft) } else { h }
+}
+
+priv fn layer_of(a: vein.Atlas, name: str) -> Vec<f32> {
+    if a.extra.find(name) is .Some(g) { return g.slice(0, g.len()) }
+    std.Vec.filled<f32>(a.side * a.side, 0.0)
+}

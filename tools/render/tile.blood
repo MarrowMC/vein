@@ -1,0 +1,113 @@
+namespace vein.render
+
+/// One square of land as the camera sees it. Close ones hold blocks, far ones only the height of the ground.
+pub struct Tile {
+    x: f32
+    z: f32
+    size: f32
+    step: i64
+    cx: i64
+    cz: i64
+    /// Highest thing in the square, and in each of its 32 x 32 cells.
+    top: f32
+    crest: Vec<f32>
+    height: Vec<f32>
+    water: Vec<f32>
+    bedrock: Vec<u16>
+    color: Vec<u32>
+    /// Layers of blocks from `low` up. Everything under them is rock.
+    low: f32
+    layers: u64
+    blocks: Vec<u16>
+}
+
+/// Squares with points farther apart than this are drawn as smooth ground, nearer ones as blocks.
+const BLOCK_STEP: i64 = 8
+
+priv fn flat_tile(w: vein.World, colors: [u32], c: vein.Column, x: f32, z: f32) -> Tile {
+    let crest = std.Vec.filled<f32>(1024, 0.0)
+    let top: f32 = vein.DRY
+    for k in 0..32 {
+        for i in 0..32 {
+            let at = c.at(i, k)
+            let a = c.height[at].max(c.height[at + 1])
+            let b = c.height[at + vein.COLUMN_SIDE].max(c.height[at + vein.COLUMN_SIDE + 1])
+            crest[k * 32 + i] = a.max(b).max(c.water[at])
+            top = top.max(crest[k * 32 + i])
+        }
+    }
+    tile_of(w, colors, c, x, z, top, move crest)
+}
+
+priv fn tile_of(w: vein.World, colors: [u32], c: vein.Column, x: f32, z: f32, top: f32, move crest: Vec<f32>) -> Tile {
+    Tile {
+        x
+        z
+        size: c.step.to_f32()
+        step: c.step
+        cx: c.cx
+        cz: c.cz
+        top
+        crest
+        height: c.height.clone()
+        water: c.water.clone()
+        bedrock: c.bedrock.clone()
+        color: vein.look.ground(w, colors, c, 0)
+        low: 0.0
+        layers: 0
+        blocks: []
+    }
+}
+
+/// `near` holds the features of the column and the eight around it.
+priv fn block_tile(l: vein.Land, colors: [u32], c: vein.Column, near: [vein.Feature], x: f32, z: f32) -> Tile
+    needs { vein.Pipeline } fails { vein.Unloaded } {
+    let tall = 32 * c.step
+    let deep: f32 = 1000000.0
+    for h in c.height { deep = deep.min(h) }
+    let from = std.num.max((deep - c.below).to_i64() - c.step * 2, l.world.floor).div_floor(tall)
+    let to = std.num.min(vein.engine.top_of(c, near), l.world.ceiling - 1).div_floor(tall)
+    let count = std.num.max(to - from + 1, 1).to_u64()
+    let blocks = std.Vec.filled<u16>(count * vein.CUBE_VOLUME, vein.AIR)
+    let room = vein.Cube.new(c.cx, from, c.cz, c.step)
+    for i in 0..count {
+        if vein.engine.cube(l, c, near, from + i.to_i64(), mut room)? {
+            for k in 0..vein.CUBE_VOLUME {
+                // Flowers and grass are too thin to draw as blocks.
+                let thin = l.world.catalog.materials[room.blocks[k].to_u64()].kind is .Plant
+                let deep = (room.y + (k / 1024).to_i64() * c.step).to_f32() + 0.5 < c.water[c.at(k % 32, k / 32 % 32)]
+                blocks[i * vein.CUBE_VOLUME + k] = if !thin { room.blocks[k] } else if deep { vein.WATER } else { vein.AIR }
+            }
+        }
+    }
+    let low = (from * tall).to_f32()
+    let step = c.step.to_f32()
+    let layers = count * 32
+    let crest = std.Vec.filled<f32>(1024, low)
+    let top = low
+    for i in 0..1024 {
+        for up in 0..layers {
+            let y = layers - 1 - up
+            if blocks[y * 1024 + i] != vein.AIR {
+                crest[i] = low + (y + 1).to_f32() * step
+                top = top.max(crest[i])
+                break
+            }
+        }
+    }
+    let t = tile_of(l.world, colors, c, x, z, top, move crest)
+    t.low = low
+    t.layers = layers
+    t.blocks = move blocks
+    t
+}
+
+/// Whether there is something at a cell, asked from inside the square or up to 4 cells beyond it.
+@inline
+pub fn Tile.solid(t: Tile, i: i64, layer: i64, k: i64) -> bool {
+    if layer < 0 { return true }
+    if layer >= t.layers.to_i64() { return false }
+    if i >= 0 && i < 32 && k >= 0 && k < 32 { return t.blocks[((layer * 32 + k) * 32 + i).to_u64()] != vein.AIR }
+    let at = ((k + 4) * 40 + i + 4).to_u64()
+    t.low + (layer.to_f32() + 0.5) * t.size < t.height[at].max(t.water[at])
+}

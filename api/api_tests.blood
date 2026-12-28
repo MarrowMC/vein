@@ -1,0 +1,169 @@
+namespace vein
+
+const HOME: Realm = Realm { x: 0, z: 0 }
+
+priv fn tiny() -> World {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 3000.0)
+    s.insert("world.cell", 1.0)
+    World.new("tiny", 5, Catalog.new(5), s)
+}
+
+test "settings change knobs and stay in range" {
+    let w = tiny()
+    assert w.realm == 2048
+    assert w.cell == 16
+    assert w.knob("world.ceiling") == 2032.0
+}
+
+test "sampling passes through grid points and is smooth between them" {
+    let w = tiny()
+    let a = Atlas.near(w, HOME)
+    for k in 0..a.side { for i in 0..a.side { a.height[k * a.side + i] = i.to_f32() * 2.0 + k.to_f32() } }
+    assert (a.sample(a.height, a.x(20), a.z(30)) - 70.0).abs() < 0.001
+    assert (a.sample(a.height, a.x(20) + 8, a.z(30)) - 71.0).abs() < 0.001
+}
+
+test "neighbouring realms sample alike where they meet" {
+    let w = tiny()
+    let left = Atlas.near(w, HOME)
+    let right = Atlas.near(w, Realm { x: 1, z: 0 })
+    let n = Noise { stream: w.stream("test"), period: 200.0 }
+    n.fill2(mut left.height, left.side, left.x0, left.z0, left.cell)
+    n.fill2(mut right.height, right.side, right.x0, right.z0, right.cell)
+    for n in 0..9 {
+        let p = w.border(HOME, 1, 0, n.to_f32() / 8.0)
+        let x = p[0].to_i64()
+        let z = p[1].to_i64()
+        assert (left.sample(left.height, x, z) - right.sample(right.height, x, z)).abs() < 0.001
+        assert left.sample(left.edge, x, z).abs() < 24.0
+        assert right.sample(right.edge, x, z).abs() < 24.0
+    }
+}
+
+test "a realm is one piece inside its atlas and the edge grid says who owns a point" {
+    let w = tiny()
+    let a = Atlas.near(w, HOME)
+    let own = std.Vec.filled<Realm>(a.side * a.side, HOME)
+    w.fill_owner(mut own, a.side, a.x0, a.z0, a.cell)
+    for i in 0..own.len() { assert (own[i] == HOME) == (a.edge[i] > 0.0) }
+    for i in 0..a.side {
+        assert a.edge[i] < 0.0 && a.edge[i * a.side] < 0.0
+        assert a.edge[(a.side - 1) * a.side + i] < 0.0 && a.edge[i * a.side + a.side - 1] < 0.0
+    }
+    assert w.realm_at(0, 0) == own[a.index(0, 0)]
+}
+
+test "land answers for realms it holds and refuses others" {
+    let w = tiny()
+    let a = Atlas.near(w, HOME)
+    a.rivers.push(River { ax: 0.0, az: 0.0, bx: 100.0, bz: 0.0, level_a: 10.0, level_b: 0.0, width: 4.0, depth: 2.0, discharge: 1.0 })
+    let l = Land.new(move w)
+    l.near.push(move a)
+    let near = l.nearest_river(50, 30)?
+    assert near.is_some()
+    if near is .Some(n) { assert n.distance == 30.0 && n.level == 5.0 }
+    let gone = try { l.climate_at(l.world.realm * 3, 0)?; false } catch { Unloaded { at } => at.x > 1 }
+    assert gone
+}
+
+test "a cell size is rounded to a power of two" {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.cell", 100.0)
+    assert World.new("odd", 5, Catalog.new(5), s).cell == 64
+}
+
+test "a grid of owners matches single positions near borders and far from them" {
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 8192.0)
+    let w = World.new("owners", 5, Catalog.new(5), s)
+    let own = std.Vec.filled<Realm>(COLUMN_AREA, HOME)
+    let mixed: u64 = 0
+    for n in 0..400i64 {
+        let x = (n % 20) * 611 - 6000
+        let z = n / 20 * 611 - 6000
+        w.fill_owner(mut own, COLUMN_SIDE, x, z, 4)
+        let whole = true
+        for i in 0..own.len() {
+            let there = w.realm_at(x + (i % COLUMN_SIDE).to_i64() * 4, z + (i / COLUMN_SIDE).to_i64() * 4)
+            assert own[i] == there
+            if own[i] != own[0] { whole = false }
+        }
+        if !whole { mixed += 1 }
+    }
+    assert mixed > 10 && mixed < 200
+}
+
+test "a fine grid is the same in one piece and point by point, at any step" {
+    let w = tiny()
+    let a = Atlas.near(w, HOME)
+    let n = Noise { stream: w.stream("test"), period: 200.0 }
+    n.fill2(mut a.height, a.side, a.x0, a.z0, a.cell)
+    let out = std.Vec.filled<f32>(600 * 3, 0.0)
+    for step in [1i64, 3, 64] {
+        a.refine(a.height, mut out, 600, -900, 40, step)
+        for i in 0..out.len() {
+            assert out[i] == a.sample(a.height, -900 + (i % 600).to_i64() * step, 40 + (i / 600).to_i64() * step)
+        }
+    }
+}
+
+test "the last cover that fits wins, and names nobody declared are listed" {
+    let c = Catalog.new(5)
+    c.material("turf", .Soil, 0)
+    c.material("snow", .Loose, 0)
+    let any = Span { lo: -100.0, hi: 100.0 }
+    c.biomes.push(Biome { name: "field", color: 0, temperature: any, rain: any, surface: "turf", filler: "turf", tags: ["cold"] })
+    c.biomes.push(Biome { name: "sea", color: 0, temperature: any, rain: any, surface: "lost", filler: "turf" })
+    c.covers.push(Cover { top: "rock", under: "rock", biomes: ["#cold"] })
+    c.covers.push(Cover { top: "snow", under: "snow", biomes: ["field"], temperature: Span { lo: -100.0, hi: 0.0 } })
+    c.covers.push(Cover { top: "marble", under: "turf" })
+    c.covers.push(Cover { top: "turf", under: "turf", biomes: ["moor"] })
+    c.deposits.push(Deposit { name: "tin", block: "tin_ore", hosts: ["rock", "basalt"], height: any, size: any, share: 0.01 })
+    let w = World.new("covers", 5, move c, Map.new())
+    assert [w.catalog.materials[g.top.to_u64()].name.clone() for g in w.grounds[0]] == ["snow", "rock", "turf"]
+    assert w.grounds[0][0].fits(0.0, -5.0, 0.0, 0.5) && !w.grounds[0][0].fits(0.0, 5.0, 0.0, 0.5)
+    assert w.grounds[1].len() == 1 && w.grounds[1][0].top == ROCK
+    assert [m.name.clone() for m in w.missing] == ["marble", "moor", "lost", "tin_ore", "basalt"]
+}
+
+/// The worlds of 64 seeds with the knob `b.much`, and a second one before it when `more` is set.
+priv fn worlds_of(settings: Map<str, f32>, more: bool) -> Vec<World> {
+    let out: Vec<World> = []
+    for seed in 0..64u64 {
+        let c = Catalog.new(5)
+        if more {
+            c.knob("b.other", 5.0, 1.0, 100.0, "")
+            c.vary("b.other", 3.0)
+        }
+        c.knob("b.much", 10.0, 1.0, 15.0, "")
+        c.vary("b.much", 2.0)
+        out.push(World.new("w", seed, move c, settings))
+    }
+    out
+}
+
+test "worlds differ in the settings their owner leaves alone" {
+    let few: u64 = 0
+    let most: f32 = 0.0
+    let least: f32 = 100.0
+    let more = worlds_of(Map.new(), true)
+    let plain = worlds_of(Map.new(), false)
+    for i in 0..plain.len() {
+        let v = plain[i].knob("b.much")
+        assert v >= 5.0 && v <= 15.0
+        assert more[i].knob("b.much") == v
+        if v < 10.0 { few += 1 }
+        most = most.max(v)
+        least = least.min(v)
+    }
+    assert least < 5.5 && most == 15.0
+    assert few > 22 && few < 42
+
+    let set: Map<str, f32> = Map.new()
+    set.insert("b.much", 12.0)
+    for w in worlds_of(set, false) { assert w.knob("b.much") == 12.0 }
+    let still: Map<str, f32> = Map.new()
+    still.insert("world.variety", 0.0)
+    for w in worlds_of(still, false) { assert w.knob("b.much") == 10.0 }
+}

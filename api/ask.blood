@@ -1,0 +1,87 @@
+namespace vein
+
+// The same questions as on Land, for stages that already hold the atlas.
+
+pub fn Atlas.climate_at(a: Atlas, x: i64, z: i64) -> Weather {
+    Weather {
+        temperature: a.sample(a.temperature, x, z)
+        rain: a.sample(a.rain, x, z).max(0.0)
+        wind_x: a.sample(a.wind_x, x, z)
+        wind_z: a.sample(a.wind_z, x, z)
+    }
+}
+
+pub fn Atlas.geology_at(a: Atlas, x: i64, y: i64, z: i64) -> Rocks {
+    let i = a.index(x, z)
+    Rocks {
+        material: a.bedrock[i]
+        hardness: a.hardness[i]
+        plate: a.plate[i]
+        stress: a.sample(a.stress, x, z)
+        depth: a.sample(a.height, x, z) - y.to_f32()
+    }
+}
+
+pub fn Atlas.soil_at(a: Atlas, x: i64, z: i64) -> Earth {
+    Earth {
+        depth: a.sample(a.soil, x, z).max(0.0)
+        fertility: a.sample(a.fertility, x, z).max(0.0).min(1.0)
+        sediment: a.sample(a.sediment, x, z).max(0.0)
+    }
+}
+
+/// The closest river within `RIVER_REACH` blocks of the position.
+pub fn Atlas.nearest_river(a: Atlas, x: i64, z: i64) -> Option<RiverNear> {
+    let best: Option<RiverNear> = .None
+    let limit = RIVER_REACH
+    for r in a.rivers {
+        let near = r.closest(x.to_f32(), z.to_f32())
+        if near.distance < limit {
+            limit = near.distance
+            best = .Some(near)
+        }
+    }
+    best
+}
+
+/// The point on a river piece closest to a position, with the water level there.
+pub fn River.closest(r: River, x: f32, z: f32) -> RiverNear {
+    let dx = r.bx - r.ax
+    let dz = r.bz - r.az
+    let t = (((x - r.ax) * dx + (z - r.az) * dz) / (dx * dx + dz * dz).max(0.001)).max(0.0).min(1.0)
+    let px = r.ax + dx * t
+    let pz = r.az + dz * t
+    RiverNear {
+        x: px
+        z: pz
+        distance: ((x - px) * (x - px) + (z - pz) * (z - pz)).sqrt()
+        level: r.level_a + (r.level_b - r.level_a) * t
+        river: r
+    }
+}
+
+pub fn Atlas.history_at(a: Atlas, x: i64, z: i64) -> Past {
+    let past = Past { site: .None, distance: HISTORY_REACH, routes: [] }
+    for s in a.sites {
+        let dx = (s.x - x).to_f32()
+        let dz = (s.z - z).to_f32()
+        let d = (dx * dx + dz * dz).sqrt()
+        if d < past.distance {
+            past.distance = d
+            past.site = .Some(s.clone())
+        }
+    }
+    for r in a.routes { if r.distance(x, z) < HISTORY_REACH { past.routes.push(r) } }
+    past
+}
+
+pub fn Route.distance(r: Route, x: i64, z: i64) -> f32 {
+    let dx = (r.bx - r.ax).to_f32()
+    let dz = (r.bz - r.az).to_f32()
+    let ox = (x - r.ax).to_f32()
+    let oz = (z - r.az).to_f32()
+    let t = ((ox * dx + oz * dz) / (dx * dx + dz * dz).max(0.001)).max(0.0).min(1.0)
+    let ex = ox - dx * t
+    let ez = oz - dz * t
+    (ex * ex + ez * ez).sqrt()
+}

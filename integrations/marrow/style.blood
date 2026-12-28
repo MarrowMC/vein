@@ -1,0 +1,100 @@
+namespace vein.marrow
+
+const NIGHT: u32 = 0x12161EFF
+const DUSK: u32 = 0x07090DFF
+const GLASS: u32 = 0x171C25E8
+const EDGE: u32 = 0xFFFFFF1C
+const INK: u32 = 0xECEFF4FF
+const FAINT: u32 = 0x98A2B3FF
+const ACCENT: u32 = 0xF2A33CFF
+const WARM: u32 = 0xFFC069FF
+const ON_ACCENT: u32 = 0x1C1204FF
+const ALARM: u32 = 0xFF7A66FF
+const WHITE: u32 = 0xFFFFFFFF
+const MARGIN: f32 = 8.0
+
+fn flat(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } { surface(r, rgba, 0, 0) }
+
+/// From `a` at the top to `b` at the bottom.
+fn falling(r: marrow.Rect, a: u32, b: u32) needs { marrow.UiV2 } { surface(r, a, b, 0) }
+
+fn outline(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } { surface(r, 0, rgba, marrow.SURF_FLAG_BORDER | marrow.SURF_FLAG_BORDER_ONLY) }
+
+priv fn surface(r: marrow.Rect, a: u32, b: u32, flags: u8) needs { marrow.UiV2 } {
+    marrow.UiV2.surface(r, marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT
+        rgba0: a
+        rgba1: b
+        radius_px: 0
+        border_half_px: 2
+        uv: (0, 0, 0, 0)
+        aux: (0, 0, 0, 0)
+        flags
+    })
+}
+
+/// A dark sheet that lets the land shine through.
+fn glass(r: marrow.Rect) needs { marrow.UiV2 } {
+    flat(r, GLASS)
+    outline(r, EDGE)
+}
+
+/// Text with Minecraft's shadow. Without an id it is not listed among the things on the screen.
+fn label(id: str, text: str, x: f32, y: f32, rgba: u32) needs { marrow.UiV2 } {
+    if text.is_empty() { return }
+    let flags = if id.is_empty() { marrow.GLYPH_FLAG_SHADOW | marrow.GLYPH_FLAG_NO_NODE } else { marrow.GLYPH_FLAG_SHADOW }
+    marrow.UiV2.glyph_run(id, text, x.floor(), y.floor(), 0, 1.0, rgba, flags)
+}
+
+/// Text that ends at `x`.
+fn label_before(id: str, text: str, x: f32, y: f32, rgba: u32) needs { marrow.UiV2 } { label(id, text, x - long(text), y, rgba) }
+
+fn long(text: str) -> f32 needs { marrow.UiV2 } { marrow.UiV2.measure_text(text, 0, 1.0, 0) }
+
+/// A quiet button: a dark plate that lights up under the pointer. `on` marks the chosen one.
+fn button(id: str, text: str, on: bool, r: marrow.Rect) -> bool needs { marrow.UiV2 } {
+    let m = marrow.UiV2.sense(id, marrow.UiRole.Button, text, r)
+    plate(r, on, m)
+    label("", text, r.x + (r.w - long(text)) * 0.5, r.y + (r.h - 8.0) * 0.5, if on { WARM } else if m.hovered { WHITE } else { INK })
+    m.clicked
+}
+
+fn plate(r: marrow.Rect, on: bool, m: marrow.Interaction) needs { marrow.UiV2 } {
+    flat(r, if m.held { 0x0000005C } else if m.hovered { 0xFFFFFF26 } else { 0xFFFFFF10 })
+    outline(r, if on { ACCENT } else if m.hovered { 0xFFFFFF55 } else { EDGE })
+}
+
+/// A line to type in, with a border that lights up under the pointer and covers the game's own.
+fn field(id: str, text: str, empty: str, r: marrow.Rect, flags: u8) -> marrow.InputResult needs { marrow.UiV2 } {
+    let e = marrow.UiV2.text_edit(id, text, empty, 40, r, flags)
+    outline(r, if e.focused { ACCENT } else if marrow.UiV2.hit_test(r) { 0x9BA1AAFF } else { 0x5B616BFF })
+    e
+}
+
+/// The one button that finishes the screen.
+fn finish(id: str, text: str, r: marrow.Rect) -> bool needs { marrow.UiV2 } {
+    let m = marrow.UiV2.sense(id, marrow.UiRole.Button, text, r)
+    falling(r, if m.held { 0xC77F22FF } else if m.hovered { 0xFFD08AFF } else { 0xF7B04EFF }, if m.held { 0xC77F22FF } else { 0xE8952BFF })
+    let x = r.x + (r.w - long(text)) * 0.5
+    marrow.UiV2.glyph_run("", text, x.floor(), (r.y + (r.h - 8.0) * 0.5).floor(), 0, 1.0, ON_ACCENT, marrow.GLYPH_FLAG_NO_NODE)
+    m.clicked
+}
+
+/// A colour of the maps, opaque, as Marrow wants it.
+fn solid(rgb: u32) -> u32 { rgb << 8 | 255 }
+
+/// Lines of at most `most` letters.
+fn wrapped(text: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        if !line.is_empty() && line.len() + 1 + word.len() > most {
+            out.push(line)
+            line = ""
+        }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    if !line.is_empty() { out.push(line) }
+    out
+}

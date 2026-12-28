@@ -1,0 +1,18 @@
+namespace vein.preview
+
+/// Columns along one side of a map tile.
+const MAP_WIDE: u64 = 4
+
+/// 128 x 128 points as red, green, blue and alpha.
+priv fn map_tile(l: vein.Land, what: vein.look.Layer, s: Square) -> Vec<u8> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let wide = MAP_WIDE * 32
+    let colors = vein.look.colors(l.world.catalog)
+    let px = std.Vec.filled<u8>(wide * wide * 4, 255)
+    for k in 0..MAP_WIDE {
+        for i in 0..MAP_WIDE {
+            let c = vein.engine.column(l, s.x * MAP_WIDE.to_i64() + i.to_i64(), s.z * MAP_WIDE.to_i64() + k.to_i64(), s.step)?
+            vein.look.paint(l, c, what, colors, mut px, i * 32, k * 32, wide)
+        }
+    }
+    px
+}

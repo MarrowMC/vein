@@ -1,0 +1,35 @@
+namespace vein.profiles
+
+test "a saved profile reads back as the same settings" {
+    let high = preset("high", "# Tall.\n[terrain]\npeak_height = 2500\nhills = 0.3\n")
+    assert high.help == "Tall."
+    let changed: Map<str, f32> = Map.new()
+    changed.insert("terrain.hills", 0.123)
+    changed.insert("climate.warmth", -3.5)
+    let c = vein.setup.Choice { preset: high, seed: 4, changed }
+    let again = preset("mine", c.profile("Mine."))
+    assert again.wrong == ""
+    assert again.help == "Mine."
+    let want = c.settings()
+    assert again.settings.len() == 3 && want.len() == 3
+    want.for_each { key, v => assert again.settings.get(key)? == v }
+}
+
+test "a profile that cannot be used says why" {
+    assert preset("a", "[terrain]\nhills = \"tall\"\n").wrong == "terrain.hills: expected a number, true or false"
+}
+
+test "the presets built into the setup screen are the saved profiles" {
+    provide { std.sys.Host } {
+        let built = vein.setup.presets()
+        let files = presets("profiles")?
+        assert built.len() == files.len()
+        for b in built {
+            let name = std.text.ascii_lower_str(b.name.clone())
+            let at = files.len()
+            for i in 0..files.len() { if files[i].name == name { at = i } }
+            assert files[at].wrong == "" && files[at].settings.len() == b.settings.len()
+            b.settings.for_each { key, v => assert files[at].settings.get(key)? == v }
+        }
+    }
+}

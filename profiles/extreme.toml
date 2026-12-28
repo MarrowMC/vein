@@ -1,0 +1,22 @@
+# Giant ranges, deep canyons and leaning cliffs almost everywhere.
+
+[terrain]
+peak_height = 3600
+ocean_depth = 2600
+hills = 2
+plateaus = 0.8
+canyons = 2
+pillars = 1.5
+karst = 1.5
+cliffs = 1.8
+overhangs = 2
+titans = 1
+
+[tectonics]
+force = 1.8
+uplift = 900
+volcanoes = 2
+
+[world]
+floor = -3008
+ceiling = 4064

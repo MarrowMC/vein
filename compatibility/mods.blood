@@ -1,0 +1,50 @@
+namespace vein.compatibility
+
+/// What a pack adds to a world: its biomes, the ground they need, what grows on it and the blocks all that is made of.
+pub fn read_mods(mut p: Pack, g: Guide, seed: u64 = 0) -> vein.Catalog needs { Growth } {
+    let c = vein.Catalog.new(seed)
+    add_biomes(mut c, mut p, g)
+    add_plants(mut c, mut p)
+    dye(mut c, p)
+    c
+}
+
+/// Puts what mods add on top of whatever the world has already.
+pub layer Mods(move added: vein.Catalog): vein.Biomes needs { vein.Biomes } {
+    fn declare(mut c: vein.Catalog) {
+        vein.Biomes.declare(mut c)
+        merge(mut c, added)
+    }
+    ..
+}
+
+/// Copies the entries of one catalog into another, which has numbers of its own for materials and shapes.
+priv fn merge(mut c: vein.Catalog, added: vein.Catalog) {
+    let ids: Vec<u16> = []
+    for m in added.materials {
+        let known = c.find_material(m.name)
+        if known.is_none() { c.materials.push(m.clone()) }
+        ids.push(known ?? (c.materials.len() - 1).to_u16())
+    }
+    for b in added.biomes { c.biomes.push(b.clone()) }
+    for v in added.covers { c.covers.push(v.clone()) }
+    let first = c.shapes.len().to_u16()
+    for s in added.shapes {
+        let mine = s.clone()
+        for part in mut mine.parts { part.material = ids[part.material.to_u64()] }
+        c.shapes.push(move mine)
+    }
+    for p in added.plants {
+        let mine = p.clone()
+        for l in mut mine.looks { l.shape += first }
+        mine.ground = grounds(c, p.ground)
+        c.plants.push(move mine)
+    }
+}
+
+/// Every state of the blocks named. One the world does not have is kept, so that it gets reported.
+priv fn grounds(c: vein.Catalog, blocks: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in blocks { for m in c.materials { if block_of(m.name) == b { out.push(m.name.clone()) } } }
+    if out.is_empty() { blocks.to_vec() } else { out }
+}

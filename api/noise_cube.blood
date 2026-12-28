@@ -1,0 +1,45 @@
+namespace vein
+
+const EVERY: u64 = 4
+const KNOTS: u64 = CUBE_SIDE / EVERY + 1
+const ROW: u64 = (KNOTS + 7) / 8 * 8
+const TIERS: u64 = (CUBE_SIDE + CUBE_HEAD) / EVERY + 1
+
+/// `fill3` for a cube's density, blended from every fourth point. Far cheaper, without detail under eight points. Neighbours meet.
+pub fn Noise.fill_cube(n: Noise, mut out: [f32], c: Cube) {
+    let knots = [0.0f32; 1872]
+    n.fill3(mut knots, ROW, KNOTS, c.x, c.y, c.z, c.step * EVERY.to_i64())
+    let wide = [0.0f32; 3744]
+    for k in 0..KNOTS * TIERS {
+        for x in 0..CUBE_SIDE / EVERY {
+            let a = knots[k * ROW + x]
+            let rise = (knots[k * ROW + x + 1] - a) * 0.25
+            let at = k * CUBE_SIDE + x * EVERY
+            wide[at] = a
+            wide[at + 1] = a + rise
+            wide[at + 2] = a + rise * 2.0
+            wide[at + 3] = a + rise * 3.0
+        }
+    }
+    let layer = [0.0f32; 288]
+    for y in 0..CUBE_SIDE + CUBE_HEAD {
+        let low = y / EVERY * KNOTS * CUBE_SIDE
+        blend_rows(mut layer, 0, wide[low..low + KNOTS * CUBE_SIDE], wide[low + KNOTS * CUBE_SIDE..low + 2 * KNOTS * CUBE_SIDE], part(y))
+        for z in 0..CUBE_SIDE {
+            let near = z / EVERY * CUBE_SIDE
+            let line = (y * CUBE_SIDE + z) * CUBE_SIDE
+            blend_rows(mut out, line, layer[near..near + CUBE_SIDE], layer[near + CUBE_SIDE..near + 2 * CUBE_SIDE], part(z))
+        }
+    }
+}
+
+@inline priv fn part(i: u64) -> f32 { (i % EVERY).to_f32() / EVERY.to_f32() }
+
+@inline priv fn blend_rows(mut out: [f32], at: u64, a: [f32], b: [f32], t: f32) {
+    let i: u64 = 0
+    while i + 8 <= a.len() {
+        let from = std.simd.f32x8.load_slice(a, i)
+        std.simd.f32x8.store_slice(lerp8(from, std.simd.f32x8.load_slice(b, i), f8(t)), mut out, at + i)
+        i += 8
+    }
+}

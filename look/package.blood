@@ -1,0 +1,4 @@
+Package {
+    name: "vein.look"
+    deps: [Dep { name: "vein" }]
+}

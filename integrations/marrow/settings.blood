@@ -1,0 +1,57 @@
+namespace vein.marrow
+
+/// The one dimension that Vein makes.
+const DIMENSION: str = "minecraft:overworld"
+/// Lowest and highest block of the dimension that goes with this mod.
+const FLOOR: i64 = -2032
+const CEILING: i64 = 2032
+/// Tells the settings that Vein keeps with a world from those of other mods.
+const OWN: str = "Vein"
+
+/// Settings as they are kept with a world: a line for each, which a profile may hold too.
+fn written(settings: Map<str, f32>) -> str {
+    let out = "# $OWN\n"
+    settings.for_each { key, v => out.push("$key = $v\n") }
+    out
+}
+
+/// The settings in what was kept with a world, for a dimension from `floor` to `ceiling`. Text of another mod, or none,
+/// leaves everything to the world's own character.
+fn settings(kept: [u8], floor: i64, ceiling: i64) -> Map<str, f32> {
+    let out: Map<str, f32> = Map.new()
+    let text = std.text.from_utf8_slice(kept) catch { std.Malformed => "" }
+    if text.starts_with("# $OWN\n") {
+        for line in text.lines() {
+            let at = line.find(" = ") catch { NotFound => continue }
+            let v = std.num.parse_f64(line[at + 3..]) catch { std.Malformed => continue }
+            out.insert(line[..at].clone(), v.to_f32())
+        }
+    }
+    out.insert("world.floor", floor.to_f32())
+    out.insert("world.ceiling", ceiling.to_f32())
+    out
+}
+
+/// The lowest and the highest block of a world are the game's to choose.
+fn decided(knob: str) -> bool { knob == "world.floor" || knob == "world.ceiling" }
+
+/// Settings without the ones that the game decides.
+fn in_game(settings: Map<str, f32>) -> Map<str, f32> {
+    let out: Map<str, f32> = Map.new()
+    settings.for_each { key, v => if !decided(key) { out.insert(key.clone(), v) } }
+    out
+}
+
+/// The game's world with these settings. One that this Vein lacks is left out.
+fn world_with(seed: u64, settings: Map<str, f32>) -> Option<vein.World> needs { vein.Pipeline } {
+    let known = settings.clone()
+    loop {
+        let w = vein.engine.open(DIMENSION, seed, known.clone()) catch {
+            vein.engine.BadSetting { key, .. } => {
+                if decided(key) || known.remove(key).is_none() { return .None }
+                continue()
+            }
+        }
+        return .Some(move w)
+    }
+}

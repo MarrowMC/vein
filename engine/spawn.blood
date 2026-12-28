@@ -1,0 +1,175 @@
+namespace vein.engine
+
+/// How many times to widen the search for a start.
+pub const SPAWN_BANDS: i64 = 4
+
+/// How much each widening adds on every side, in squares of 32 far points.
+const BAND: i64 = 4
+
+/// How many patches lie along one side of a square. Each patch offers one start.
+const PATCHES: i64 = 4
+
+/// How many patches away high land still fills the view.
+const SIGHT: i64 = 2
+
+/// How many blocks farther out a start may lie for each block of higher land in sight.
+const WALK: f32 = 24.0
+
+/// Players are set down around the corner of a square this wide, in blocks.
+pub const SPAWN_SQUARE: i64 = 16
+
+/// How far around a start nothing may hang over the ground, in blocks.
+pub const SPAWN_CLEARING: i64 = 12
+
+/// How many places to try for a start in the open before one under trees will do.
+const SPAWN_TRIES: u64 = 256
+
+/// Where a player starts: dry, gentle and mild land out in the open, checked block by block, with the highest land in
+/// sight that is not too far from the middle. A world with no such land starts in its middle.
+pub fn spawn(mut l: vein.Land) -> vein.Spot needs { vein.Pipeline } fails { vein.Unloaded } {
+    let step = l.world.cell * 2
+    let wooded: Option<vein.Spot> = .None
+    let tries: u64 = 0
+    for band in 0..SPAWN_BANDS {
+        let out = (band + 1) * BAND
+        reach(mut l, 0 - out, 0 - out, (out * 2).to_u64(), (out * 2).to_u64(), step)
+        for s in likely_spawns(l, band)? {
+            // The one square that covers the ground this far point stands for.
+            for c in corners(mut l, s, step / 32)? {
+                if !c.open && wooded.is_some() { break }
+                for e in corners(mut l, c.at, 1)? {
+                    if e.at.x != c.at.x || e.at.z != c.at.z { continue }
+                    if c.open && in_the_open(l, e.at)? { return e.at }
+                    if wooded.is_none() { wooded = .Some(e.at) }
+                }
+            }
+            if wooded is .Some(w) {
+                tries += 1
+                if tries >= SPAWN_TRIES { return w }
+            }
+        }
+    }
+    wooded ?? vein.Spot { x: 0, y: 1, z: 0 }
+}
+
+priv struct Patch { high: f32, start: Option<vein.Spot> }
+
+priv struct Offer { at: vein.Spot, worth: f32 }
+
+/// One start for each patch of a band that is dry, gentle and mild as the far atlas sees it, the best first.
+pub fn likely_spawns(l: vein.Land, band: i64) -> Vec<vein.Spot> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let patches = survey(l, band * BAND, (band + 1) * BAND)?
+    let across = (band + 1) * BAND * 2 * PATCHES
+    let offers: Vec<Offer> = []
+    for z in 0..across {
+        for x in 0..across {
+            let .Some(s) = patches[(z * across + x).to_u64()].start else { continue }
+            let high = high_near(patches, across, x, z)
+            offers.push(Offer { at: s, worth: high - s.y.to_f32() - s.away().to_f32().sqrt() / WALK })
+        }
+    }
+    offers.sort_by { a, b =>
+        if a.worth > b.worth { std.Ordering.Less } else if a.worth < b.worth { std.Ordering.Greater } else { a.at.away().cmp(b.at.away()) }
+    }
+    let best: Vec<vein.Spot> = []
+    for o in offers { best.push(o.at) }
+    best
+}
+
+/// The patches of every square up to `out` squares from the middle. Those nearer than `inner` offer no start.
+priv fn survey(l: vein.Land, inner: i64, out: i64) -> Vec<Patch> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let across = out * 2 * PATCHES
+    let patches: Vec<Patch> = []
+    for _ in 0..across * across { patches.push(Patch { high: 0.0, start: .None }) }
+    for cz in 0 - out..out {
+        for cx in 0 - out..out {
+            let c = column(l, cx, cz, l.world.cell * 2)?
+            let wide = c.step * 32 / PATCHES
+            let mild: Vec<vein.Spot> = []
+            if cx < 0 - inner || cx >= inner || cz < 0 - inner || cz >= inner { push_mild(c, mut mild) }
+            for m in mild {
+                let at = ((m.z.div_floor(wide) + across / 2) * across + m.x.div_floor(wide) + across / 2).to_u64()
+                if patches[at].start is .Some(s) && s.away() <= m.away() { continue }
+                patches[at].start = .Some(m)
+            }
+            for k in 0..PATCHES {
+                for i in 0..PATCHES {
+                    let at = (((cz + out) * PATCHES + k) * across + (cx + out) * PATCHES + i).to_u64()
+                    patches[at].high = highest(c, i.to_u64(), k.to_u64())
+                }
+            }
+        }
+    }
+    patches
+}
+
+priv fn highest(c: vein.Column, i: u64, k: u64) -> f32 {
+    let side: u64 = 32 / PATCHES.to_u64()
+    let high: f32 = 0.0
+    for z in k * side..(k + 1) * side {
+        for x in i * side..(i + 1) * side { high = high.max(c.height[c.at(x, z)]) }
+    }
+    high
+}
+
+priv fn high_near(patches: [Patch], across: i64, x: i64, z: i64) -> f32 {
+    let high: f32 = 0.0
+    for k in std.num.max(z - SIGHT, 0)..std.num.min(z + SIGHT + 1, across) {
+        for i in std.num.max(x - SIGHT, 0)..std.num.min(x + SIGHT + 1, across) {
+            high = high.max(patches[(k * across + i).to_u64()].high)
+        }
+    }
+    high
+}
+
+priv struct Corner { at: vein.Spot, open: bool }
+
+/// The dry, gentle and mild corners of squares in the 32 by 32 points around `s`, those in the open first, then the
+/// nearest to the middle.
+priv fn corners(mut l: vein.Land, s: vein.Spot, step: i64) -> Vec<Corner> needs { vein.Pipeline } fails { vein.Unloaded } {
+    let cx = s.x.div_floor(32 * step)
+    let cz = s.z.div_floor(32 * step)
+    reach(mut l, cx, cz, 1, 1, step)
+    let c = column(l, cx, cz, step)?
+    let mild: Vec<vein.Spot> = []
+    push_mild(c, mut mild)
+    let out: Vec<Corner> = []
+    for m in mild {
+        if m.x.rem_floor(SPAWN_SQUARE) == 0 && m.z.rem_floor(SPAWN_SQUARE) == 0 { out.push(Corner { at: m, open: !shaded(c, m) }) }
+    }
+    out.sort_by { a, b =>
+        if a.open == b.open { a.at.away().cmp(b.at.away()) } else if a.open { std.Ordering.Less } else { std.Ordering.Greater }
+    }
+    out
+}
+
+/// Whether nothing that stands on the land hangs over the ground around `s`.
+pub fn in_the_open(l: vein.Land, s: vein.Spot) -> bool needs { vein.Pipeline } fails { vein.Unloaded } {
+    let cx = s.x.div_floor(32)
+    let cz = s.z.div_floor(32)
+    for z in cz - 1..=cz + 1 {
+        for x in cx - 1..=cx + 1 { if shaded(column(l, x, z, 1)?, s) { return false } }
+    }
+    true
+}
+
+priv fn shaded(c: vein.Column, s: vein.Spot) -> bool {
+    for f in c.features {
+        let room = f.reach + SPAWN_CLEARING
+        if f.high >= s.y && (f.x - s.x).abs() <= room && (f.z - s.z).abs() <= room { return true }
+    }
+    false
+}
+
+priv fn push_mild(c: vein.Column, mut out: Vec<vein.Spot>) {
+    for k in 0..32 {
+        for i in 0..32 {
+            let at = c.at(i, k)
+            if c.height[at] < 3.0 || c.water[at] > c.height[at] || c.slope[at] > 0.35 || c.temperature[at] < 0.0 { continue }
+            let y = c.height[at].ceil().to_i64() + 1
+            out.push(vein.Spot { x: (c.cx * 32 + i.to_i64()) * c.step, y, z: (c.cz * 32 + k.to_i64()) * c.step })
+        }
+    }
+}
+
+priv fn vein.Spot.away(s: vein.Spot) -> i64 { s.x * s.x + s.z * s.z }

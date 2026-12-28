@@ -1,0 +1,93 @@
+namespace vein.minerals
+
+/// Where a deposit's bodies may lie: one lattice cell holds `each` of them on average.
+@derive(Copy) priv struct Lattice { stream: vein.Stream, wide: i64, reach: i64, each: f32, half: vein.Span }
+
+/// Turns rock into ore wherever a body of a deposit reaches into the cube. Bodies depend on position alone, so
+/// neighbouring cubes agree about them. Far cubes are left alone: ore is too small to see there.
+pub fn place(w: vein.World, a: vein.Atlas, c: vein.Column, mut cube: vein.Cube) {
+    let amount = w.knob("minerals.amount")
+    let large = w.knob("minerals.vein_size")
+    if cube.step != 1 || amount <= 0.0 { return }
+    let below = highest(c) - cube.y.to_f32()
+    if below < 0.0 { return }
+    let all = w.stream("minerals")
+    for d in w.catalog.deposits {
+        let own = vein.Stream.named(all.key, d.name)
+        let ways = std.num.max(d.formations.len(), 1)
+        for n in 0..ways {
+            let f = formation_of(if d.formations.is_empty() { "pocket" } else { d.formations[n] })
+            if f.depth.lo > below { continue }
+            seek(w, a, c, d, f, lattice(d, f, own.fork(n), amount / ways.to_f32(), large), below, mut cube)
+        }
+    }
+}
+
+/// No ground of the column lies above this.
+priv fn highest(c: vein.Column) -> f32 {
+    let even = std.simd.f32x8.splat(vein.DRY)
+    let odd = even
+    for i in 0..c.height.len() / 16 {
+        even = std.simd.f32x8.max(even, std.simd.f32x8.load_slice(c.height, i * 16))
+        odd = std.simd.f32x8.max(odd, std.simd.f32x8.load_slice(c.height, i * 16 + 8))
+    }
+    std.simd.f32x8.reduce_max(std.simd.f32x8.max(even, odd)) + c.above
+}
+
+/// Half the length of a body that holds `blocks` of ore.
+priv fn half_length(f: Formation, blocks: f32) -> f32 { std.f32.cbrt(blocks.max(1.0) / f.blocks(1.0)) }
+
+priv fn lattice(d: vein.Deposit, f: Formation, stream: vein.Stream, amount: f32, large: f32) -> Lattice {
+    let half = vein.Span { lo: half_length(f, d.size.lo * large), hi: half_length(f, d.size.hi * large) }
+    let reach = (half.hi + f.wave * 2.0).ceil().to_i64()
+    let wide = std.num.max(reach * 2, 32)
+    let side = wide.to_f32()
+    // The mean cube of a half length drawn evenly from the span.
+    let cubed = (half.lo + half.hi) * (half.lo * half.lo + half.hi * half.hi) * 0.25
+    Lattice { stream, wide, reach, each: d.share * amount * side * side * side / f.blocks(cubed), half }
+}
+
+priv fn seek(w: vein.World, a: vein.Atlas, c: vein.Column, d: vein.Deposit, f: Formation, l: Lattice, below: f32, mut cube: vein.Cube) {
+    let ore: Option<u16> = .None
+    let slack = f.wave * 2.0
+    let last = vein.CUBE_SIDE.to_i64() - 1
+    if d.height.lo > (cube.y + last + l.reach).to_f32() || d.height.hi < (cube.y - l.reach).to_f32() { return }
+    // Cells start half a cell off the cubes, so small bodies come from 8 cells rather than 27.
+    let before = l.wide / 2 - l.reach
+    let after = l.wide / 2 + last + l.reach
+    for k in cell(cube.z + before, l.wide)..=cell(cube.z + after, l.wide) {
+        for i in cell(cube.x + before, l.wide)..=cell(cube.x + after, l.wide) {
+            let pillar = l.stream.at2(i, k)
+            for j in cell(cube.y + before, l.wide)..=cell(cube.y + after, l.wide) {
+                let bits = vein.mix(pillar ^ j.to_u64())
+                for n in 0..(l.each + vein.unit(bits)).to_u64() {
+                    let at = vein.mix(bits ^ (n + 1))
+                    let x = i * l.wide + part(at, 0, l.wide) - l.wide / 2
+                    let y = j * l.wide + part(at, 21, l.wide) - l.wide / 2
+                    let z = k * l.wide + part(at, 42, l.wide) - l.wide / 2
+                    let key = vein.mix(at)
+                    let half = vein.between(key, l.half.lo, l.half.hi)
+                    let far = std.num.max(std.num.max(away(x, cube.x), away(y, cube.y)), away(z, cube.z))
+                    if far.to_f32() > half + slack { continue }
+                    let cover = vein.between(vein.mix(key ^ 2), f.depth.lo, f.depth.hi)
+                    if cover > below || !d.height.holds(y.to_f32()) { continue }
+                    if vein.unit(vein.mix(key ^ 3)) >= f.suits(a, x, z) { continue }
+                    let b = Body.new(f, half, cover, l.stream, x, y, z, vein.mix(key ^ 1))
+                    if !b.meets(cube) { continue }
+                    if ore.is_none() { ore = w.catalog.find_material(d.block) }
+                    let .Some(put) = ore else { return }
+                    for h in d.hosts { if w.catalog.find_material(h) is .Some(host) { b.draw(host, put, c, mut cube) } }
+                }
+            }
+        }
+    }
+}
+
+/// The same as `v.div_floor(wide)`, exactly, in a tenth of the time.
+@inline priv fn cell(v: i64, wide: i64) -> i64 { (v.to_f64() / wide.to_f64()).floor().to_i64() }
+
+/// A number from 0 up to `wide`, out of 21 of the bits.
+@inline priv fn part(bits: u64, shift: u32, wide: i64) -> i64 { ((bits >> shift & 0x1fffff) * wide.to_u64() >> 21).to_i64() }
+
+/// Blocks from `v` to the 32 that start at `from`, along one axis.
+@inline priv fn away(v: i64, from: i64) -> i64 { std.num.max(from - v, v - from - 31) }

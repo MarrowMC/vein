@@ -1,0 +1,13 @@
+namespace vein.terrain
+
+/// `x` in every lane.
+@inline pub fn f8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+
+/// Eight lanes of `unit`.
+@inline pub fn unit8(v: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.min(std.simd.f32x8.max(v, f8(0.0)), f8(1.0)) }
+
+/// Eight lanes of `ease`, for ends that are the same in every lane.
+@inline pub fn ease8(from: f32, to: f32, v: simd<f32, 8>) -> simd<f32, 8> {
+    let t = unit8((v - f8(from)) * f8(1.0 / (to - from)))
+    t * t * (f8(3.0) - f8(2.0) * t)
+}

@@ -1,0 +1,77 @@
+namespace vein.render
+
+/// The land round an eye, ready for rays.
+pub struct Scene {
+    tree: Tree
+    /// One for each leaf of the tree.
+    tiles: Vec<Tile>
+    top: f32
+    /// Of every material, by its number.
+    colors: Vec<u32>
+    kinds: Vec<vein.MaterialKind>
+}
+
+/// Works out the realms, then every square, on all threads.
+priv fn build(mut l: vein.Land, x: i64, z: i64, up: f32, far: f32, detail: f32, wedge: Wedge) -> Scene
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let (tree, leaves) = plan(x, z, up, far, detail, wedge)
+    let s = Scene { tree: move tree, tiles: [], top: vein.DRY, colors: vein.look.colors(l.world.catalog), kinds: [m.kind for m in l.world.catalog.materials] }
+    let last: Option<Leaf> = .None
+    for f in leaves {
+        let r = f.regional()
+        if last is .Some(p) && p == r { continue }
+        vein.engine.reach(mut l, r.cx, r.cz, 1, 1, r.step)
+        last = .Some(r)
+    }
+    let blocky = [f for f in leaves if f.step <= BLOCK_STEP]
+    let grown = growth(l, blocky)?
+    let made = std.tasks.par_map_dynamic(leaves, 2) { f => try tile(l, s.colors, f, grown, s.tree.x0, s.tree.z0) }
+    for r in move made {
+        match move r {
+            .Ok(t) => {
+                s.top = s.top.max(t.top)
+                s.tiles.push(move t)
+            }
+            .Err(e) => fail e
+        }
+    }
+    s
+}
+
+/// What stands on every square of blocks and on those beside it, since a tree reaches over the edge.
+priv fn growth(l: vein.Land, blocky: Vec<Leaf>) -> Map<Leaf, Vec<vein.Feature>>
+    needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let out: Map<Leaf, Vec<vein.Feature>> = Map.new()
+    if l.world.catalog.plants.is_empty() && l.world.catalog.structures.is_empty() { return out }
+    let known: Set<Leaf> = Set.new()
+    for f in blocky { for q in 0..9i64 { known.insert(f.beside(q)) } }
+    let all = known.items_view().to_vec()
+    let made = std.tasks.par_map_dynamic(all, 4) { f => try features(l, f) }
+    let i: u64 = 0
+    for r in move made {
+        match move r {
+            .Ok(v) => out.insert(all[i], move v)
+            .Err(e) => fail e
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn features(l: vein.Land, f: Leaf) -> Vec<vein.Feature> needs { vein.Pipeline } fails { vein.Unloaded } {
+    vein.engine.column(l, f.cx, f.cz, f.step)?.features.clone()
+}
+
+/// One of the nine squares around a leaf, itself included.
+priv fn Leaf.beside(f: Leaf, q: i64) -> Leaf { Leaf { step: f.step, cx: f.cx + q % 3 - 1, cz: f.cz + q / 3 - 1 } }
+
+priv fn tile(l: vein.Land, colors: [u32], f: Leaf, grown: Map<Leaf, Vec<vein.Feature>>, x0: i64, z0: i64) -> Tile
+    needs { vein.Pipeline } fails { vein.Unloaded } {
+    let c = vein.engine.column(l, f.cx, f.cz, f.step)?
+    let x = (f.cx * 32 * f.step - x0).to_f32()
+    let z = (f.cz * 32 * f.step - z0).to_f32()
+    if f.step > BLOCK_STEP { return flat_tile(l.world, colors, c, x, z) }
+    let near: Vec<vein.Feature> = []
+    for q in 0..9i64 { if grown.get_view(f.beside(q)) is .Some(v) { near.append_copy(v) } }
+    block_tile(l, colors, c, near, x, z)?
+}

@@ -1,0 +1,65 @@
+namespace vein.compatibility
+
+/// The name Vein gives a block state: `mod:log[axis=y]`. The game's own blocks get plain names, such as `podzol`.
+priv fn state_name(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    let name = c.field("Name")?.as_str()?
+    let traits: Vec<str> = []
+    if c.opt_field("Properties")? is .Some(all) {
+        while all.next_field()? is .Some(f) {
+            let t = "${f.key_str()?}=${f.value.as_str()?}"
+            // A mod's files give every leaf the state in which it withers, and the game then works out the real one.
+            traits.push(if t == "distance=7" { "distance=1" } else { t })
+        }
+    }
+    traits.sort()
+    named(name, traits)
+}
+
+priv fn named(block: str, traits: Vec<str>) -> str {
+    let (space, name) = split_id(block)
+    if space == "minecraft" { return own_name(name, traits) }
+    if traits.is_empty() { block.clone() } else { "$block[${std.text.join(traits, ",")}]" }
+}
+
+/// Vein's names for the game's blocks differ in a few places, and leave out what every one of them has.
+priv fn own_name(name: str, traits: Vec<str>) -> str {
+    match name {
+        "stone" => return "rock"
+        "grass_block" => return "grass"
+        "snow_block" => return "snow"
+        "snow" => return "snow_layer"
+        _ => {}
+    }
+    // Vein names the upper half of a tall plant and lets the lower have the plain name.
+    if traits.contains("half=upper") { return own_name("${name}_top", traits.filter { t => t != "half=upper" }) }
+    let told = traits.filter { t => t != "snowy=false" && t != "half=lower" && t != "axis=y" && t != "level=0" && t != "distance=1" && t != "persistent=false" && t != "waterlogged=false" }
+    if told.is_empty() { name.clone() } else { "$name[${std.text.join(told, ",")}]" }
+}
+
+/// The same state with one trait set to another value.
+priv fn with_trait(state: str, key: str, value: str) -> str {
+    let block = block_of(state)
+    let traits: Vec<str> = []
+    if block.len() < state.len() {
+        let told = state[block.len() + 1..state.len() - 1].clone()
+        for t in told.split(",") { if !t.starts_with("$key=") { traits.push(t.clone()) } }
+    }
+    traits.push("$key=$value")
+    traits.sort()
+    if block.contains(":") { named(block, traits) } else { own_name(block, traits) }
+}
+
+/// The block of a state name, without its traits.
+priv fn block_of(state: str) -> str {
+    let at = state.find("[") catch { NotFound => return state.clone() }
+    state[..at].clone()
+}
+
+/// A list of strings, or one alone.
+priv fn strings(c: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    if c.kind()? is .Str { return [c.as_str()?] }
+    let out: Vec<str> = []
+    let all = c
+    while all.next_elem()? is .Some(v) { out.push(v.as_str()?) }
+    out
+}

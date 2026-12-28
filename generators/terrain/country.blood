@@ -1,0 +1,183 @@
+namespace vein.terrain
+
+/// The kinds of country.
+@derive(Copy, Eq) pub enum Kind { Plains, Downs, Slots, Buttes, Pillars, Karst, Mesas, Tableland, Highland }
+
+const KINDS: [Kind; 9] = [.Plains, .Downs, .Slots, .Buttes, .Pillars, .Karst, .Mesas, .Tableland, .Highland]
+
+/// What the land of one region is like. Shares run from 0 to 1, heights are in blocks, and widths are in units of the
+/// noise they cut at.
+@derive(Copy) pub struct Country {
+    pub hills: f32 = 0.0
+    pub steps: f32 = 0.0
+    pub first: f32 = 0.0
+    pub second: f32 = 0.0
+    pub dry: f32 = 0.0
+    pub deep: f32 = 0.0
+    pub gorge: f32 = 0.0
+    pub bench: f32 = 0.0
+    pub pillars: f32 = 0.0
+    pub karst: f32 = 0.0
+    pub range: f32 = 0.0
+    pub foot: f32 = 0.0
+    pub wall: f32 = 0.0
+    pub sheer: f32 = 0.0
+    pub sharp: f32 = 0.0
+    pub spur: f32 = 0.0
+    pub tall: f32 = 0.0
+}
+
+/// Numbers for one region, one after the other. `variety` 0 always gives the middle of the range.
+@derive(Copy) priv struct Dice { bits: u64, variety: f32 }
+
+priv fn Dice.roll(mut d: Dice, lo: f32, hi: f32) -> f32 {
+    d.bits = vein.mix(d.bits)
+    (lo + hi) * 0.5 + (hi - lo) * (vein.unit(d.bits) - 0.5) * d.variety
+}
+
+priv fn Country.of(kind: Kind, bits: u64, variety: f32) -> Country {
+    let d = Dice { bits, variety }
+    let c = Country {
+        hills: d.roll(10.0, 110.0)
+        first: d.roll(250.0, 640.0)
+        second: d.roll(80.0, 460.0)
+        deep: d.roll(700.0, 1300.0)
+        gorge: d.roll(0.08, 0.2)
+        bench: d.roll(0.0, 1.0)
+        foot: d.roll(0.004, 0.066)
+        wall: d.roll(0.035, 0.2)
+        sheer: d.roll(0.08, 0.72)
+        sharp: d.roll(0.85, 2.3)
+        spur: d.roll(0.12, 0.8)
+        tall: d.roll(0.72, 1.12)
+    }
+    match kind {
+        .Plains => { c.hills = d.roll(0.0, 8.0) }
+        .Downs => { c.hills = d.roll(220.0, 700.0) }
+        .Slots => { c.dry = 1.0 }
+        .Buttes => {
+            c.dry = 1.0
+            c.deep = d.roll(380.0, 900.0)
+            c.gorge = d.roll(0.3, 0.46)
+        }
+        .Pillars => { c.pillars = d.roll(200.0, 430.0) }
+        .Karst => { c.karst = d.roll(120.0, 300.0) }
+        .Mesas => { c.steps = d.roll(0.35, 0.65) }
+        .Tableland => {
+            c.steps = d.roll(0.75, 1.0)
+            c.first = d.roll(620.0, 1150.0)
+            c.second = d.roll(0.0, 160.0)
+        }
+        .Highland => { c.range = d.roll(0.2, 0.5) }
+    }
+    c
+}
+
+priv fn Country.add(mut c: Country, o: Country, w: f32) {
+    c.hills += o.hills * w
+    c.steps += o.steps * w
+    c.first += o.first * w
+    c.second += o.second * w
+    c.dry += o.dry * w
+    c.deep += o.deep * w
+    c.gorge += o.gorge * w
+    c.bench += o.bench * w
+    c.pillars += o.pillars * w
+    c.karst += o.karst * w
+    c.range += o.range * w
+    c.foot += o.foot * w
+    c.wall += o.wall * w
+    c.sheer += o.sheer * w
+    c.sharp += o.sharp * w
+    c.spur += o.spur * w
+    c.tall += o.tall * w
+}
+
+/// A region: where its middle lies, in regions, and what stands there.
+priv struct Middle { x: f32, z: f32, what: Country }
+
+/// The regions around one cell of the region grid, kept while a row stays in that cell.
+pub struct Countries { priv s: vein.Stream, priv size: f64, priv variety: f32, priv cx: i64, priv cz: i64, priv near: Vec<Middle> }
+
+/// How far one region fades into the next, in regions.
+const BLEND: f32 = 0.09
+
+/// The regions of a world.
+pub fn Countries.new(w: vein.World) -> Countries {
+    let size = w.knob("terrain.region_size")
+    let c = Countries { s: w.stream("terrain.countries"), size: size.to_f64(), variety: w.knob("world.variety"), cx: 0, cz: 0, near: [] }
+    c.load(0, 0)
+    c
+}
+
+priv fn Countries.load(mut c: Countries, cx: i64, cz: i64) {
+    c.cx = cx
+    c.cz = cz
+    c.near.clear()
+    for k in cz - 2..=cz + 2 { for i in cx - 2..=cx + 2 { c.near.push(c.middle(i, k)) } }
+}
+
+priv fn Countries.middle(c: Countries, i: i64, k: i64) -> Middle {
+    let bits = c.s.at2(i, k)
+    let more = vein.mix(bits)
+    Middle {
+        x: i.to_f32() + vein.between(bits, 0.1, 0.9)
+        z: k.to_f32() + vein.between(more, 0.1, 0.9)
+        what: Country.of(KINDS[c.kind(i, k)], vein.mix(more), c.variety)
+    }
+}
+
+/// Which of `KINDS` cell (`i`, `k`) holds, never the same as any of the eight cells around it. Cells choose in four turns, each from what its neighbours left: first those
+/// with both numbers even, then those with one odd, last those with both.
+pub fn Countries.kind(c: Countries, i: i64, k: i64) -> u64 {
+    let turn = turn_of(i, k)
+    let taken = [false; 9]
+    let left: u64 = 9
+    for dk in -1..=1i64 {
+        for di in -1..=1i64 {
+            if turn_of(i + di, k + dk) < turn {
+                let n = c.kind(i + di, k + dk)
+                if !taken[n] {
+                    taken[n] = true
+                    left -= 1
+                }
+            }
+        }
+    }
+    let nth = (c.s.fork(1).at2(i, k) >> 8) % left
+    for n in 0..9 {
+        if !taken[n] {
+            if nth == 0 { return n }
+            nth -= 1
+        }
+    }
+    0
+}
+
+priv fn turn_of(i: i64, k: i64) -> i64 { (i & 1) + (k & 1) * 2 }
+
+/// The country at a position, blended where regions meet.
+pub fn Countries.at(mut c: Countries, x: f64, z: f64) -> Country {
+    let u = x / c.size
+    let v = z / c.size
+    let cx = u.floor().to_i64()
+    let cz = v.floor().to_i64()
+    if cx != c.cx || cz != c.cz { c.load(cx, cz) }
+    let away = [0.0f32; 25]
+    let first = std.f32.MAX
+    for n in 0..25 {
+        let dx = c.near[n].x - u.to_f32()
+        let dz = c.near[n].z - v.to_f32()
+        away[n] = (dx * dx + dz * dz).sqrt()
+        first = first.min(away[n])
+    }
+    let sum: f32 = 0.0
+    for n in 0..25 {
+        let t = (1.0 - (away[n] - first) / (2.0 * BLEND)).max(0.0)
+        away[n] = t * t * (3.0 - 2.0 * t)
+        sum += away[n]
+    }
+    let out = Country {}
+    for n in 0..25 { if away[n] > 0.0 { out.add(c.near[n].what, away[n] / sum) } }
+    out
+}

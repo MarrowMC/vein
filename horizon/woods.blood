@@ -1,0 +1,147 @@
+namespace vein.horizon
+
+/// Land's colours, and how the crowns of its plants look from afar, by the plant's number.
+pub struct Brush { priv paint: Paint, priv crowns: Vec<Crown> }
+
+/// Over all looks of a plant: how high it stands on average within its reach, the average colour of its leaves, and its
+/// outline, which is how high it is in rings around its middle as a part of its full height.
+@derive(Copy) priv struct Crown { mean: f32, leaf: u32, rings: [f32; 8] }
+
+/// Points of a square that are painted: 32 x 32, and two more on each side.
+const PAINTED: u64 = 36
+/// How much of the ground's colour woods hide where they are thickest.
+const SHADE: f32 = 0.85
+
+/// Gets ready to paint land of `w`.
+pub fn Brush.new(w: vein.World, move paint: Paint) -> Brush {
+    let crowns = [crown_of(w.catalog, p, paint) for p in w.catalog.plants]
+    Brush { paint: move paint, crowns: move crowns }
+}
+
+priv fn crown_of(c: vein.Catalog, p: vein.Plant, paint: Paint) -> Crown {
+    let colors = match paint { .Look { colors } => colors.clone(), .Blocks { blocks } => blocks.high.clone() }
+    let all: f32 = 0.0
+    let mean: f32 = 0.0
+    let sum = [0.0f32; 3]
+    let parts: f32 = 0.0
+    let rings = [0.0f32; 8]
+    for l in p.looks {
+        let shape = c.shapes[l.shape.to_u64()]
+        all += l.weight
+        let ring = outline(shape)
+        for n in 0..8 {
+            rings[n] += l.weight * ring[n]
+            // The part of the whole disc that lies in this ring.
+            mean += l.weight * (shape.high + 1).to_f32() * ring[n] * (2 * n + 1).to_f32() / 64.0
+        }
+        for part in shape.parts {
+            // Leaves hide the wood, where there are any.
+            let much: f32 = if c.materials[part.material.to_u64()].kind is .Wood { 0.001 } else { 1.0 }
+            for b in 0..3 { sum[b] += much * ((colors[part.material.to_u64()] >> (b * 8).to_u32()) & 255).to_f32() }
+            parts += much
+        }
+    }
+    let leaf: u32 = 0
+    for b in 0..3 { leaf |= (sum[b] / parts.max(0.001)).to_u32() << (b * 8).to_u32() }
+    for n in 0..8 { rings[n] /= all.max(0.001) }
+    Crown { mean: mean / all.max(0.001), leaf, rings }
+}
+
+/// Mean height of the highest blocks in each of eight rings from the middle out to the shape's reach, as a part of its
+/// height. Places without a block count as 0.
+priv fn outline(s: vein.Shape) -> [f32; 8] {
+    let across = s.reach * 2 + 1
+    let top = std.Vec.filled<f32>((across * across).to_u64(), 0.0)
+    for p in s.parts {
+        let at = ((p.z.to_i64() + s.reach) * across + p.x.to_i64() + s.reach).to_u64()
+        top[at] = top[at].max((p.y.to_i64() + 1).to_f32())
+    }
+    let sum = [0.0f32; 8]
+    let count = [0.0f32; 8]
+    for z in -s.reach..=s.reach {
+        for x in -s.reach..=s.reach {
+            let ring = ring_of((x * x + z * z).to_f32().sqrt() / (s.reach.to_f32() + 0.5))
+            if ring > 7 { continue }
+            sum[ring] += top[((z + s.reach) * across + x + s.reach).to_u64()]
+            count[ring] += 1.0
+        }
+    }
+    let out = [0.0f32; 8]
+    for n in 0..8 { out[n] = sum[n] / count[n].max(1.0) / (s.high + 1).to_f32().max(1.0) }
+    out
+}
+
+/// Which ring lies this part of the way out.
+priv fn ring_of(part: f32) -> u64 { (part * 8.0).to_u64() }
+
+/// Colour of the painted points, without light, and how many blocks its plants rise above the ground there.
+pub struct Cover { pub color: Vec<u32>, pub rise: Vec<u8> }
+
+/// Trees stand one by one where the points are close enough for that. Farther away the land rises with its woods.
+pub fn Brush.cover(b: Brush, w: vein.World, c: vein.Column) -> Cover {
+    let out = Cover { color: b.paint.ground(w, c), rise: std.Vec.filled<u8>(PAINTED * PAINTED, 0) }
+    if c.extra.find("vegetation.canopy") is .Some(woods) { b.roof(w, c, woods.view_of(), mut out) }
+    for f in c.features { if f.kind is .Plant { b.crown(c, f, mut out) } }
+    out
+}
+
+priv fn Brush.roof(b: Brush, w: vein.World, c: vein.Column, woods: [f32], mut out: Cover) {
+    let first = c.at(0, 0) - 2 * vein.COLUMN_SIDE - 2
+    for n in 0..PAINTED * PAINTED {
+        let at = first + n / PAINTED * vein.COLUMN_SIDE + n % PAINTED
+        if woods[at] <= 0.0 { continue }
+        let all: f32 = 0.0
+        let tall: f32 = 0.0
+        let most: f32 = 0.0
+        let leaf: u32 = 0
+        for i in w.flora[c.biome[at].to_u64()].large {
+            let p = w.catalog.plants[i.to_u64()]
+            let part = p.cover * p.share * p.room * p.room * p.temperature.fit(c.temperature[at], 3.0) * p.rain.fit(c.rain[at], 200.0)
+            all += part
+            tall += part * b.crowns[i.to_u64()].mean
+            if part > most {
+                most = part
+                leaf = b.crowns[i.to_u64()].leaf
+            }
+        }
+        // Between 0 and 2, 1 on average, and the same in every square that has this point.
+        let x = c.x0 + (at % vein.COLUMN_SIDE).to_i64() * c.step
+        let z = c.z0 + (at / vein.COLUMN_SIDE).to_i64() * c.step
+        let bump = 2.0 * vein.unit(vein.mix(vein.mix(x.to_u64()) ^ z.to_u64()))
+        out.rise[n] = (woods[at] * tall / all.max(0.001) * (0.4 + 0.6 * bump)).min(255.0).to_u8()
+        // The other paint has woods of its own.
+        if b.paint is .Blocks { .. } {
+            out.color[n] = vein.look.blend(out.color[n], vein.look.shade(leaf, 0.8 + 0.2 * bump), woods[at] * SHADE)
+        }
+    }
+}
+
+/// A tree that stands beside the square is not known here, so one near the edge moves in until all of it fits.
+priv fn Brush.crown(b: Brush, c: vein.Column, f: vein.Feature, mut out: Cover) {
+    let wide = f.reach.to_f32() + 0.5
+    let crown = b.crowns[f.item.to_u64()]
+    let mid_x = inside(f.x - c.cx * 32 * c.step, f.reach, c.step)
+    let mid_z = inside(f.z - c.cz * 32 * c.step, f.reach, c.step)
+    for k in 0..PAINTED {
+        let dz = ((k.to_i64() - 2) * c.step - mid_z).to_f32()
+        if dz.abs() > wide { continue }
+        for i in 0..PAINTED {
+            let dx = ((i.to_i64() - 2) * c.step - mid_x).to_f32()
+            let ring = ring_of((dx * dx + dz * dz).sqrt() / wide)
+            if ring > 7 { continue }
+            let ground = c.height[c.at(0, 0) + k * vein.COLUMN_SIDE + i - 2 * vein.COLUMN_SIDE - 2]
+            let rise = ((f.high + 1).to_f32() - ground) * crown.rings[ring]
+            let n = k * PAINTED + i
+            if rise <= out.rise[n].to_f32() { continue }
+            out.rise[n] = rise.min(255.0).to_u8()
+            out.color[n] = crown.leaf
+        }
+    }
+}
+
+/// `at` moved so far from both ends of a square that `reach` fits, or to the middle if it never does.
+priv fn inside(at: i64, reach: i64, step: i64) -> i64 {
+    let last = 32 * step
+    if reach * 2 + step * 2 >= last { return last / 2 }
+    std.num.clamp(at, reach + step, last - reach - step)
+}

@@ -1,0 +1,158 @@
+namespace vein
+
+@derive(Copy, Eq) pub enum NoiseShape { Smooth, Ridged, Billow }
+
+/// Layered gradient noise. `period` is the size in blocks of the largest bumps; each octave halves it and is `gain`
+/// times as strong. Results stay close to -1 to 1. Octaves too fine for the sampling step fade out by themselves,
+/// so a distant view is a blurred copy of the near one.
+@derive(Copy) pub struct Noise {
+    pub stream: Stream
+    pub period: f32
+    pub octaves: u32 = 1
+    pub gain: f32 = 0.5
+    pub shape: NoiseShape = .Smooth
+}
+
+/// One value at a position, the same one a fill gives there.
+pub fn Noise.at2(n: Noise, x: i64, z: i64) -> f32 {
+    let out = [0.0f32; 8]
+    let zero = [0.0f32; 8]
+    n.warp2(mut out, zero, zero, x, z, 1)
+    out[0]
+}
+
+pub fn Noise.at3(n: Noise, x: i64, y: i64, z: i64) -> f32 {
+    let out = [0.0f32; 8]
+    let zero = [0.0f32; 8]
+    n.warp3(mut out, zero, zero, zero, x, y, z, 1)
+    out[0]
+}
+
+/// Fills a grid stored row by row, x first. `width` is the row length, a multiple of 8.
+pub fn Noise.fill2(n: Noise, mut out: [f32], width: u64, x: i64, z: i64, step: i64) {
+    let offs = [0.0f32; 256]
+    let zero = [0.0f32; 256]
+    ramp(mut offs, step)
+    for k in 0..out.len() / width {
+        let from: u64 = 0
+        while from < width {
+            let count = std.num.min(width - from, 256)
+            let at = k * width + from
+            n.warp2(mut out[at..at + count], offs[0..count], zero[0..count], x + from.to_i64() * step, z + k.to_i64() * step, step)
+            from += count
+        }
+    }
+}
+
+/// A grid like `fill2` gives, worked out at every fourth point and drawn straight between, about ten times as fast. Bumps
+/// under 16 steps wide fade out. At most 64 x 64 points; grids that start on a multiple of 4 steps meet.
+pub fn Noise.fill_smooth(n: Noise, mut out: [f32], width: u64, x: i64, z: i64, step: i64)
+    requires width <= 64 && out.len() <= width * 64 {
+    let some = [0.0f32; 408]
+    let rows = out.len() / width / 4 + 1
+    n.fill2(mut some[0..rows * 24], 24, x, z, step * 4)
+    widen(some, 24, mut out, width)
+}
+
+/// Draws a grid four times as fine, straight between the points of `some`. Both start at the same place; `some` has a row
+/// and a point more than a quarter of `out`. `width` is a multiple of 8, at most 64.
+pub fn widen(some: [f32], some_width: u64, mut out: [f32], width: u64) requires width <= 64 && width % 8 == 0 {
+    let near = [0.0f32; 64]
+    let far = [0.0f32; 64]
+    stretch(some[0..width / 4 + 1], mut far)
+    for k in 0..out.len() / width {
+        if k % 4 == 0 {
+            near = far
+            let from = (k / 4 + 1) * some_width
+            stretch(some[from..from + width / 4 + 1], mut far)
+        }
+        let t = std.simd.f32x8.splat((k % 4).to_f32() * 0.25)
+        let i: u64 = 0
+        while i < width {
+            let a = std.simd.f32x8.load_slice(near, i)
+            std.simd.f32x8.store_slice(a + (std.simd.f32x8.load_slice(far, i) - a) * t, mut out, k * width + i)
+            i += 8
+        }
+    }
+}
+
+priv fn stretch(some: [f32], mut out: [f32]) {
+    for i in 0..some.len() - 1 {
+        let a = some[i]
+        let up = (some[i + 1] - a) * 0.25
+        out[i * 4] = a
+        out[i * 4 + 1] = a + up
+        out[i * 4 + 2] = a + up * 2.0
+        out[i * 4 + 3] = a + up * 3.0
+    }
+}
+
+/// Fills a box stored layer by layer from the bottom, each layer row by row, x first. `width` is at most 256.
+pub fn Noise.fill3(n: Noise, mut out: [f32], width: u64, depth: u64, x: i64, y: i64, z: i64, step: i64) {
+    let offs = [0.0f32; 256]
+    let zero = [0.0f32; 256]
+    ramp(mut offs, step)
+    for r in 0..out.len() / width {
+        let at = r * width
+        let row_z = z + (r % depth).to_i64() * step
+        let row_y = y + (r / depth).to_i64() * step
+        n.warp3(mut out[at..at + width], offs[0..width], zero[0..width], zero[0..width], x, row_y, row_z, step)
+    }
+}
+
+/// A grid like `fill2` gives, with every point moved by (`dx`, `dz`) blocks first. The same place moved the same way has
+/// the same value to the last bit in every grid whose first point is a multiple of 256 steps.
+pub fn Noise.bend2(n: Noise, mut out: [f32], width: u64, dx: [f32], dz: [f32], x: i64, z: i64, step: i64) {
+    let offs = [0.0f32; 256]
+    for k in 0..out.len() / width {
+        let from: u64 = 0
+        while from < width {
+            let count = std.num.min(width - from, 256)
+            let at = k * width + from
+            for i in 0..count { offs[i] = (i.to_i64() * step).to_f32() + dx[at + i] }
+            n.warp2(mut out[at..at + count], offs[0..count], dz[at..at + count], x + from.to_i64() * step, z + k.to_i64() * step, step)
+            from += count
+        }
+    }
+}
+
+/// Noise at (x + dx[i], z + dz[i]), one row at most. For whole grids use `bend2`.
+pub fn Noise.warp2(n: Noise, mut out: [f32], dx: [f32], dz: [f32], x: i64, z: i64, step: i64) {
+    for i in 0..out.len() { out[i] = 0.0 }
+    let total: f32 = 0.0
+    for o in 0..n.octaves {
+        let oct = n.octave(o, step)
+        total += oct.strength
+        if oct.weight > 0.0 { add2(oct, n.shape, mut out, dx, dz, x, z) }
+    }
+    finish(n.shape, mut out, total)
+}
+
+pub fn Noise.warp3(n: Noise, mut out: [f32], dx: [f32], dy: [f32], dz: [f32], x: i64, y: i64, z: i64, step: i64) {
+    for i in 0..out.len() { out[i] = 0.0 }
+    let total: f32 = 0.0
+    for o in 0..n.octaves {
+        let oct = n.octave(o, step)
+        total += oct.strength
+        if oct.weight > 0.0 { add3(oct, n.shape, mut out, dx, dy, dz, x, y, z) }
+    }
+    finish(n.shape, mut out, total)
+}
+
+@derive(Copy) priv struct Octave { key: u32, period: f64, strength: f32, weight: f32 }
+
+priv fn ramp(mut offs: [f32], step: i64) { for i in 0..offs.len() { offs[i] = (i.to_i64() * step).to_f32() } }
+
+priv fn Noise.octave(n: Noise, o: u32, step: i64) -> Octave {
+    let halved = (1u64 << o.to_u64()).to_f32()
+    let period = n.period / halved
+    let strength = n.gain.pow(o.to_f32())
+    let seen = ((period / step.to_f32() - 2.0) / 2.0).max(0.0).min(1.0)
+    let key = (n.stream.fork(o.to_u64()).key >> 32).to_u32()
+    Octave { key, period: period.to_f64(), strength, weight: if step == 1 { strength } else { strength * seen } }
+}
+
+priv fn finish(shape: NoiseShape, mut out: [f32], total: f32) {
+    let k = if shape is .Smooth { 1.0 / total } else { 2.0 / total }
+    for v in mut out { v *= k }
+}

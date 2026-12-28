@@ -1,0 +1,101 @@
+namespace vein
+
+/// The surface of a 32 x 32 square of land. Grids are `COLUMN_SIDE` x `COLUMN_SIDE`, x first, with `COLUMN_PAD` extra
+/// points on each side. `step` is 1 for real blocks; a larger step gives the same land seen from farther away.
+pub struct Column {
+    pub cx: i64
+    pub cz: i64
+    pub step: i64
+    pub x0: i64
+    pub z0: i64
+    /// The `at` of the atlas it stands on: the realm under its middle, or the square of a far atlas.
+    pub home: Realm
+
+    pub height: Vec<f32>
+    pub water: Vec<f32>
+    pub temperature: Vec<f32>
+    pub rain: Vec<f32>
+    pub hardness: Vec<f32>
+    pub sediment: Vec<f32>
+    pub soil: Vec<f32>
+    pub fertility: Vec<f32>
+    /// Rise over run, worked out from `height` after Hydrology.
+    pub slope: Vec<f32>
+    pub bedrock: Vec<u16>
+    pub biome: Vec<u16>
+    /// The material on top and the one under it. `ROCK` where the bare stone of the place shows.
+    pub top: Vec<u16>
+    pub under: Vec<u16>
+    /// The shape of the small plant on each point, plus 1. 0 is none.
+    pub small: Vec<u16>
+    /// Things that stand here or start here. Each cube gets those that reach into it, from this column or one beside it.
+    pub features: Vec<Feature>
+    /// How far solid ground may rise above, or open space reach below, `height` because of overhangs. Set by `column`.
+    pub above: f32
+    pub below: f32
+    /// How far the small plants rise above the ground.
+    pub grown: f32
+    pub extra: Layers
+}
+
+pub const COLUMN_PAD: u64 = 4
+pub const COLUMN_SIDE: u64 = 40
+pub const COLUMN_AREA: u64 = 1600
+
+@derive(Copy, Eq) pub enum FeatureKind { Plant, Structure, Other }
+
+/// `item` is its index in the catalog. It reaches at most `reach` blocks sideways, never more than 32,
+/// and from `low` up to `high`.
+@derive(Copy) pub struct Feature {
+    pub kind: FeatureKind
+    pub item: u16
+    pub x: i64
+    pub y: i64
+    pub z: i64
+    pub size: f32
+    pub reach: i64
+    pub low: i64
+    pub high: i64
+    pub key: u64
+}
+
+pub fn Column.new(cx: i64, cz: i64, step: i64) -> Column {
+    let pad = COLUMN_PAD.to_i64()
+    Column {
+        cx
+        cz
+        step
+        x0: (cx * 32 - pad) * step
+        z0: (cz * 32 - pad) * step
+        home: Realm { x: 0, z: 0 }
+        height: blank(COLUMN_AREA, 0.0)
+        water: blank(COLUMN_AREA, DRY)
+        temperature: blank(COLUMN_AREA, 12.0)
+        rain: blank(COLUMN_AREA, 800.0)
+        hardness: blank(COLUMN_AREA, 0.5)
+        sediment: blank(COLUMN_AREA, 0.0)
+        soil: blank(COLUMN_AREA, 2.0)
+        fertility: blank(COLUMN_AREA, 0.5)
+        slope: blank(COLUMN_AREA, 0.0)
+        bedrock: std.Vec.filled<u16>(COLUMN_AREA, ROCK)
+        biome: std.Vec.filled<u16>(COLUMN_AREA, 0)
+        top: std.Vec.filled<u16>(COLUMN_AREA, ROCK)
+        under: std.Vec.filled<u16>(COLUMN_AREA, ROCK)
+        small: std.Vec.filled<u16>(COLUMN_AREA, 0)
+        features: []
+        above: 0.0
+        below: 0.0
+        grown: 0.0
+        extra: Layers.new()
+    }
+}
+
+/// Grid index of the block at (`x`, `z`) inside the square, both 0 to 31.
+@inline
+pub fn Column.at(_: Column, x: u64, z: u64) -> u64 { (z + COLUMN_PAD) * COLUMN_SIDE + x + COLUMN_PAD }
+
+/// The first open block above the ground at a grid point, or above the water for what floats.
+@inline
+pub fn Column.stand(c: Column, at: u64, floats: bool) -> i64 {
+    ((if floats { c.height[at].max(c.water[at]) } else { c.height[at] }) - 0.5).ceil().to_i64()
+}

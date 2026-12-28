@@ -1,0 +1,151 @@
+namespace vein.setup
+
+/// Pixels along the land and along the water in the skin.
+const LAND: u64 = 1024
+/// Pixels of a side: its length and its height.
+const WIDE: u64 = 512
+const HIGH: u64 = 256
+/// Rows of the cut water that draw a bright line along the level of the sea.
+const SEA_LINE: u64 = 4
+const SLAB: u32 = 0x2b2c31
+
+/// One picture that covers a whole block, as red, green, blue and alpha: the land from above, the water beside it,
+/// under them the four cut sides, and in the last row of pictures the water and the slab of each side.
+pub struct Skin { pub wide: u64, pub high: u64, pub px: Vec<u8> }
+
+/// Paints the skin. With `scale` the sides take the colours of heights, else those of the rock in `cut`.
+pub fn skin(g: Ground, cut: Faces, scale: Option<vein.look.Scale>) -> Skin needs { std.tasks.Tasks } {
+    let wide = LAND * 2
+    let out = Skin { wide, high: LAND + HIGH * 2, px: std.Vec.filled<u8>(wide * (LAND + HIGH * 2) * 4, 255) }
+    std.tasks.par_for_chunks_mut(mut out.px, wide * 4) { row, mut line =>
+        if row < LAND {
+            for x in 0..LAND { put(mut line, x, g.land(x, row), 255) }
+            for x in 0..LAND {
+                let (color, alpha) = g.sea(x, row)
+                put(mut line, LAND + x, color, alpha)
+            }
+        } else if row < LAND + HIGH {
+            let up = (row - LAND).to_f32() / (HIGH - 1).to_f32()
+            for x in 0..wide { put(mut line, x, side_color(g, cut, scale, x / WIDE, x % WIDE, up), 255) }
+        } else {
+            let deep = (row - LAND - HIGH).to_f32() / (HIGH - 1).to_f32()
+            for x in 0..wide {
+                let lit = facing(x / WIDE)
+                if x % WIDE < WIDE / 2 && row < LAND + HIGH + SEA_LINE {
+                    put(mut line, x, vein.look.shade(0xd4f1ff, lit), 235)
+                } else if x % WIDE < WIDE / 2 {
+                    put(mut line, x, vein.look.shade(vein.look.blend(0x58b4ee, 0x123f86, deep.sqrt()), lit), (165.0 + 65.0 * deep).to_u8())
+                } else {
+                    put(mut line, x, vein.look.shade(SLAB, lit), 255)
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn put(mut line: [u8], x: u64, color: u32, alpha: u8) {
+    vein.look.put(mut line, x * 4, color)
+    line[x * 4 + 3] = alpha
+}
+
+/// Light on the north, east, south and west side.
+priv fn facing(side: u64) -> f32 {
+    match side {
+        1 => 0.68
+        2 => 0.84
+        _ => 1.0
+    }
+}
+
+/// Where a pixel lies among the points.
+priv fn Ground.spot(g: Ground, x: u64) -> f32 { x.to_f32() * (g.side - 1).to_f32() / (LAND - 1).to_f32() }
+
+priv fn Ground.land(g: Ground, x: u64, z: u64) -> u32 {
+    let (px, pz) = (g.spot(x), g.spot(z))
+    let i = std.num.min(px.round().to_u64(), g.side - 1)
+    let k = std.num.min(pz.round().to_u64(), g.side - 1)
+    let (dx, dz) = g.rise(i, k)
+    let long = (1.0 + dx * dx + dz * dz).sqrt()
+    let sun = ((SUN_Y - dx * SUN_X - dz * SUN_Z) / long).max(0.0) * g.between(g.sun, px, pz)
+    let sky = g.between(g.sky, px, pz) * (0.6 + 0.4 / long)
+    let ink = 1.0 - 0.2 * contour(g.between(g.height, px, pz) / g.tall, (dx * dx + dz * dz).sqrt() / g.tall, g.block.step.to_f32())
+    lit(g.mixed(px, pz), sun, sky, ink)
+}
+
+/// The colour between four points.
+priv fn Ground.mixed(g: Ground, x: f32, z: f32) -> u32 {
+    let i = std.num.min(x.to_u64(), g.side - 2)
+    let k = std.num.min(z.to_u64(), g.side - 2)
+    let at = k * g.side + i
+    let north = vein.look.blend(g.color[at], g.color[at + 1], x - i.to_f32())
+    let south = vein.look.blend(g.color[at + g.side], g.color[at + g.side + 1], x - i.to_f32())
+    vein.look.blend(north, south, z - k.to_f32())
+}
+
+/// Warm sun and cool sky on a colour.
+priv fn lit(color: u32, sun: f32, sky: f32, ink: f32) -> u32 {
+    let r = glow((color >> 16) & 255, 1.45 * sun + 0.44 * sky, ink)
+    let g = glow((color >> 8) & 255, 1.36 * sun + 0.5 * sky, ink)
+    r << 16 | g << 8 | glow(color & 255, 1.2 * sun + 0.6 * sky, ink)
+}
+
+/// Light is worked out on brightness, which goes with the square of a pixel's value.
+priv fn glow(v: u32, light: f32, ink: f32) -> u32 { (v.to_f32() * light.sqrt() * ink).min(255.0).to_u32() }
+
+/// How dark a line of equal height is here: every 400 blocks, and fainter every 100.
+priv fn contour(y: f32, slope: f32, step: f32) -> f32 {
+    let wide = (slope * step * 0.45).max(0.02)
+    line_at(y, 400.0, wide).max(line_at(y, 100.0, wide) * 0.55)
+}
+
+/// Lines too close together to tell apart fade away.
+priv fn line_at(y: f32, gap: f32, wide: f32) -> f32 {
+    let v = y / gap
+    let off = (v - v.round()).abs() * gap
+    (1.0 - vein.look.ease(0.5, 1.5, off / wide)) * (1.0 - vein.look.ease(0.05, 0.22, wide / gap))
+}
+
+/// Clear at the shore and dark where it is deep.
+priv fn Ground.sea(g: Ground, x: u64, z: u64) -> (u32, u8) {
+    let (px, pz) = (g.spot(x), g.spot(z))
+    let level = g.level(px.to_u64(), pz.to_u64())
+    let deep = (level - g.between(g.height, px, pz)) / g.tall
+    if level == vein.DRY || deep <= 0.0 { return (0x9fdcea, 0) }
+    let dark = 1.0 - (0.0 - deep / 420.0).exp()
+    let pale = (0.0 - deep / (g.block.step.to_f32() * 0.55)).exp()
+    let color = vein.look.blend(vein.look.blend(0x4aa0e6, 0x1450a4, dark), 0xa8e2ee, pale)
+    let sun = 0.74 + 0.26 * g.between(g.sun, px, pz)
+    (vein.look.shade(color, sun), ((if g.clear { 0.3 + 0.2 * dark } else { 0.5 + 0.38 * dark }) * 255.0).to_u8())
+}
+
+/// The water level of the four points round a place, from the nearest that is wet.
+fn Ground.level(g: Ground, x: u64, z: u64) -> f32 {
+    let i = std.num.min(x, g.side - 2)
+    let k = std.num.min(z, g.side - 2)
+    let at = k * g.side + i
+    g.water[at].max(g.water[at + 1]).max(g.water[at + g.side]).max(g.water[at + g.side + 1])
+}
+
+priv fn side_color(g: Ground, cut: Faces, scale: Option<vein.look.Scale>, side: u64, x: u64, up: f32) -> u32 {
+    let wide = g.side - 1
+    let rows = ((cut.high - cut.low) / g.block.step).to_u64()
+    let i = x * wide / WIDE
+    let j = std.num.min((up * rows.to_f32()).to_u64(), rows - 1)
+    let y = (cut.low.to_f32() + (cut.high - cut.low).to_f32() * up) * g.tall
+    if scale is .Some(s) { return vein.look.shade(g.tint(s, y), facing(side)) }
+    let at = ((side * rows + j) * wide + i) * 4
+    let color = cut.px[at].to_u32() << 16 | cut.px[at + 1].to_u32() << 8 | cut.px[at + 2].to_u32()
+    let deep = (y / g.floor()).max(0.0).min(1.0)
+    vein.look.shade(color, facing(side) * (0.82 - 0.42 * deep) * g.bed(side, x, y))
+}
+
+/// How dark a bed of rock is. Beds are as thick as they must be to be seen on a block of any size, and they wave.
+priv fn Ground.bed(g: Ground, side: u64, x: u64, y: f32) -> f32 {
+    let across = x.to_f32() / WIDE.to_f32() + side.to_f32()
+    let wave = (across * 5.0).sin() * 0.5 + (across * 13.0 + 1.7).sin() * 0.2
+    let at = y / ((g.side - 1).to_f32() * g.block.step.to_f32() * 0.011) + wave
+    let own = (at.floor() * 12.9898).sin() * 43758.547
+    let line = 1.0 - vein.look.ease(0.0, 0.14, at - at.floor())
+    0.7 + 0.3 * (own - own.floor()) - 0.14 * line
+}

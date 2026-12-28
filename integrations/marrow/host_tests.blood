@@ -1,0 +1,19 @@
+namespace vein.marrow
+
+test "without the setup screen the key opens nothing and nothing is drawn" {
+    let sim = marrow.sim_new()
+    let _ = marrow.sim_add_player(sim, 1, 0, marrow.Vec3d { x: 0.0, y: 90.0, z: 0.0 })
+    provide { marrow.SimHostV2(sim) } {
+        on_init()
+        for _ in 0..3 {
+            marrow.sim_tap_key(sim, KEY)
+            on_client_tick()
+            on_hud_2d()
+            marrow.sim_advance_frame(sim)
+        }
+        assert !marrow.Core.gui_screen_open()
+        on_shutdown()
+    }
+    assert std.sync.Shared.with_mutex(sim) { mut s => s.glyphs.is_empty() }
+    marrow.sim_close(move sim)
+}

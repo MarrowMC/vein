@@ -1,0 +1,49 @@
+namespace vein.render
+
+/// A stored colour as amounts of light.
+priv fn linear(c: u32) -> Vec3 {
+    let r = ((c >> 16) & 255).to_f32() / 255.0
+    let g = ((c >> 8) & 255).to_f32() / 255.0
+    let b = (c & 255).to_f32() / 255.0
+    Vec3 { x: r * r, y: g * g, z: b * b }
+}
+
+/// Amounts of light as a colour from 0 to 1, with bright parts eased towards white.
+priv fn tone_map(c: Vec3) -> Vec3 { Vec3 { x: film(c.x), y: film(c.y), z: film(c.z) } }
+
+const EXPOSURE: f32 = 0.42
+priv fn film(v: f32) -> f32 {
+    let x = v.max(0.0) * EXPOSURE
+    (x * (x * 2.2 + 0.05) / (x * (x * 2.1 + 0.62) + 0.14)).min(1.0).sqrt()
+}
+
+/// Daylight on one day. `up` is the height of the eye above the sea, `haze` is 1 on a clear day and 0 with no air at all.
+@derive(Copy) pub struct Air { sun: Vec3, up: f32, haze: f32 }
+
+const SUN: Vec3 = Vec3 { x: 2.5, y: 2.2, z: 1.75 }
+const SKY_LIGHT: Vec3 = Vec3 { x: 0.36, y: 0.47, z: 0.68 }
+const GROUND_LIGHT: Vec3 = Vec3 { x: 0.2, y: 0.18, z: 0.15 }
+
+/// The sky in one direction: deep blue overhead, pale at the horizon, bright round the sun.
+priv fn sky(d: Vec3, sun: Vec3) -> Vec3 {
+    let high = (d.y.max(0.0) * 1.6).sqrt()
+    let blue = Vec3 { x: 0.1, y: 0.36, z: 1.25 }
+    let pale = Vec3 { x: 0.95, y: 1.35, z: 1.9 }
+    let near = d.dot(sun).max(0.0)
+    pale.towards(blue, high.min(1.0)).plus(SUN.by(near.pow(8.0) * 0.06 + near.pow(900.0) * 6.0))
+}
+
+/// Air between the eye and a thing `t` away. Blue goes first, so far ridges turn blue and then pale.
+priv fn air(a: Air, c: Vec3, d: Vec3, t: f32) -> Vec3 {
+    let thin = 2600.0
+    let rise = d.y * t / thin
+    let mean = if rise.abs() < 0.001 { 1.0 } else { (1.0 - (0.0 - rise).exp()) / rise }
+    let k = t * mean * (0.0 - a.up.max(0.0) / thin).exp() * a.haze / 26000.0
+    let flat = Vec3 { x: d.x, y: d.y.max(0.0) * 0.5, z: d.z }
+    let glow = sky(flat.unit(), a.sun)
+    Vec3 {
+        x: c.x + (glow.x * 0.88 - c.x) * (1.0 - (0.0 - k * 0.75).exp())
+        y: c.y + (glow.y * 0.92 - c.y) * (1.0 - (0.0 - k * 1.0).exp())
+        z: c.z + (glow.z - c.z) * (1.0 - (0.0 - k * 1.5).exp())
+    }
+}

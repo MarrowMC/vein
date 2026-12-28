@@ -1,0 +1,31 @@
+namespace vein
+
+/// A named source of random numbers. The same world, name and position always give the same number,
+/// so stages never disturb each other and work can run in any order.
+@derive(Copy) pub struct Stream { pub key: u64 }
+
+pub fn Stream.named(seed: u64, name: str) -> Stream {
+    let key = mix(seed)
+    for i in 0..name.len() { key = mix(key ^ name.byte(i).to_u64()) }
+    Stream { key }
+}
+
+/// A child stream, for the nth octave, species or tile of something.
+pub fn Stream.fork(s: Stream, n: u64) -> Stream { Stream { key: mix(s.key ^ mix(n)) } }
+
+pub fn Stream.at2(s: Stream, x: i64, z: i64) -> u64 { mix(mix(s.key ^ x.to_u64()) ^ z.to_u64()) }
+pub fn Stream.at3(s: Stream, x: i64, y: i64, z: i64) -> u64 { mix(s.at2(x, z) ^ y.to_u64()) }
+
+/// Turns random bits into a number from 0 up to 1.
+pub fn unit(bits: u64) -> f32 { (bits >> 40).to_f32() / 16777216.0 }
+
+/// Turns random bits into a number from `lo` up to `hi`.
+pub fn between(bits: u64, lo: f32, hi: f32) -> f32 { lo + (hi - lo) * unit(bits) }
+
+@overflow(wrap)
+pub fn mix(x: u64) -> u64 {
+    let v = x + 0x9e3779b97f4a7c15
+    v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9
+    v = (v ^ (v >> 27)) * 0x94d049bb133111eb
+    v ^ (v >> 31)
+}

@@ -1,0 +1,79 @@
+namespace vein.vegetation
+
+/// Random numbers drawn one after another, for growing one plant.
+pub struct Dice { stream: vein.Stream, n: u64 }
+
+/// From 0 up to 1.
+pub fn Dice.next(mut d: Dice) -> f32 {
+    d.n += 1
+    vein.unit(d.stream.fork(d.n).key)
+}
+
+/// Somewhere in a range.
+pub fn Dice.within(mut d: Dice, s: vein.Span) -> f32 { s.lo + (s.hi - s.lo) * d.next() }
+
+/// A place or a direction, in blocks from the foot of a plant.
+@derive(Copy) pub struct Point { x: f32, y: f32, z: f32 }
+
+/// `far` along a direction.
+pub fn Point.toward(p: Point, d: Point, far: f32) -> Point { Point { x: p.x + d.x * far, y: p.y + d.y * far, z: p.z + d.z * far } }
+
+/// The same direction, 1 long.
+pub fn Point.unit(p: Point) -> Point {
+    let size = (p.x * p.x + p.y * p.y + p.z * p.z).sqrt().max(0.0001)
+    Point { x: p.x / size, y: p.y / size, z: p.z / size }
+}
+
+/// Wood from `from` along `dir`, bending up by `curl` over its length and thinning from `thick` to `thin`.
+pub fn Canvas.limb(mut c: Canvas, from: Point, dir: Point, length: f32, thick: f32, thin: f32, curl: f32, material: u16) -> Point {
+    let p = from
+    let d = dir.unit()
+    let steps = (length * 2.0).ceil().max(1.0)
+    for i in 0..steps.to_u64() {
+        c.ball(p, thick + (thin - thick) * i.to_f32() / steps, material)
+        d = Point { x: d.x, y: d.y + curl / steps, z: d.z }.unit()
+        p = p.toward(d, 0.5)
+    }
+    c.ball(p, thin, material)
+    p
+}
+
+/// A ball of wood, or one block where it is thin.
+pub fn Canvas.ball(mut c: Canvas, p: Point, r: f32, material: u16) {
+    if r < 0.75 {
+        c.solid(p.x.round().to_i64(), p.y.round().to_i64(), p.z.round().to_i64(), material)
+        return
+    }
+    for y in (p.y - r).ceil().to_i64()..=(p.y + r).floor().to_i64() {
+        for z in (p.z - r).ceil().to_i64()..=(p.z + r).floor().to_i64() {
+            for x in (p.x - r).ceil().to_i64()..=(p.x + r).floor().to_i64() {
+                let dx = x.to_f32() - p.x
+                let dy = y.to_f32() - p.y
+                let dz = z.to_f32() - p.z
+                if dx * dx + dy * dy + dz * dz <= r * r { c.solid(x, y, z, material) }
+            }
+        }
+    }
+}
+
+/// A ragged cloud of leaves, flatter below than above. `drape` is the chance that a leaf on its rim hangs down.
+pub fn Canvas.puff(mut c: Canvas, mut dice: Dice, p: Point, r: f32, flat: f32, ragged: f32, drape: f32, material: u16) {
+    let up = (r * flat).max(0.6)
+    let down = up * 0.6
+    for y in (p.y - down).ceil().to_i64()..=(p.y + up).floor().to_i64() {
+        let dy = (y.to_f32() - p.y) / if y.to_f32() < p.y { down } else { up }
+        for z in (p.z - r).ceil().to_i64()..=(p.z + r).floor().to_i64() {
+            for x in (p.x - r).ceil().to_i64()..=(p.x + r).floor().to_i64() {
+                let dx = (x.to_f32() - p.x) / r
+                let dz = (z.to_f32() - p.z) / r
+                let d = dx * dx + dy * dy + dz * dz
+                if d <= 1.0 && d <= 1.0 - ragged * dice.next() {
+                    c.leaf(x, y, z, material)
+                    if drape > 0.0 && d > 0.45 && y.to_f32() <= p.y && dice.next() < drape {
+                        for k in 1..=(1.0 + dice.next() * 4.0).to_i64() { c.leaf(x, y - k, z, material) }
+                    }
+                }
+            }
+        }
+    }
+}

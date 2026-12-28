@@ -1,0 +1,48 @@
+namespace vein.minecraft
+
+/// The blocks of `block_of` as seen from afar: each is the average of its top texture in the game.
+pub fn paint(c: vein.Catalog) -> vein.horizon.Paint {
+    let high = [color_of(block_of(m), m.color) for m in c.materials]
+    let deep = [color_of(deep_block_of(m), color_of(block_of(m), m.color)) for m in c.materials]
+    .Blocks { blocks: vein.horizon.Blocks { high: move high, deep: move deep, tints: [grass_in(biome_of(b)) for b in c.biomes] } }
+}
+
+/// The name up to its states says which block it is. Another mod's block has the colour its material was given.
+priv fn color_of(block: str, own: u32) -> u32 {
+    let end = block.find("[") catch { NotFound => block.len() }
+    match block[0..end] {
+        "minecraft:dirt" => 0x8a6346
+        "minecraft:sand" => 0xdbd0a4
+        "minecraft:snow_block" => 0xf9fefe
+        "minecraft:gravel" => 0x858180
+        "minecraft:coarse_dirt" => 0x7d5a3f
+        "minecraft:podzol" => 0x5f4118
+        "minecraft:moss_block" => 0x5b6f2e
+        "minecraft:mud" => 0x3d3a3d
+        "minecraft:clay" => 0xa1a7b4
+        "minecraft:sandstone" => 0xe0d6ab
+        "minecraft:packed_ice" => 0x8fb4fb
+        "minecraft:stone" => 0x7e7e7e
+        "minecraft:deepslate" => 0x535355
+        _ => own
+    }
+}
+
+/// Brightness of the texture on top of a grass block, which a biome tints.
+const GRASS: f32 = 0.584
+
+/// Colour of a grass block's top in a biome: the texture's grey times the biome's tint.
+priv fn grass_in(biome: str) -> u32 {
+    let tint = match biome {
+        "minecraft:ocean" => 0x8eb971
+        "minecraft:forest" => 0x79c05a
+        "minecraft:desert" => 0xbfb755
+        "minecraft:savanna" => 0xbfb755
+        "minecraft:jungle" => 0x59c93c
+        "minecraft:taiga" => 0x86b783
+        "minecraft:snowy_taiga" => 0x80b497
+        "minecraft:snowy_plains" => 0x80b497
+        _ => 0x91bd59u32
+    }
+    vein.look.shade(tint, GRASS)
+}

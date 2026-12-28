@@ -1,0 +1,16 @@
+Package {
+    name: "vein.marrow"
+    caps: [.Scheduler]
+    unloaded: ["integrations/marrow/marrow.blood"]
+    deps: [
+        Dep { name: "marrow", caps: [] }
+        Dep { name: "vein" }
+        Dep { name: "vein.engine" }
+        Dep { name: "vein.horizon" }
+        Dep { name: "vein.look" }
+        Dep { name: "vein.minecraft" }
+        Dep { name: "vein.setup" }
+        Dep { name: "vein.standard" }
+        Dep { name: "vein.terrain" }
+    ]
+}

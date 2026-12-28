@@ -1,0 +1,149 @@
+namespace vein.setup
+
+/// The top of a block of land as points, `side` along each edge, west to east first: ground and water levels, the
+/// colour a view gives each point, and how much sun and sky reach it, from 0 to 1. Heights are `tall` times too high.
+pub struct Ground {
+    pub block: Block
+    pub tall: f32
+    /// Whether the sea is thin, so that what a view shows on its floor can be read.
+    pub clear: bool
+    pub side: u64
+    pub height: Vec<f32>
+    pub water: Vec<f32>
+    pub color: Vec<u32>
+    pub sun: Vec<f32>
+    pub sky: Vec<f32>
+    pub low: f32
+    pub high: f32
+}
+
+/// Where the light comes from: the north-west.
+const SUN_X: f32 = -0.62
+const SUN_Y: f32 = 0.6
+const SUN_Z: f32 = -0.5
+
+/// The least span of heights below and above the sea that a view of heights spreads its colours over.
+const SPAN: f32 = 200.0
+
+/// Reads a block of land and lights it. Heights take their colours from the lowest to the highest place in the block.
+pub fn ground(l: vein.Land, b: Block, what: vein.look.Layer, tall: f32) -> Ground needs { vein.Pipeline, std.tasks.Tasks } fails { vein.Unloaded } {
+    let made = vein.engine.columns(l, b.cx, b.cz, b.across, b.across, b.step)?
+    let colors = vein.look.colors(l.world.catalog)
+    let side = b.across * 32 + 1
+    let g = Ground {
+        block: b
+        tall
+        clear: what.name != "relief"
+        side
+        height: std.Vec.filled<f32>(side * side, 0.0)
+        water: std.Vec.filled<f32>(side * side, vein.DRY)
+        color: std.Vec.filled<u32>(side * side, 0)
+        sun: std.Vec.filled<f32>(side * side, 1.0)
+        sky: std.Vec.filled<f32>(side * side, 1.0)
+        low: std.f32.MAX
+        high: 0.0 - std.f32.MAX
+    }
+    for k in 0..b.across {
+        for i in 0..b.across {
+            let c = made[k * b.across + i]
+            let own = vein.look.bare(l, c, what, colors)
+            let down: u64 = if k + 1 == b.across { 33 } else { 32 }
+            let right: u64 = if i + 1 == b.across { 33 } else { 32 }
+            for z in 0..down {
+                for x in 0..right {
+                    let from = c.at(x, z)
+                    let to = (k * 32 + z) * side + i * 32 + x
+                    g.height[to] = c.height[from] * tall
+                    if c.water[from] > c.height[from] { g.water[to] = c.water[from] * tall }
+                    g.color[to] = own[std.num.min(z, 31) * 32 + std.num.min(x, 31)]
+                    g.low = g.low.min(g.height[to])
+                    g.high = g.high.max(g.height[to]).max(g.water[to])
+                }
+            }
+        }
+    }
+    if what.name == "height" { for at in 0..side * side { g.color[at] = g.tint(what.scale, g.height[at]) } }
+    let sun = std.Vec.filled<f32>(side * side, 1.0)
+    let sky = std.Vec.filled<f32>(side * side, 1.0)
+    std.tasks.par_for_chunks_mut(mut sun, side) { z, mut row => for x in 0..side { row[x] = g.sunlight(x, z) } }
+    std.tasks.par_for_chunks_mut(mut sky, side) { z, mut row => for x in 0..side { row[x] = g.skylight(x, z) } }
+    g.sun = move sun
+    g.sky = move sky
+    g
+}
+
+fn Ground.tint(g: Ground, s: vein.look.Scale, y: f32) -> u32 { height_color(s, ends(g.low / g.tall, g.high / g.tall), y / g.tall) }
+
+/// The heights at the ends of the colours of a block whose land lies between two heights.
+pub fn ends(low: f32, high: f32) -> (f32, f32) { (low.min(0.0 - SPAN), high.max(SPAN)) }
+
+/// The colour of a height between two ends, with the shore of the scale at the sea.
+pub fn height_color(s: vein.look.Scale, span: (f32, f32), y: f32) -> u32 { s.color(if y < 0.0 { y / span.0 * s.lo } else { y / span.1 * s.hi }) }
+
+/// The level at a point given in points, between the four round it.
+fn Ground.between(g: Ground, grid: [f32], x: f32, z: f32) -> f32 {
+    let i = std.num.min(x.to_u64(), g.side - 2)
+    let k = std.num.min(z.to_u64(), g.side - 2)
+    let u = x - i.to_f32()
+    let v = z - k.to_f32()
+    let at = k * g.side + i
+    let north = grid[at] + (grid[at + 1] - grid[at]) * u
+    let south = grid[at + g.side] + (grid[at + g.side + 1] - grid[at + g.side]) * u
+    north + (south - north) * v
+}
+
+/// How far the ground rises to the east and to the south, for each block.
+fn Ground.rise(g: Ground, x: u64, z: u64) -> (f32, f32) {
+    let (w, e) = (if x > 0 { x - 1 } else { 0 }, std.num.min(x + 1, g.side - 1))
+    let (n, s) = (if z > 0 { z - 1 } else { 0 }, std.num.min(z + 1, g.side - 1))
+    let step = g.block.step.to_f32()
+    (
+        (g.height[z * g.side + e] - g.height[z * g.side + w]) / ((e - w).to_f32() * step),
+        (g.height[s * g.side + x] - g.height[n * g.side + x]) / ((s - n).to_f32() * step)
+    )
+}
+
+/// Walks towards the sun over land and water. Shadows soften with distance.
+priv fn Ground.sunlight(g: Ground, x: u64, z: u64) -> f32 {
+    let at = z * g.side + x
+    let flat = (SUN_X * SUN_X + SUN_Z * SUN_Z).sqrt()
+    let step = g.block.step.to_f32()
+    let rise = SUN_Y / flat * step
+    let from = g.height[at].max(g.water[at])
+    let edge = (g.side - 1).to_f32()
+    let lit: f32 = 1.0
+    let t: f32 = 1.5
+    while lit > 0.0 {
+        let px = x.to_f32() + SUN_X / flat * t
+        let pz = z.to_f32() + SUN_Z / flat * t
+        let y = from + rise * t
+        if px < 0.0 || pz < 0.0 || px > edge || pz > edge || y > g.high { break }
+        lit = lit.min(0.5 + (y - g.between(g.height, px, pz)) / (step * (0.6 + t * 0.06)))
+        t = t * 1.045 + 0.35
+    }
+    lit.max(0.0)
+}
+
+/// How much sky a point sees: less at the foot of walls and in narrow valleys.
+priv fn Ground.skylight(g: Ground, x: u64, z: u64) -> f32 {
+    let step = g.block.step.to_f32()
+    let own = g.height[z * g.side + x]
+    let last = g.side.to_i64() - 1
+    let hidden: f32 = 0.0
+    for n in 0..9 {
+        let way: i64 = n.to_i64()
+        let (dx, dz) = (way % 3 - 1, way / 3 - 1)
+        if way == 4 { continue }
+        let steep: f32 = 0.0
+        let far: i64 = 1
+        for _ in 0..4 {
+            far = far * 2 + 1
+            let px = x.to_i64() + dx * far
+            let pz = z.to_i64() + dz * far
+            if px < 0 || pz < 0 || px > last || pz > last { break }
+            steep = steep.max((g.height[pz.to_u64() * g.side + px.to_u64()] - own) / (far.to_f32() * step))
+        }
+        hidden += steep / (1.0 + steep * steep).sqrt()
+    }
+    1.0 - hidden / 8.0
+}
