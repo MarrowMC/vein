@@ -105,3 +105,70 @@ test "woods stand as high in far land as their trees do in near land" {
         assert (rise[0] / rise[1] - 1.0).abs() < 0.5
     }
 }
+@budget(max_heap_allocs: 0)
+priv fn soften_zero_alloc(mut rise: Vec<u8>, step: i64) { soften_crowns(mut rise, step) }
+
+test "distant tree crowns do not stretch into spires on slopes or coarse steps" {
+    provide { std.tasks.PoolTasks, vein.standard.Stages } {
+        let w = small(Map.new())?
+        let brush = Brush.new(w, Paint.Look { colors: vein.look.colors(w.catalog) })
+        assert !w.catalog.plants.is_empty()
+
+        // 1. Zero-allocation check and single-vertex 80-block spike rounding at step 4.
+        let spike = std.Vec.filled<u8>(PAINTED * PAINTED, 0)
+        let mid = 18 * PAINTED + 18
+        spike[mid] = 80
+        soften_zero_alloc(mut spike, 4)
+        let mean4 = (spike[mid - 1].to_f32() + spike[mid + 1].to_f32() + spike[mid - PAINTED].to_f32() + spike[mid + PAINTED].to_f32()) * 0.25
+        assert spike[mid] > 0 && spike[mid] <= 16
+        assert spike[mid].to_f32() - mean4 <= 4.0 * MAX_SPIRE_SLOPE + 1.0
+        assert spike[mid - 1] > 0 && spike[mid + 1] > 0
+
+        // 2. A tree near the square edge on a steep slope (shifted inward by `inside`) must match
+        //    the same tree on flat ground, never inflating by the downhill elevation drop.
+        let flat = vein.Column.new(0, 0, 4)
+        let slope = vein.Column.new(0, 0, 4)
+        for k in 0..vein.COLUMN_SIDE {
+            for i in 0..vein.COLUMN_SIDE {
+                let at = k * vein.COLUMN_SIDE + i
+                flat.height[at] = 100.0
+                slope.height[at] = 140.0 - i.to_f32() * 3.0
+            }
+        }
+        let tree_flat = vein.Feature { kind: .Plant, item: 0, x: 2, y: 100, z: 64, size: 6.0, reach: 4, low: 100, high: 119, key: 7 }
+        let tree_slope = vein.Feature { kind: .Plant, item: 0, x: 2, y: 128, z: 64, size: 6.0, reach: 4, low: 128, high: 147, key: 7 }
+        flat.features.push(tree_flat)
+        slope.features.push(tree_slope)
+        let cf = brush.cover(w, flat)
+        let cs = brush.cover(w, slope)
+        assert cf.rise == cs.rise
+        let peak: u8 = 0
+        for r in cs.rise { if r > peak { peak = r } }
+        assert peak > 0 && peak <= 20
+
+        // 3. An isolated tall narrow tree in the middle of a step-4 square produces no sharp spire
+        //    while keeping canopy tint and leaving shared square edges (2 and 34) at 0.
+        let bare = vein.Column.new(0, 0, 4)
+        let lone = vein.Column.new(0, 0, 4)
+        lone.features.push(vein.Feature { kind: .Plant, item: 0, x: 64, y: 0, z: 64, size: 6.0, reach: 3, low: 0, high: 39, key: 9 })
+        let cb = brush.cover(w, bare)
+        let cl = brush.cover(w, lone)
+        let tinted = false
+        let max_rise: u8 = 0
+        for k in 3..PAINTED - 2 {
+            for i in 3..PAINTED - 2 {
+                let n = k * PAINTED + i
+                if cl.rise[n] > max_rise { max_rise = cl.rise[n] }
+                if cl.color[n] != cb.color[n] { tinted = true }
+                let m = (cl.rise[n - 1].to_f32() + cl.rise[n + 1].to_f32() + cl.rise[n - PAINTED].to_f32() + cl.rise[n + PAINTED].to_f32()) * 0.25
+                assert cl.rise[n].to_f32() - m <= 4.0 * MAX_SPIRE_SLOPE + 1.0
+            }
+        }
+        assert max_rise > 0 && max_rise < 20
+        assert tinted
+        for n in 0..PAINTED {
+            assert cl.rise[2 * PAINTED + n] == 0 && cl.rise[34 * PAINTED + n] == 0
+            assert cl.rise[n * PAINTED + 2] == 0 && cl.rise[n * PAINTED + 34] == 0
+        }
+    }
+}
