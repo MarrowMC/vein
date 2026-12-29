@@ -37,6 +37,29 @@ Look at the pictures you make. A stage that passes its tests and looks dull is n
 
 Each worktree has its own `.blood` store.
 
+## Waiting for a log message on Windows
+
+When a game action has a reliable completion message, wait for that message
+in the same shell call instead of sleeping a fixed number of seconds and
+starting another shell to check the log. Use a fresh log or a marker unique
+to this action. For a quiet log where the message stays in the last 40 lines,
+set `$log` and `$marker` before triggering the action, then run:
+
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $tail = Get-Content -LiteralPath $log -Tail 40 -ErrorAction Stop
+        if ($tail | Select-String -SimpleMatch -CaseSensitive -Pattern $marker) { break }
+        if ($timer.Elapsed.TotalSeconds -ge 30) {
+            $tail
+            throw "Timed out waiting for $marker"
+        }
+        Start-Sleep -Milliseconds 100
+    }
+
+For busy logs, follow new output from the action's start offset. For builds,
+wait on the command itself and check its exit code. A log line alone cannot
+verify a rendered frame or a game interaction.
+
 ## Finishing a job
 
 One job per branch, only the paths that job owns. Commit early and often. Rebase on `origin/main`,
