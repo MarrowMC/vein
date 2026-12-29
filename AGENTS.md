@@ -16,6 +16,20 @@ Read `docs/architecture.md` first. Load the `blood` skill before writing Blood.
 - A number an owner might want to change is a config knob with a default, a range and one line of help.
 - Never remove or break another mod's content silently. Report it.
 
+## Reading related source files
+
+Once you know the files you need, group independent reads into one shell call.
+On Windows, starting PowerShell for each file can cost more than reading it.
+For example, to trace a map request, run this whole block in one call:
+
+    foreach ($file in 'tools/vein/main.blood','tools/vein/options.blood','tools/render/map.blood') {
+        "== $file =="
+        Get-Content -LiteralPath $file -TotalCount 60 -ErrorAction Stop
+    }
+
+Keep the output small enough to read. When the next file depends on what you
+find, wait for the result before choosing it.
+
 ## Commands
 
     blood test NAME      while working
