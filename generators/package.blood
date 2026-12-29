@@ -17,4 +17,8 @@ Package {
         Dep { name: "vein.civilizations" }
         Dep { name: "vein.structures" }
     ]
+    test_deps: [
+        Dep { name: "vein" }
+        Dep { name: "vein.engine" }
+    ]
 }
