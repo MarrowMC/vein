@@ -1,0 +1,38 @@
+namespace vein.structures
+
+// One tapered slab. A second, elliptical boundary leaves an opening through its foot.
+@budget(max_heap_allocs: 0)
+priv fn stone(f: vein.Feature, arch: bool, mut cube: vein.Cube) {
+    let across = f.key & 1 == 0
+    let lean: f32 = if f.key & 2 == 0 { -1.0 } else { 1.0 }
+    let texture = vein.Stream { key: f.key }
+    for z in 0..32 {
+        let dz = cube.z + z.to_i64() * cube.step - f.z
+        if dz.abs() > f.reach { continue }
+        for x in 0..32 {
+            let dx = cube.x + x.to_i64() * cube.step - f.x
+            if dx.abs() > f.reach { continue }
+            let u = (if across { dx } else { dz }).to_f32()
+            let v = (if across { dz } else { dx }).to_f32()
+            if v.abs() > 10.0 { continue }
+            let grain = vein.between(texture.at2(dx.div_floor(3), dz.div_floor(3)), -0.85, 0.85)
+            for y in 0..32 {
+                let h = (cube.y + y.to_i64() * cube.step - f.y).to_f32()
+                let at = cube.at(x, y, z)
+                if cube.blocks[at] != vein.AIR || h < -8.0 { continue }
+                if arch {
+                    let up = (h - 5.0).max(0.0)
+                    let span = u * u + up * up
+                    let rim = f.size + 8.0 + grain - v.abs() * 0.48
+                    if span < f.size * f.size || span > rim * rim || v.abs() > 5.0 + grain || h > 32.0 { continue }
+                } else {
+                    let t = h.max(0.0) / f.size
+                    let along = (u - lean * 19.0 * t).abs()
+                    if t > 1.0 || along + v.abs() * 1.55 > 19.0 * (1.0 - t) + 2.0 + grain { continue }
+                    if v.abs() > 7.0 - 5.0 * t + grain { continue }
+                }
+                cube.blocks[at] = vein.ROCK
+            }
+        }
+    }
+}

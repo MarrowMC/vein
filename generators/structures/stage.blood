@@ -1,4 +1,38 @@
 namespace vein.structures
 
-/// Does nothing yet.
-pub layer Stage: vein.Structures {}
+/// Bounded stone formations on dry land and across channels.
+pub layer Stage: vein.Structures {
+    fn declare(mut c: vein.Catalog) {
+        c.knob("rocks.monoliths", 0.0, 0.0, 1.0, "Share of eligible 160-block plots with a leaning stone slab.")
+        c.knob("rocks.arches", 0.0, 0.0, 1.0, "Share of eligible river crossings spanned by a natural arch.")
+        register(mut c, "monolith", 160.0)
+        register(mut c, "arch", 192.0)
+    }
+    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
+        if c.step > 4 { return }
+        for i in 0..w.catalog.structures.len() {
+            let s = w.catalog.structures[i]
+            if s.form != FORM { continue }
+            let arch = s.name == "arch"
+            let name = if arch { "rocks.arches" } else { "rocks.monoliths" }
+            let share = w.knob(name)
+            if share == 0.0 { continue }
+            let site = Sites { item: i.to_u16(), step: s.spacing.to_i64(), stream: w.stream(name), share }
+            if arch { crossings(site, a, mut c) } else { slabs(site, mut c) }
+        }
+    }
+    fn blocks(w: vein.World, _: vein.Atlas, _: vein.Column, near: [vein.Feature], mut cube: vein.Cube) {
+        for f in near {
+            if !(f.kind is .Structure) || f.item.to_u64() >= w.catalog.structures.len() { continue }
+            let s = w.catalog.structures[f.item.to_u64()]
+            if s.form == FORM { stone(f, s.name == "arch", mut cube) }
+        }
+    }
+}
+
+const FORM: str = "vein.stone_fin"
+
+priv fn register(mut c: vein.Catalog, name: str, spacing: f32) {
+    let any = vein.Span { lo: -100000.0, hi: 100000.0 }
+    c.structures.push(vein.Structure { name: name.clone(), form: FORM, temperature: any, rain: any, slope: any, spacing, reach: 32 })
+}

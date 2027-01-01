@@ -1,0 +1,59 @@
+namespace vein.structures
+
+@derive(Copy) priv struct Sites { item: u16, step: i64, stream: vein.Stream, share: f32 }
+
+priv fn slabs(s: Sites, mut c: vein.Column) {
+    let wide = c.step * 32
+    let x0 = c.cx * wide
+    let z0 = c.cz * wide
+    for k in z0.div_floor(s.step)..=(z0 + wide - 1).div_floor(s.step) {
+        for i in x0.div_floor(s.step)..=(x0 + wide - 1).div_floor(s.step) {
+            let key = s.stream.at2(i, k)
+            if vein.unit(key) >= s.share { continue }
+            let x = i * s.step + 32 + (key % (s.step - 64).to_u64()).to_i64()
+            let z = k * s.step + 32 + ((key >> 16) % (s.step - 64).to_u64()).to_i64()
+            if x < x0 || z < z0 || x >= x0 + wide || z >= z0 + wide { continue }
+            let at = c.at(((x - x0) / c.step).to_u64(), ((z - z0) / c.step).to_u64())
+            let y = c.stand(at, false)
+            if y < 6 || c.water[at] > c.height[at] || c.slope[at] > 0.45 { continue }
+            let height = 34 + (vein.mix(key) % 36).to_i64()
+            c.features.push(vein.Feature {
+                kind: .Structure, item: s.item, x, y, z, key
+                size: height.to_f32(), reach: 32, low: y - 12, high: y + height
+            })
+        }
+    }
+}
+
+// Sample crossings of a fixed lattice so splitting a straight reach does not add arches.
+priv fn crossings(s: Sites, a: vein.Atlas, mut c: vein.Column) {
+    let wide = c.step * 32
+    let x0 = c.cx * wide
+    let z0 = c.cz * wide
+    let rows = a.river_rows(x0, z0, x0 + wide, z0 + wide)
+    for k in 0..rows.count {
+        for r in a.river_row(rows, k) {
+            if r.width < 4.0 || r.width > 26.0 || r.level_a <= 0.0 { continue }
+            let dx = r.bx - r.ax
+            let dz = r.bz - r.az
+            let east = dx.abs() > dz.abs()
+            let from = if east { r.ax } else { r.az }
+            let to = if east { r.bx } else { r.bz }
+            let step = s.step.to_f32()
+            let line = ((from.min(to) / step - 0.5).floor() + 1.5) * step
+            if line > from.max(to) { continue }
+            let t = (line - from) / (to - from)
+            let x = (r.ax + dx * t).round().to_i64()
+            let z = (r.az + dz * t).round().to_i64()
+            if x < x0 || z < z0 || x >= x0 + wide || z >= z0 + wide { continue }
+            let key = s.stream.at2(x, z)
+            if vein.unit(key) >= s.share { continue }
+            let y = (r.level_a + (r.level_b - r.level_a) * t).floor().to_i64()
+            let opening = (r.width * 0.78 + 4.0).min(22.0)
+            c.features.push(vein.Feature {
+                kind: .Structure, item: s.item, x, y, z, key: if east { key | 1 } else { key & 0xffffffffffff_fffe }
+                size: opening, reach: 32, low: y - 8, high: y + 32
+            })
+        }
+    }
+}
