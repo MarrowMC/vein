@@ -61,6 +61,15 @@ pub fn presets() -> Vec<Preset> {
             ("hydrology.lake_depth", 58.0)
             ("vegetation.trees", 0.35)
         ])
+        saved("Valleys", "A finite island with stepped farms, winding rivers and trails from the centre.", [
+            ("map.size", 1000.0)
+            ("map.mountains", 5.0)
+            ("map.rivers", 3.0)
+            ("map.trails", 4.0)
+            ("vegetation.fields", 0.36)
+            ("vegetation.trees", 0.42)
+            ("erosion.strength", 0.0)
+        ])
     ]
 }
 

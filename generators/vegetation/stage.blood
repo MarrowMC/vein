@@ -8,8 +8,18 @@ pub layer Stage: vein.Vegetation {
         c.knob("vegetation.grove_size", 220.0, 64.0, 4096.0, "Size in blocks of a patch of one kind of plant.")
         declare_trees(mut c)
         declare_small(mut c)
+        c.knob("vegetation.fields", 0.0, 0.0, 1.0, "How much gentle, warm grassland is planted with wheat.")
+        c.knob("vegetation.field_size", 130.0, 32.0, 512.0, "Typical spacing of wheat fields in blocks.")
+        c.material("trail", .Soil, 0xf2bb73)
+        c.material("farmland", .Soil, 0xe3b44b)
+        let _ = single(mut c, "wheat", 0xe3b44b)
     }
-    fn column(w: vein.World, _: vein.Atlas, mut c: vein.Column) {
+    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
+        if !a.routes.is_empty() {
+            if w.catalog.find_material("trail") is .Some(path) { clear_trails(a.routes, path, mut c) }
+        }
+        let share = w.knob("vegetation.fields")
+        if share > 0.0 { fields(w, share, mut c) }
         if w.flora.is_empty() { return }
         let m = mood_of(w, c)
         if c.step > PLANT_STEP {

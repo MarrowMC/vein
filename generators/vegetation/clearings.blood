@@ -1,0 +1,61 @@
+namespace vein.vegetation
+
+// Lay the footprint before plants choose their footing.
+@budget(max_heap_allocs: 0)
+priv fn clear_trails(routes: [vein.Route], path: u16, mut c: vein.Column) {
+    let step = c.step.to_f32()
+    for r in routes {
+        let radius = (r.width * 0.5).max((step * 0.78).min(r.width * 2.0))
+        let x = (r.ax - c.x0).to_f32()
+        let z = (r.az - c.z0).to_f32()
+        let dx = (r.bx - r.ax).to_f32()
+        let dz = (r.bz - r.az).to_f32()
+        let x0 = ((x + dx.min(0.0) - radius) / step).ceil().max(0.0)
+        let z0 = ((z + dz.min(0.0) - radius) / step).ceil().max(0.0)
+        let x1 = ((x + dx.max(0.0) + radius) / step).floor().min(39.0)
+        let z1 = ((z + dz.max(0.0) + radius) / step).floor().min(39.0)
+        if x0 > x1 || z0 > z1 { continue }
+        let inv = 1.0 / (dx * dx + dz * dz).max(1.0)
+        for k in z0.to_u64()..=z1.to_u64() {
+            let v = k.to_f32() * step - z
+            for i in x0.to_u64()..=x1.to_u64() {
+                let at = k * vein.COLUMN_SIDE + i
+                if c.water[at] >= c.height[at] { continue }
+                let u = i.to_f32() * step - x
+                let t = ((u * dx + v * dz) * inv).max(0.0).min(1.0)
+                let a = u - t * dx
+                let b = v - t * dz
+                if a * a + b * b <= radius * radius {
+                    c.top[at] = path
+                    c.soil[at] = c.soil[at].max(1.0)
+                }
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn fields(w: vein.World, share: f32, mut c: vein.Column) {
+    let .Some(grass) = w.catalog.find_material("grass") else { return }
+    let .Some(farm) = w.catalog.find_material("farmland") else { return }
+    let .Some(grain) = w.catalog.find_material("wheat") else { return }
+    let shape: u16 = 0
+    for i in 0..w.catalog.shapes.len() {
+        let s = w.catalog.shapes[i]
+        if s.parts.len() == 1 && s.parts[0].material == grain { shape = i.to_u16() + 1; break }
+    }
+    if shape == 0 { return }
+    let crops = [0.0f32; 1600]
+    vein.Noise { stream: w.stream("vegetation.fields"), period: w.knob("vegetation.field_size"), octaves: 2 }
+        .fill2(mut crops, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    for at in 0..vein.COLUMN_AREA {
+        if c.top[at] != grass || c.height[at] < 4.0 || c.slope[at] > 0.24 || c.temperature[at] < 10.0 { continue }
+        if crops[at] < 0.68 - share * 1.36 { continue }
+        c.top[at] = farm
+        c.soil[at] = c.soil[at].max(1.0)
+        if c.step == 1 {
+            c.small[at] = shape
+            c.grown = c.grown.max(1.0)
+        }
+    }
+}

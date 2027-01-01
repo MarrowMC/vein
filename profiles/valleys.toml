@@ -1,0 +1,12 @@
+[map]
+size = 1000
+mountains = 5
+rivers = 3
+trails = 4
+
+[vegetation]
+fields = 0.36
+trees = 0.42
+
+[erosion]
+strength = 0
