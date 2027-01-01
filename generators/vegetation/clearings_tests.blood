@@ -1,0 +1,60 @@
+namespace vein.vegetation
+
+priv fn flat_column(cx: i64, grass: u16) -> vein.Column {
+    let c = vein.Column.new(cx, 0, 1)
+    for i in 0..vein.COLUMN_AREA {
+        c.height[i] = 10.0
+        c.water[i] = vein.DRY
+        c.top[i] = grass
+        c.soil[i] = 0.0
+    }
+    c
+}
+
+test "atlas routes lay dry trail footprints consistently across padded columns" {
+    let cat = vein.Catalog.new(1)
+    cat.material("grass", .Soil, 0x6a994e)
+    provide { Stage } { vein.Vegetation.declare(mut cat) }
+    let s: Map<str, f32> = Map.new()
+    s.insert("world.realm", 4096.0)
+    let w = vein.World.new("routes", 1, move cat, s)
+    let assert .Some(grass) = w.catalog.find_material("grass")
+    let assert .Some(trail) = w.catalog.find_material("trail")
+
+    let a = vein.Atlas.near(w, vein.Realm { x: 0, z: 0 })
+    let empty = flat_column(0, grass)
+    provide { Stage } { vein.Vegetation.column(w, a, mut empty) }
+    assert empty.top[empty.at(10, 16)] == grass
+
+    a.routes.push(vein.Route { ax: 0, az: 16, bx: 48, bz: 16, width: 4.0, since: 0 })
+    a.routes.push(vein.Route { ax: 0, az: 4, bx: 30, bz: 4, width: 0.0, since: 0 })
+
+    let left = flat_column(0, grass)
+    let right = flat_column(1, grass)
+    left.water[left.at(8, 16)] = 10.0
+    provide { Stage } {
+        vein.Vegetation.column(w, a, mut left)
+        vein.Vegetation.column(w, a, mut right)
+    }
+
+    assert left.top[left.at(10, 16)] == trail && left.soil[left.at(10, 16)] == 1.0
+    assert left.top[left.at(8, 16)] == grass
+    assert left.top[left.at(10, 22)] == grass
+    assert left.top[left.at(10, 4)] == grass
+    assert right.top[right.at(12, 16)] == trail
+
+    let pad = vein.COLUMN_SIDE - 32
+    for k in 0..vein.COLUMN_SIDE {
+        for i in 0..pad {
+            let j = k * vein.COLUMN_SIDE + i
+            assert left.top[j + 32] == right.top[j]
+        }
+    }
+
+    let rev = vein.Atlas.near(w, vein.Realm { x: 0, z: 0 })
+    rev.routes.push(vein.Route { ax: 48, az: 16, bx: 0, bz: 16, width: 4.0, since: 0 })
+    let flipped = flat_column(0, grass)
+    flipped.water[flipped.at(8, 16)] = 10.0
+    clear_trails(rev.routes, trail, mut flipped)
+    assert flipped.top == left.top
+}

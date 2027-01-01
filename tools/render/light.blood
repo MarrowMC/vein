@@ -109,7 +109,7 @@ pub fn Scene.paint(s: Scene, t: Tile, hit: Hit) -> u32 {
     let above = t.low + (hit.layer + 1).to_f32() * t.size
     let id = if hit.layer < 0 { vein.ROCK } else { t.blocks[hit.layer.to_u64() * 1024 + hit.cell] }
     let kind = s.kinds[id.to_u64()]
-    if kind is .Soil | .Loose | .Rock && above >= t.height[p] - t.size * 1.5 { return vein.look.shade(t.color[hit.cell], grain) }
+    if kind is .Soil | .Loose | .Rock && (above - t.height[p]).abs() <= t.size * 1.5 { return vein.look.shade(t.color[hit.cell], grain) }
     if kind is .Rock { return vein.look.shade(vein.look.stone(s.colors[(if id == vein.ROCK { t.bedrock[p] } else { id }).to_u64()], above), grain) }
     vein.look.shade(s.colors[id.to_u64()], grain)
 }
