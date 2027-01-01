@@ -7,6 +7,9 @@ test "Valleys frames the island and saves whole counts through setup" {
         let s = Screen { wide: 512 }
         s.pick(5)
         assert s.map_size() == 1000.0 && s.step == 2
+        s.short_side = 360
+        s.reseed(8)
+        assert s.step == 4 && s.moved
         s.turn_dial("map.size", 5000.0)
         s.turn_dial("map.rivers", 4.7)
         assert s.step == 16

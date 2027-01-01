@@ -21,11 +21,11 @@ pub layer Stage: vein.Structures {
             if arch { crossings(site, a, mut c) } else { slabs(site, mut c) }
         }
     }
-    fn blocks(w: vein.World, _: vein.Atlas, _: vein.Column, near: [vein.Feature], mut cube: vein.Cube) {
+    fn blocks(w: vein.World, _: vein.Atlas, c: vein.Column, near: [vein.Feature], mut cube: vein.Cube) {
         for f in near {
             if !(f.kind is .Structure) || f.item.to_u64() >= w.catalog.structures.len() { continue }
             let s = w.catalog.structures[f.item.to_u64()]
-            if s.form == FORM { stone(f, s.name == "arch", mut cube) }
+            if s.form == FORM { stone(f, s.name == "arch", c, w.catalog.find_material("trail") ?? vein.AIR, mut cube) }
         }
     }
 }

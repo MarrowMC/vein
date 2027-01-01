@@ -2,7 +2,10 @@ namespace vein_marrow
 
 /// The flat map, which can be dragged and zoomed, and what lies under the pointer.
 fn Screen.map(mut s: Screen, r: marrow.Rect) needs { marrow.Ui, marrow.Gpu, marrow.Input } {
+    let first = s.wide == 0
     s.wide = r.w.max(r.h).to_i64() * SHARP
+    s.short_side = r.w.min(r.h).to_i64() * SHARP
+    if first && s.making { s.fit_map() }
     let mouse = marrow.Ui.sense("vein.land", marrow.UiRole.Panel, "Map", r)
     let (mx, my) = marrow.Input.mouse_pos()
     let scale = s.step.to_f64() * SHARP.to_f64()

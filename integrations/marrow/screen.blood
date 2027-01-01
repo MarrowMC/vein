@@ -57,6 +57,7 @@ struct Screen {
     step: i64 = FIRST_STEP
     eye: vein.setup.Eye = vein.setup.Eye {}
     wide: i64 = 0
+    short_side: i64 = 0
     flat: bool = true
     layer: str = "relief"
     more: bool = false
@@ -143,6 +144,7 @@ fn Screen.reseed(mut s: Screen, seed: u64) {
     s.words = vein.minecraft.seed_text(seed)
     s.start = .None
     s.back()
+    s.fit_map()
 }
 
 /// The place with the mark: the player in the world they are in, the start of any other, once it is found.
@@ -238,13 +240,14 @@ fn Screen.map_size(s: Screen) -> f32 {
     s.changed.lookup("map.size") ?? s.presets[s.preset].settings.lookup("map.size") ?? 0.0
 }
 
-priv fn Screen.fit_map(mut s: Screen) {
+fn Screen.fit_map(mut s: Screen) {
     let size = s.map_size().to_i64()
     if size == 0 || s.wide == 0 { return }
     s.moved = true
     s.look_at(Place { x: 0, z: 0 })
     s.step = if s.flat { CLOSEST } else { CLOSEST_BLOCK }
-    while s.step * s.wide < size && s.step < WIDEST { s.step *= 2 }
+    let side = if s.short_side > 0 { s.short_side } else { s.wide }
+    while s.step * side < size && s.step < WIDEST { s.step *= 2 }
 }
 
 fn Screen.pick(mut s: Screen, preset: u64) {

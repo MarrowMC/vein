@@ -5,8 +5,11 @@ test "a stone arch spans a river across a cube edge without filling its passage"
     let left = vein.Cube.new(0, 0, 0, 1)
     let right = vein.Cube.new(1, 0, 0, 1)
     right.blocks[right.at(15, 0, 16)] = vein.WATER
-    stone(f, true, mut right)
-    stone(f, true, mut left)
+    let c = vein.Column.new(1, 0, 1)
+    c.top[c.at(16, 15)] = 7
+    stone(f, true, c, 7, mut right)
+    stone(f, true, vein.Column.new(0, 0, 1), 7, mut left)
+    assert right.blocks[right.at(16, 2, 15)] == vein.AIR
     assert right.blocks[right.at(15, 0, 16)] == vein.WATER
     assert left.blocks[left.at(16, 2, 16)] == vein.ROCK
     assert right.blocks[right.at(16, 2, 16)] == vein.ROCK
@@ -19,7 +22,7 @@ test "a stone arch spans a river across a cube edge without filling its passage"
 test "a monolith leans over its base" {
     let f = vein.Feature { kind: .Structure, item: 0, x: 0, y: 0, z: 16, key: 2, size: 44.0, reach: 32, low: -8, high: 44 }
     let top = vein.Cube.new(0, 1, 0, 1)
-    stone(f, false, mut top)
+    stone(f, false, vein.Column.new(0, 0, 1), 7, mut top)
     assert top.blocks[top.at(0, 10, 16)] == vein.AIR
     assert top.blocks[top.at(18, 10, 16)] == vein.ROCK
     assert top.blocks[top.at(18, 13, 16)] == vein.AIR

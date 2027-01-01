@@ -19,7 +19,7 @@ priv fn slabs(s: Sites, mut c: vein.Column) {
             let height = 34 + (vein.mix(key) % 36).to_i64()
             c.features.push(vein.Feature {
                 kind: .Structure, item: s.item, x, y, z, key
-                size: height.to_f32(), reach: 32, low: y - 12, high: y + height
+                size: height.to_f32(), reach: 32, low: y - 8, high: y + height
             })
         }
     }
@@ -41,7 +41,7 @@ priv fn crossings(s: Sites, a: vein.Atlas, mut c: vein.Column) {
             let to = if east { r.bx } else { r.bz }
             let step = s.step.to_f32()
             let line = ((from.min(to) / step - 0.5).floor() + 1.5) * step
-            if line > from.max(to) { continue }
+            if from == to || line > from.max(to) { continue }
             let t = (line - from) / (to - from)
             let x = (r.ax + dx * t).round().to_i64()
             let z = (r.az + dz * t).round().to_i64()
