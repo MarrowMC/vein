@@ -6,6 +6,7 @@ pub fn block_of(m: vein.Material) -> str {
     match m.name {
         "grass" => "minecraft:grass_block[snowy=false]"
         "dirt" => "minecraft:dirt"
+        "trail" => "minecraft:dirt_path"
         "sand" => "minecraft:sand"
         "snow" => "minecraft:snow_block"
         "gravel" => "minecraft:gravel"

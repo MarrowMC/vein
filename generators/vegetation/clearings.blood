@@ -1,0 +1,37 @@
+namespace vein.vegetation
+
+// Lay the footprint before plants choose their footing.
+@budget(max_heap_allocs: 0)
+priv fn clear_trails(routes: [vein.Route], path: u16, mut c: vein.Column) {
+    let step = c.step.to_f32()
+    let last = (vein.COLUMN_SIDE - 1).to_f32()
+    for r in routes {
+        if r.width <= 0.0 { continue }
+        let radius = (r.width * 0.5).max((step * 0.78).min(r.width * 2.0))
+        let x = (r.ax - c.x0).to_f32()
+        let z = (r.az - c.z0).to_f32()
+        let dx = (r.bx - r.ax).to_f32()
+        let dz = (r.bz - r.az).to_f32()
+        let x0 = ((x + dx.min(0.0) - radius) / step).ceil().max(0.0)
+        let z0 = ((z + dz.min(0.0) - radius) / step).ceil().max(0.0)
+        let x1 = ((x + dx.max(0.0) + radius) / step).floor().min(last)
+        let z1 = ((z + dz.max(0.0) + radius) / step).floor().min(last)
+        if x0 > x1 || z0 > z1 { continue }
+        let inv = 1.0 / (dx * dx + dz * dz).max(1.0)
+        for k in z0.to_u64()..=z1.to_u64() {
+            let v = k.to_f32() * step - z
+            for i in x0.to_u64()..=x1.to_u64() {
+                let at = k * vein.COLUMN_SIDE + i
+                if c.water[at] >= c.height[at] { continue }
+                let u = i.to_f32() * step - x
+                let t = ((u * dx + v * dz) * inv).max(0.0).min(1.0)
+                let a = u - t * dx
+                let b = v - t * dz
+                if a * a + b * b <= radius * radius {
+                    c.top[at] = path
+                    c.soil[at] = c.soil[at].max(1.0)
+                }
+            }
+        }
+    }
+}

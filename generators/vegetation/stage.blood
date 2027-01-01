@@ -8,8 +8,12 @@ pub layer Stage: vein.Vegetation {
         c.knob("vegetation.grove_size", 220.0, 64.0, 4096.0, "Size in blocks of a patch of one kind of plant.")
         declare_trees(mut c)
         declare_small(mut c)
+        let _ = c.material("trail", .Soil, 0xf2bb73)
     }
-    fn column(w: vein.World, _: vein.Atlas, mut c: vein.Column) {
+    fn column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
+        if !a.routes.is_empty() {
+            if w.catalog.find_material("trail") is .Some(path) { clear_trails(a.routes, path, mut c) }
+        }
         if w.flora.is_empty() { return }
         let m = mood_of(w, c)
         if c.step > PLANT_STEP {
