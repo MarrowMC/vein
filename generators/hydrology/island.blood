@@ -70,6 +70,31 @@ priv fn survey_height(land: Island, p: Point) -> f32 {
     elevation(land, p, land.hills.at2(x, z), land.crags.at2(x, z))
 }
 
+priv fn valley_height(land: Island, bank: Bank, h: f32) -> f32 {
+    let t = (bank.gap / (land.relief * 3.6)).max(0.0).min(1.0)
+    let floor = bank.level + 1.2 + bank.gap.max(0.0) * 0.12
+    floor.min(h) + (h - floor).max(0.0) * ease(0.12, 1.0, t)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn cut_valleys(land: Island, a: vein.Atlas, mut c: vein.Column) {
+    let blank = [0.0f32; 1600]
+    let near = Nearest { roof: blank, gap: [FAR; 1600], level: blank, half: blank, depth: blank, any: false }
+    find_nearest(a, 0.0, c, mut near, land.relief * 3.6)
+    if !near.any { return }
+    for i in 0..vein.COLUMN_AREA {
+        if near.gap[i] == FAR { continue }
+        let bank = Bank { gap: near.gap[i], level: near.level[i] }
+        if bank.gap < 0.0 {
+            let ch = vein.Channel { width: near.half[i] * 2.0, depth: near.depth[i] }
+            c.height[i] = c.height[i].min(ch.bed(bank.level, bank.gap)).min(bank.level - 1.0)
+            c.water[i] = bank.level
+        } else {
+            c.height[i] = valley_height(land, bank, c.height[i])
+        }
+    }
+}
+
 priv fn island_column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
     let land = island(w)
     let terrace = w.knob("map.terraces")
@@ -81,11 +106,15 @@ priv fn island_column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
         let x = (c.x0 + (i % vein.COLUMN_SIDE).to_i64() * c.step).to_f32()
         let z = (c.z0 + (i / vein.COLUMN_SIDE).to_i64() * c.step).to_f32()
         let h = elevation(land, Point { x, z }, hills[i], crags[i])
-        let t = h - h.floor()
-        c.height[i] = h + (ease(0.36, 0.64, t) - t) * terrace
+        c.height[i] = h
         c.water[i] = if h < 0.0 { 0.0 } else { vein.DRY }
         c.temperature[i] = 15.0 - h / land.relief * 3.6
         c.rain[i] = 960.0 + hills[i] * 640.0
     }
-    carve_rivers(a, 0.0, vein.Noise { stream: w.stream("hydrology.banks"), period: 28.0, octaves: 3 }, mut c)
+    cut_valleys(land, a, mut c)
+    for i in 0..vein.COLUMN_AREA {
+        let h = c.height[i] * 0.5
+        let t = h - h.floor()
+        c.height[i] += 2.0 * (ease(0.28, 0.72, t) - t) * terrace * ease(1.0, 6.0, c.height[i] - c.water[i].max(0.0))
+    }
 }

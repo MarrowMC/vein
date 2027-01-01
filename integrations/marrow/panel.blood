@@ -3,7 +3,17 @@ namespace vein_marrow
 /// A setting everybody understands: its plain name, its knob, and whether more of it means less of the knob.
 struct Main { title: str, knob: str, other_way: bool = false }
 
-priv fn mains() -> [Main; 6] {
+priv fn mains(island: bool) -> [Main; 6] {
+    if island {
+        return [
+            Main { title: "Map size", knob: "map.size" }
+            Main { title: "Mountains", knob: "map.mountains" }
+            Main { title: "Rivers", knob: "map.rivers" }
+            Main { title: "Trails", knob: "map.trails" }
+            Main { title: "Terraces", knob: "map.terraces" }
+            Main { title: "Wheat fields", knob: "vegetation.fields" }
+        ]
+    }
     [
         Main { title: "Mountains", knob: "terrain.peak_height" }
         Main { title: "Oceans", knob: "planet.land_share", other_way: true }
@@ -39,7 +49,7 @@ fn Screen.panel(mut s: Screen, r: marrow.Rect, low: bool) needs { marrow.Ui, mar
     s.seed_field(marrow.rect(x, y, wide, 15.0))
     y += 15.0 + gap
     y = s.starts(marrow.rect(x, y, wide, r.h), low) + gap
-    for m in mains() {
+    for m in mains(s.map_size() > 0.0) {
         s.dial(m, marrow.rect(x, y, wide, 14.0))
         y += if low { 16.0 } else { 18.0 }
     }
@@ -133,6 +143,9 @@ priv fn track(r: marrow.Rect, at: f32, m: marrow.Interaction) needs { marrow.Ui 
 /// A value in the words of its setting.
 priv fn worth(m: Main, v: f32) -> str {
     match m.knob {
+        "map.size" => "${v.to_i64()} x ${v.to_i64()}"
+        "map.mountains" | "map.rivers" | "map.trails" => "${v.round().to_i64()}"
+        "map.terraces" | "vegetation.fields" => "${(v * 100.0).round().to_i64()}%"
         "terrain.peak_height" => "${v.round().to_i64()} blocks"
         "planet.land_share" => "${((1.0 - v) * 100.0).round().to_i64()}%"
         "planet.islands" => "${(v * 100.0).round().to_i64()}%"

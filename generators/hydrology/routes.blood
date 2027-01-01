@@ -27,7 +27,8 @@ priv fn plan_map(w: vein.World, mut a: vein.Atlas) {
         let stream = w.stream(name)
         let count = w.knob(name).round().to_u64()
         for i in 0..count {
-            let angle = 6.2831853 * (vein.unit(stream.key) + i.to_f32() / count.to_f32())
+            let jitter = vein.between(stream.fork(i + 64).key, -0.17, 0.17)
+            let angle = 6.2831853 * (vein.unit(stream.key) + (i.to_f32() + jitter) / count.to_f32())
             let step = land.size / 128.0
             let b = Bearing { dx: step * angle.cos(), dz: step * angle.sin(), phase: vein.unit(stream.fork(i).key) * 6.2831853 }
             route(w, land, b, wet, mut a)
@@ -56,12 +57,14 @@ priv fn route(w: vein.World, land: Island, b: Bearing, wet: bool, mut a: vein.At
             if row == first && lane != CENTRE { continue }
             let p = location(b, row, lane)
             let h = survey_height(land, p)
+            let water = if wet { Bank {} } else { bank_at(a.rivers, p) }
+            if !wet { h = valley_height(land, water, h) }
             heights[lane] = h
             let off = lane.to_f32() - CENTRE.to_f32() - bend
             let price = if wet {
                 (h - level(land, row)).max(0.0) / land.relief * 5.0
             } else {
-                trail_cost(a.rivers, p, h, stride)
+                if h < 2.0 || water.gap < stride * 0.7 + 5.0 { 10000.0 } else { (water.gap / stride).min(7.0) * 1.1 }
             }
             let low = if lane == 0 { 0 } else { lane - 1 }
             for from in low..std.num.min(LANES, lane + 2) {
@@ -82,11 +85,22 @@ priv fn route(w: vein.World, land: Island, b: Bearing, wet: bool, mut a: vein.At
     let width = w.knob("hydrology.width") * land.size.sqrt() * 0.42
     let depth = w.knob("hydrology.depth") * 3.5
     let trail = w.knob("map.trail_width")
-    for n in 0..last - first {
+    let path = [Point { x: 0.0, z: 0.0 }; 65]
+    for n in 0..=last - first {
         let row = last - n
-        let end = location(b, row, lane)
+        path[row] = location(b, row, lane)
         lane = parents[row * LANES + lane]
-        let start = location(b, row - 1, lane)
+    }
+    for _ in 0..3 {
+        let old = path
+        for j in first + 1..last {
+            path[j].x = (old[j - 1].x + 2.0 * old[j].x + old[j + 1].x) * 0.25
+            path[j].z = (old[j - 1].z + 2.0 * old[j].z + old[j + 1].z) * 0.25
+        }
+    }
+    for row in first + 1..=last {
+        let start = path[row - 1]
+        let end = path[row]
         if wet {
             let wide = width * (0.56 + row.to_f32() * 0.01)
             a.rivers.push(piece(start, end, level(land, row - 1), level(land, row), wide, depth, 1.0))
@@ -100,16 +114,20 @@ priv fn route(w: vein.World, land: Island, b: Bearing, wet: bool, mut a: vein.At
     }
 }
 
-// Avoid water and favour a dry bench within sight of the river.
-priv fn trail_cost(rivers: [vein.River], p: Point, h: f32, step: f32) -> f32 {
-    if h < 2.0 { return 10000.0 }
-    let gap = step * 5.0
+@derive(Copy) priv struct Bank { gap: f32 = FAR, level: f32 = 0.0 }
+
+priv fn bank_at(rivers: [vein.River], p: Point) -> Bank {
+    let bank = Bank {}
     for r in rivers {
-        let dx = r.ax - p.x
-        let dz = r.az - p.z
-        if dx.abs() > gap + r.width || dz.abs() > gap + r.width { continue }
-        gap = gap.min((dx * dx + dz * dz).sqrt() - r.width * 0.5)
+        let x = p.x - r.ax
+        let z = p.z - r.az
+        let u = r.bx - r.ax
+        let v = r.bz - r.az
+        let t = ((x * u + z * v) / (u * u + v * v).max(0.001)).max(0.0).min(1.0)
+        let dx = x - t * u
+        let dz = z - t * v
+        let gap = (dx * dx + dz * dz).sqrt() - r.width * 0.5
+        if gap < bank.gap { bank = Bank { gap, level: r.level_a + (r.level_b - r.level_a) * t } }
     }
-    if gap < step * 1.3 + 4.0 { return 10000.0 }
-    gap / step * 0.65
+    bank
 }

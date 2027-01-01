@@ -46,11 +46,11 @@ priv fn ease(low: f32, high: f32, v: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-priv fn find_nearest(a: vein.Atlas, least: f32, c: vein.Column, mut near: Nearest) {
+priv fn find_nearest(a: vein.Atlas, least: f32, c: vein.Column, mut near: Nearest, valley: f32 = 0.0) {
     let wide = ((vein.COLUMN_SIDE - 1).to_i64()) * c.step
-    let rows = a.river_rows(c.x0, c.z0, c.x0 + wide, c.z0 + wide, reach_of(a.river_index.radius))
+    let rows = a.river_rows(c.x0, c.z0, c.x0 + wide, c.z0 + wide, reach_of(a.river_index.radius).max(valley))
     for k in 0..rows.count {
-        for r in a.river_row(rows, k) { mark(r, least, c, mut near) }
+        for r in a.river_row(rows, k) { mark(r, least, c, mut near, valley) }
     }
 }
 
@@ -72,12 +72,12 @@ priv fn rise(gap: f32, half: f32, reach: f32, wet: bool) -> f32 {
 }
 
 /// Lowers the roof around one piece, and lets it claim the points whose nearest water it is.
-priv fn mark(r: vein.River, least: f32, c: vein.Column, mut near: Nearest) {
+priv fn mark(r: vein.River, least: f32, c: vein.Column, mut near: Nearest, valley: f32 = 0.0) {
     let wet = r.discharge >= least
     let step = c.step.to_f32()
     let channel = r.channel(step)
     let half = channel.width * 0.5
-    let far = reach_of(half)
+    let far = if valley > 0.0 { valley } else { reach_of(half) }
     let reach = half + far
     let ax = r.ax - c.x0.to_f32()
     let az = r.az - c.z0.to_f32()
@@ -103,7 +103,7 @@ priv fn mark(r: vein.River, least: f32, c: vein.Column, mut near: Nearest) {
             let at = k * vein.COLUMN_SIDE + i
             if gap >= far { continue }
             let level = r.level_a + (r.level_b - r.level_a) * t
-            near.roof[at] = near.roof[at].min(level + rise(gap.max(0.0), half, far, wet))
+            if valley == 0.0 { near.roof[at] = near.roof[at].min(level + rise(gap.max(0.0), half, far, wet)) }
             if wet && gap < near.gap[at] {
                 near.gap[at] = gap
                 near.level[at] = level

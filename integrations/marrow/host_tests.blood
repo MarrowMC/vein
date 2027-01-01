@@ -1,5 +1,26 @@
 namespace vein_marrow
 
+test "Valleys frames the island and saves whole counts through setup" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let s = Screen { wide: 512 }
+        s.pick(5)
+        assert s.map_size() == 1000.0 && s.step == 2
+        s.turn_dial("map.size", 5000.0)
+        s.turn_dial("map.rivers", 4.7)
+        assert s.step == 16
+        marrow.Save.cfg_set(NEXT_SETTINGS, written(s.settings()))
+        let fresh = ServerState {}
+        fresh.load_settings()
+        let got = settings(fresh.raw_settings, FLOOR, CEILING)
+        assert got.lookup("map.size") == .Some(5000.0)
+        assert got.lookup("map.rivers") == .Some(5.0)
+        s.pick(0)
+        assert s.map_size() == 0.0 && s.step == FIRST_STEP
+    }
+}
+
 test "preview screen opens and closes via local screen and stays quiet when closed" {
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)

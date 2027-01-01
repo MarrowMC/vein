@@ -224,14 +224,39 @@ fn Screen.value(s: Screen, d: vein.setup.Dial) -> f32 {
 fn Screen.comes_out(s: Screen, knob: str, v: f32) -> f32 { if knob == PEAK { vein.terrain.keep_under(s.ceiling, v) } else { v } }
 
 fn Screen.turn_dial(mut s: Screen, knob: str, v: f32) {
-    s.changed.insert(knob.clone(), v)
+    let value = match knob {
+        "map.size" => if v > 0.0 { v.round().max(512.0) } else { 0.0 }
+        "map.mountains" | "map.rivers" | "map.trails" => v.round()
+        _ => v
+    }
+    s.changed.insert(knob.clone(), value)
+    if knob == "map.size" { s.fit_map() }
     s.turn += 1
+}
+
+fn Screen.map_size(s: Screen) -> f32 {
+    s.changed.lookup("map.size") ?? s.presets[s.preset].settings.lookup("map.size") ?? 0.0
+}
+
+priv fn Screen.fit_map(mut s: Screen) {
+    let size = s.map_size().to_i64()
+    if size == 0 || s.wide == 0 { return }
+    s.moved = true
+    s.look_at(Place { x: 0, z: 0 })
+    s.step = if s.flat { CLOSEST } else { CLOSEST_BLOCK }
+    while s.step * s.wide < size && s.step < WIDEST { s.step *= 2 }
 }
 
 fn Screen.pick(mut s: Screen, preset: u64) {
     if preset == s.preset && s.changed.is_empty() { return }
+    let island = s.map_size() > 0.0
     s.preset = preset
     s.changed.clear()
+    if island {
+        s.step = FIRST_STEP
+        s.back()
+    }
+    s.fit_map()
     s.turn += 1
 }
 
