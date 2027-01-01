@@ -1,0 +1,23 @@
+namespace vein.standard
+
+test "the same trail blocks survive reversed cube order" {
+    provide { std.tasks.PoolTasks, Stages } {
+        let s: Map<str, f32> = Map.new()
+        s.insert("map.size", 1000.0)
+        s.insert("world.realm", 4096.0)
+        s.insert("erosion.strength", 0.0)
+        let l = vein.Land.new(vein.engine.open("map", 1, s)?)
+        vein.engine.reach(mut l, 0, 0, 1, 1, 1)
+        let c = vein.engine.column(l, 0, 0, 1)?
+        let .Some(trail) = l.world.catalog.find_material("trail") else { assert false; return }
+        assert c.top[c.at(0, 0)] == trail
+        let y = (c.stand(c.at(0, 0), false) - 1).div_floor(32)
+        let a = vein.Cube.new(0, y, 0, 1)
+        let b = vein.Cube.new(0, y, 0, 1)
+        assert vein.engine.cube(l, c, c.features, y, mut a)?
+        assert a.blocks.contains(trail)
+        assert vein.engine.cube(l, c, c.features, y - 1, mut b)?
+        assert vein.engine.cube(l, c, c.features, y, mut b)?
+        assert a.blocks == b.blocks
+    }
+}
