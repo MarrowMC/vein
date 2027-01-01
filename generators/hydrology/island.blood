@@ -1,0 +1,91 @@
+namespace vein.hydrology
+
+priv fn map_knobs(mut c: vein.Catalog) {
+    c.knob("map.size", 0.0, 0.0, 5000.0, "Island map width in blocks. Zero keeps the endless world. Positive sizes start at 512.")
+    c.knob("map.mountains", 5.0, 0.0, 16.0, "Number of mountain centres on the island.")
+    c.knob("map.rivers", 3.0, 0.0, 8.0, "Number of island rivers from inland springs to the sea.")
+    c.knob("map.trails", 4.0, 0.0, 8.0, "Number of trails branching from the island centre.")
+    c.knob("map.trail_width", 5.0, 2.0, 12.0, "Width of island trails in blocks.")
+    c.knob("map.terraces", 0.85, 0.0, 1.0, "How sharply the island hills step down to the valley floor.")
+}
+
+priv struct Island {
+    size: f32
+    relief: f32
+    hills: vein.Noise
+    crags: vein.Noise
+    count: u64
+    peaks: [Point; 16]
+}
+
+// Independent of atlas resolution and ownership, including when a small realm cuts the island in two.
+priv fn island(w: vein.World) -> Island {
+    let size = w.knob("map.size").round().max(512.0)
+    let land = Island {
+        size
+        relief: size.sqrt() * 0.8
+        hills: vein.Noise { stream: w.stream("map.hills"), period: size * 0.28, octaves: 4 }
+        crags: vein.Noise { stream: w.stream("map.crags"), period: size * 0.08, octaves: 4 }
+        count: w.knob("map.mountains").round().to_u64()
+        peaks: [Point { x: 0.0, z: 0.0 }; 16]
+    }
+    let peaks = w.stream("map.mountains")
+    for i in 0..land.count {
+        let best: f32 = -1.0
+        for j in 0..24 {
+            let s = peaks.fork(i * 24 + j)
+            let angle = vein.unit(s.key) * 6.2831853
+            let radius = size * vein.between(s.fork(1).key, 0.15, 0.335)
+            let p = Point { x: radius * angle.cos(), z: radius * angle.sin() }
+            let space = size
+            for n in 0..i { space = space.min(between(p, land.peaks[n])) }
+            if space > best {
+                land.peaks[i] = p
+                best = space
+            }
+        }
+    }
+    land
+}
+
+@inline
+priv fn elevation(land: Island, p: Point, hill: f32, crag: f32) -> f32 {
+    let radius = (p.x * p.x + p.z * p.z).sqrt() / land.size
+    let coast = (0.427 + hill * 0.13 + crag * 0.036).max(0.36).min(0.488) - radius
+    let ridge: f32 = 0.0
+    for i in 0..land.count {
+        let dx = (p.x - land.peaks[i].x) / land.size
+        let dz = (p.z - land.peaks[i].z) / land.size
+        let d = (dx * dx + dz * dz).sqrt()
+        let cone = (1.0 - d * (7.6 + crag * 3.0)).max(0.0)
+        ridge = ridge.max(cone * cone * (5.6 + crag * 1.8))
+    }
+    let inland = (1.2 - radius + hill * 1.45 + crag * 0.18).max(0.64) + ridge
+    land.relief * inland.min(coast * 16.0 + ridge * ease(0.0, 0.04, coast)).max(-1.6)
+}
+
+priv fn survey_height(land: Island, p: Point) -> f32 {
+    let x = p.x.round().to_i64()
+    let z = p.z.round().to_i64()
+    elevation(land, p, land.hills.at2(x, z), land.crags.at2(x, z))
+}
+
+priv fn island_column(w: vein.World, a: vein.Atlas, mut c: vein.Column) {
+    let land = island(w)
+    let terrace = w.knob("map.terraces")
+    let hills = [0.0f32; 1600]
+    let crags = [0.0f32; 1600]
+    land.hills.fill2(mut hills, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    land.crags.fill2(mut crags, vein.COLUMN_SIDE, c.x0, c.z0, c.step)
+    for i in 0..vein.COLUMN_AREA {
+        let x = (c.x0 + (i % vein.COLUMN_SIDE).to_i64() * c.step).to_f32()
+        let z = (c.z0 + (i / vein.COLUMN_SIDE).to_i64() * c.step).to_f32()
+        let h = elevation(land, Point { x, z }, hills[i], crags[i])
+        let t = h - h.floor()
+        c.height[i] = h + (ease(0.36, 0.64, t) - t) * terrace
+        c.water[i] = if h < 0.0 { 0.0 } else { vein.DRY }
+        c.temperature[i] = 15.0 - h / land.relief * 3.6
+        c.rain[i] = 960.0 + hills[i] * 640.0
+    }
+    carve_rivers(a, 0.0, vein.Noise { stream: w.stream("hydrology.banks"), period: 28.0, octaves: 3 }, mut c)
+}

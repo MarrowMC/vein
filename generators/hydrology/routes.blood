@@ -1,0 +1,115 @@
+namespace vein.hydrology
+
+// Each row advances one survey step towards the coast. A lane is a sideways offset.
+const LANES: u64 = 41
+const CENTRE: u64 = 20
+
+@derive(Copy) priv struct Bearing { dx: f32, dz: f32, phase: f32 }
+
+priv fn location(b: Bearing, row: u64, lane: u64) -> Point {
+    let side = lane.to_f32() - CENTRE.to_f32()
+    Point { x: b.dx * row.to_f32() - b.dz * side, z: b.dz * row.to_f32() + b.dx * side }
+}
+
+priv fn plan_map(w: vein.World, mut a: vein.Atlas) {
+    let land = island(w)
+    for k in 0..a.side {
+        for i in 0..a.side {
+            let p = Point { x: a.x(i).to_f32(), z: a.z(k).to_f32() }
+            let at = k * a.side + i
+            let h = if p.x.abs().max(p.z.abs()) > land.size * 0.5 { -1.6 * land.relief } else { survey_height(land, p) }
+            a.height[at] = h
+            a.water[at] = if h < 0.0 { 0.0 } else { vein.DRY }
+        }
+    }
+    for wet in [true, false] {
+        let name = if wet { "map.rivers" } else { "map.trails" }
+        let stream = w.stream(name)
+        let count = w.knob(name).round().to_u64()
+        for i in 0..count {
+            let angle = 6.2831853 * (vein.unit(stream.key) + i.to_f32() / count.to_f32())
+            let step = land.size / 128.0
+            let b = Bearing { dx: step * angle.cos(), dz: step * angle.sin(), phase: vein.unit(stream.fork(i).key) * 6.2831853 }
+            route(w, land, b, wet, mut a)
+        }
+    }
+    a.index_rivers()
+}
+
+priv fn level(land: Island, row: u64) -> f32 {
+    land.relief * (42.0 - row.to_f32()).max(0.0) * 0.017
+}
+
+priv fn route(w: vein.World, land: Island, b: Bearing, wet: bool, mut a: vein.Atlas) {
+    let first: u64 = if wet { 14 } else { 0 }
+    let last: u64 = if wet { 64 } else { 43 }
+    let parents = [0u64; 2665]
+    let cost = [1.0e20f32; 41]
+    let previous = [0.0f32; 41]
+    cost[CENTRE] = 0.0
+    let stride = land.size / 128.0
+    for row in first..=last {
+        let next = [1.0e20f32; 41]
+        let heights = [0.0f32; 41]
+        let bend = 5.0 * (row.to_f32() * 0.18 + b.phase).sin()
+        for lane in 0..LANES {
+            if row == first && lane != CENTRE { continue }
+            let p = location(b, row, lane)
+            let h = survey_height(land, p)
+            heights[lane] = h
+            let off = lane.to_f32() - CENTRE.to_f32() - bend
+            let price = if wet {
+                (h - level(land, row)).max(0.0) / land.relief * 5.0
+            } else {
+                trail_cost(a.rivers, p, h, stride)
+            }
+            let low = if lane == 0 { 0 } else { lane - 1 }
+            for from in low..std.num.min(LANES, lane + 2) {
+                let grade = if row == first { 0.0 } else { (h - previous[from]) / stride }
+                let climb = if wet { grade.max(0.0) * 3.0 } else { grade * grade * 85.0 }
+                let total = cost[from] + price + off * off * 0.026 + climb + (if from == lane { 0.0 } else { 0.28 })
+                if total < next[lane] {
+                    next[lane] = total
+                    parents[row * LANES + lane] = from
+                }
+            }
+        }
+        cost = next
+        previous = heights
+    }
+    let lane = CENTRE
+    for i in 0..LANES { if cost[i] < cost[lane] { lane = i } }
+    let width = w.knob("hydrology.width") * land.size.sqrt() * 0.42
+    let depth = w.knob("hydrology.depth") * 3.5
+    let trail = w.knob("map.trail_width")
+    for n in 0..last - first {
+        let row = last - n
+        let end = location(b, row, lane)
+        lane = parents[row * LANES + lane]
+        let start = location(b, row - 1, lane)
+        if wet {
+            let wide = width * (0.56 + row.to_f32() * 0.01)
+            a.rivers.push(piece(start, end, level(land, row - 1), level(land, row), wide, depth, 1.0))
+        } else {
+            a.routes.push(vein.Route {
+                ax: start.x.round().to_i64(), az: start.z.round().to_i64()
+                bx: end.x.round().to_i64(), bz: end.z.round().to_i64()
+                width: trail, since: 0
+            })
+        }
+    }
+}
+
+// Avoid water and favour a dry bench within sight of the river.
+priv fn trail_cost(rivers: [vein.River], p: Point, h: f32, step: f32) -> f32 {
+    if h < 2.0 { return 10000.0 }
+    let gap = step * 5.0
+    for r in rivers {
+        let dx = r.ax - p.x
+        let dz = r.az - p.z
+        if dx.abs() > gap + r.width || dz.abs() > gap + r.width { continue }
+        gap = gap.min((dx * dx + dz * dz).sqrt() - r.width * 0.5)
+    }
+    if gap < step * 1.3 + 4.0 { return 10000.0 }
+    gap / step * 0.65
+}
